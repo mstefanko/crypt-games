@@ -12216,6 +12216,174 @@
       },
       "duration": 0.08333333333333333,
       "mirrorable": false
+    },
+    "new.object.fire-held-0": {
+      "pageId": "1",
+      "x": 834,
+      "y": 78,
+      "width": 12,
+      "height": 9,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 4,
+        "y": 3
+      },
+      "pivot": {
+        "x": 10,
+        "y": 12
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "new.object.fire-held-1": {
+      "pageId": "1",
+      "x": 848,
+      "y": 78,
+      "width": 12,
+      "height": 9,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 4,
+        "y": 3
+      },
+      "pivot": {
+        "x": 10,
+        "y": 12
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "new.object.fire-held-2": {
+      "pageId": "1",
+      "x": 862,
+      "y": 78,
+      "width": 12,
+      "height": 9,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 4,
+        "y": 3
+      },
+      "pivot": {
+        "x": 10,
+        "y": 12
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "new.object.fire-held-3": {
+      "pageId": "1",
+      "x": 876,
+      "y": 78,
+      "width": 12,
+      "height": 9,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 4,
+        "y": 3
+      },
+      "pivot": {
+        "x": 10,
+        "y": 12
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "new.object.fire-flight-0": {
+      "pageId": "1",
+      "x": 890,
+      "y": 78,
+      "width": 17,
+      "height": 8,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 3,
+        "y": 2
+      },
+      "pivot": {
+        "x": 20,
+        "y": 6
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "new.object.fire-flight-1": {
+      "pageId": "1",
+      "x": 909,
+      "y": 78,
+      "width": 18,
+      "height": 9,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 2,
+        "y": 2
+      },
+      "pivot": {
+        "x": 20,
+        "y": 6
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "new.object.fire-flight-2": {
+      "pageId": "1",
+      "x": 929,
+      "y": 78,
+      "width": 18,
+      "height": 8,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 2,
+        "y": 2
+      },
+      "pivot": {
+        "x": 20,
+        "y": 6
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "new.object.fire-flight-3": {
+      "pageId": "1",
+      "x": 949,
+      "y": 78,
+      "width": 17,
+      "height": 9,
+      "originalSize": {
+        "width": 20,
+        "height": 12
+      },
+      "trim": {
+        "x": 3,
+        "y": 2
+      },
+      "pivot": {
+        "x": 20,
+        "y": 6
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
     }
   },
   "clips": {
@@ -13373,10 +13541,11 @@
     ]
   },
   "provenance": {
-    "sourceFrames": 96,
+    "sourceFrames": 104,
     "athletePoses": 64,
     "guardianPoses": 16,
     "objects": 16,
+    "fireFrames": 8,
     "sources": [
       {
         "file": "athlete-front.png",
@@ -13397,6 +13566,14 @@
       {
         "file": "manifest.json",
         "sha256": "0204e817b140eef6df0fe03bc9ce9efbb1773ba332a7fa4dea3a9cdd6f6f485a"
+      },
+      {
+        "file": "fire-held.png",
+        "sha256": "567b7fa28e3020d44e3a88eb8b906c6ebc0920e03486dc7f69de87065837cfe6"
+      },
+      {
+        "file": "fire-flight.png",
+        "sha256": "187564e71ccfe8050f22891faabf961cf3e63946be85fafcc8e41e939649018d"
       }
     ],
     "teamMaterialMask": "Existing teal-only constrained team conversion; neutral armor and skin preserved",

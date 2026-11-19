@@ -2,6 +2,7 @@ import type { Player, Observation, CryptballEvent } from "./contract";
 import { TUNING } from "../sim/spec";
 import { projectCourt } from "./projection";
 import { HOCKEY } from "../sim/modes/cryptcheck/spec";
+import { DODGE } from "../sim/modes/crypt-dodge/spec";
 const headings = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"];
 /** Source camera directions are selected from screen facing, never raw world axes. */
 export function spriteHeading(heading: number): string {
@@ -14,6 +15,8 @@ export function spriteHeading(heading: number): string {
 }
 /** The rendered stick follows the physical carry pocket and committed contacts. */
 export function athleteHeading(p: Player, s: Observation): number {
+  const dodger = s.sportId === "crypt-dodge" ? s.dodge?.athletes[p.id] : undefined;
+  if (dodger?.lives && dodger.downUntil > s.tick) return dodger.downHeading;
   const prepared = s.dodge?.athletes[p.id]?.pendingThrow;
   if (prepared) return prepared.heading;
   const skater = s.sportId === "cryptcheck" ? s.hockey?.skaters[p.id] : undefined;
@@ -156,11 +159,8 @@ function hockeyAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
   const skater = s.hockey?.skaters[p.id];
   let clip = "idle", phase = 0, instance = "hockey:idle";
   if (skater?.downTicks) {
-    const remaining = skater.downTicks, total = HOCKEY.downFall + HOCKEY.downHold + HOCKEY.downGetup;
-    clip = remaining > HOCKEY.downHold + HOCKEY.downGetup ? "knockdown-fall"
-      : remaining > HOCKEY.downGetup ? "knockdown" : "get-up";
-    phase = clip === "knockdown-fall" ? (total - remaining) / HOCKEY.downFall
-      : clip === "get-up" ? 1 - remaining / HOCKEY.downGetup : 0;
+    const remaining = skater.downTicks;
+    ({clip, phase} = knockdownPose(remaining, HOCKEY));
     instance = `hockey:down:${s.tick + remaining}:${clip}`;
   } else if (skater?.check) {
     const check = skater.check, activeEnd = HOCKEY.checkTell + HOCKEY.checkActive;
@@ -211,10 +211,23 @@ function hockeyAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
   return { clip, phase, instance, lift: 0 };
 }
 
-/** Release poses are pinned to authority receipts; possession never waits on art. */
+function knockdownPose(remaining: number, {downFall, downHold, downGetup}: {
+  downFall: number; downHold: number; downGetup: number;
+}) {
+  if (remaining > downHold + downGetup)
+    return {clip: "knockdown-fall", phase: (downFall + downHold + downGetup - remaining) / downFall};
+  if (remaining > downGetup) return {clip: "knockdown", phase: 0};
+  return {clip: "get-up", phase: 1 - remaining / downGetup};
+}
+
+/** Release poses follow authority receipts while possession advances in the simulation. */
 function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
   const d = s.dodge?.athletes[p.id], age = contact ? s.tick - (typeof contact.presentationTick === "number" ? contact.presentationTick : contact.tick) : 999;
   let clip = "idle", phase = 0, instance = "dodge:idle";
+  if (s.sportId === "crypt-dodge" && d?.lives && d.downUntil > s.tick) {
+    const pose = knockdownPose(d.downUntil - s.tick, DODGE);
+    return {...pose, instance: `dodge:down:${d.downUntil}:${pose.clip}`, lift: 0};
+  }
   if (p.staggerTicks > 0 || d?.lives === 0) { clip = "hit-recoil"; instance = "dodge:hit"; }
   else if (p.slideTicks || p.slideRecovery) { clip = p.slideTicks ? "dive" : "dive-recover"; phase = p.slideTicks ? 1 - p.slideTicks / 18 : 1 - p.slideRecovery / 15; instance = `dodge:dive:${s.tick + p.slideTicks}`; }
   else if (age >= 0 && age < 12 && ["dodge-catch", "guardian-catch"].includes(contact?.type ?? "")) { clip = "catch-contact"; instance = `dodge:catch:${contact?.tick}`; }

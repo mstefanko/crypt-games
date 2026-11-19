@@ -1,4 +1,4 @@
-"""Pack the preserved 96-frame source kit, with explicit cosmetic sockets.
+"""Pack the preserved new-mode source kit, with explicit cosmetic sockets.
 Run with .venv-assets/bin/python. Gameplay never reads these screen-space anchors.
 """
 from pathlib import Path
@@ -52,10 +52,29 @@ for name,meta in source['frames'].items():
   # Modules attach by their grip; objects retain authored floor pivots.
   socket={'grip':{'x':(box[0]+box[2])/2,'y':box[1]+(5 if name!='object.maul' else 3)}} if name in ['object.cannon','object.hook','object.maul'] else None
   add(key,im,pivot,socket)
+# Upright fire sits on the hand socket regardless of facing. In-flight fire
+# points right in source space and rotates about its root in the presenter.
+fire_sheets = [('fire-held', (10, 12), (12, 11)), ('fire-flight', (20, 6), (18, 9))]
+for effect, pivot, bounds in fire_sheets:
+ sheet = sprites.clean_alpha(Image.open(SRC / f'{effect}.png').convert('RGBA'))
+ for i in range(4):
+  col, row = i % 2, i // 2
+  frame = sheet.crop((col * sheet.width // 2, row * sheet.height // 2,
+                      (col + 1) * sheet.width // 2, (row + 1) * sheet.height // 2))
+  frame = frame.crop(frame.getbbox())
+  frame.thumbnail(bounds, Image.Resampling.NEAREST)
+  cell = Image.new('RGBA', (20, 12))
+  if effect == 'fire-held':
+   offset = (pivot[0] - frame.width // 2, pivot[1] - frame.height)
+  else:
+   offset = (pivot[0] - frame.width, pivot[1] - frame.height // 2)
+  cell.alpha_composite(frame, offset)
+  add(f'new.object.{effect}-{i}', cell, pivot)
+source_count = len(source['frames']) + len(fire_sheets) * 4
 frames,pages=sprites.pack_atlas(assets,OUT)
 for name,socket in anchors.items():frames[name]['anchors']=socket
-sources=[{'file':n,'sha256':hashlib.sha256((SRC/n).read_bytes()).hexdigest()} for n in ['athlete-front.png','athlete-back.png','guardian.png','equipment.png','manifest.json']]
-manifest={'version':2,'recipeId':'cryptball-new-modes-v1-2026-11-05','sampling':'nearest','pages':pages,'frames':frames,'clips':clips,'provenance':{'sourceFrames':96,'athletePoses':64,'guardianPoses':16,'objects':16,'sources':sources,'teamMaterialMask':'Existing teal-only constrained team conversion; neutral armor and skin preserved','guardianMaterialMask':'Purple armor hue only; telegraphs have fixed semantic colors','sockets':'Authored hand, weapon, crown and grip pixel anchors in original normalized frame space; cosmetic only'}}
+sources=[{'file':n,'sha256':hashlib.sha256((SRC/n).read_bytes()).hexdigest()} for n in ['athlete-front.png','athlete-back.png','guardian.png','equipment.png','manifest.json','fire-held.png','fire-flight.png']]
+manifest={'version':2,'recipeId':'cryptball-new-modes-v1-2026-11-05','sampling':'nearest','pages':pages,'frames':frames,'clips':clips,'provenance':{'sourceFrames':source_count,'athletePoses':64,'guardianPoses':16,'objects':16,'fireFrames':8,'sources':sources,'teamMaterialMask':'Existing teal-only constrained team conversion; neutral armor and skin preserved','guardianMaterialMask':'Purple armor hue only; telegraphs have fixed semantic colors','sockets':'Authored hand, weapon, crown and grip pixel anchors in original normalized frame space; cosmetic only'}}
 (OUT/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 (OUT/'LICENSES.txt').write_text('Original OpenAI ImageGen artwork. Preserved sources, prompts, extraction and source QA: apps/cryptball/art-src/new-modes-v1. Runtime importer: scripts/game-assets/import-cryptball-new-modes.py. No third-party sprites.\n')
 # Native and 3x socket proof against alternating light/dark backgrounds.
@@ -66,5 +85,5 @@ for row,pose in enumerate(POSES):
   key=f'new.ivory.{pose}.{direction}';x=col*112;y=row*92
   draw.rectangle((x,y,x+111,y+91),fill='#e1d4be' if (row+col)%2 else '#202530');proof.alpha_composite(images[key],(x,y+10));a=anchors[key]['hand'];draw.ellipse((x+a['x']-2,y+10+a['y']-2,x+a['x']+2,y+10+a['y']+2),outline='#ff4455');draw.text((x+2,y),direction+' '+pose,fill='#9b7453')
 proof.save(SRC/'runtime-sockets-1x.png');proof.resize((proof.width*3,proof.height*3),Image.Resampling.NEAREST).save(SRC/'runtime-sockets-3x.png')
-qa={'sourceFrames':len(source['frames']),'runtimeFrames':len(frames),'pages':len(pages),'handSockets':sum('hand'in a for a in anchors.values()),'weaponSockets':sum('weapon'in a for a in anchors.values()),'allClipsResolve':all(all(i in frames for i in ids)for ids in clips.values()),'allRgba':all(i.mode=='RGBA'for i in images.values()),'runtimeBytes':sum(p.stat().st_size for p in OUT.iterdir())}
+qa={'sourceFrames':source_count,'runtimeFrames':len(frames),'pages':len(pages),'handSockets':sum('hand'in a for a in anchors.values()),'weaponSockets':sum('weapon'in a for a in anchors.values()),'allClipsResolve':all(all(i in frames for i in ids)for ids in clips.values()),'allRgba':all(i.mode=='RGBA'for i in images.values()),'runtimeBytes':sum(p.stat().st_size for p in OUT.iterdir())}
 (SRC/'runtime-qa.json').write_text(json.dumps(qa,indent=2)+'\n');print(json.dumps(qa))

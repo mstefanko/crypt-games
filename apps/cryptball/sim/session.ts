@@ -8,6 +8,7 @@ import {
 } from "./team-identities";
 export { COURT, ROSTER, TUNING, SPEC_VERSION } from "./spec";
 import { ROSTER, matchConfig, type MatchConfig } from "./spec";
+import { CHECKPOINT_VERSION } from "./contract";
 import { validateCheckpoint } from "./checkpoint";
 import { DeterministicRandom } from "@onepage/game-simulation/random";
 import { validateTick } from "@onepage/game-simulation/tick-deadline";
@@ -510,7 +511,7 @@ export function createCryptballSession(
     capture() {
       const snapshot = structuredClone(state);
       snapshot.events = [];
-      return { version: 16, state: snapshot, rng: rng.capture() };
+      return { version: CHECKPOINT_VERSION, state: snapshot, rng: rng.capture() };
     },
     restore(value) {
       const staged = validateCheckpoint(value, rng.capture());

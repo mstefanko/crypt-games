@@ -10,6 +10,7 @@ import {
   DODGE,
   dodgeAI,
   dodgeAIResponse,
+  validateDodgeState,
 } from "../sim/modes/crypt-dodge/index";
 const F = 256;
 function fixture(mode: "match" | "practice" = "practice") {
@@ -725,4 +726,296 @@ it('separates two holders aiming at the same opponent instead of converging on o
  const commands=dodgeAI(s,new Map());
  expect(commands.get(holders[0].id)!.moveY).toBeLessThan(0);
  expect(commands.get(holders[1].id)!.moveY).toBeGreaterThan(0);
+});
+
+describe("Crypt Dodge fire returns", () => {
+  it.each(["standing", "dive"] as const)("earns one return from a hostile %s catch", kind => {
+    const { s, tick } = fixture();
+    const p = s.players[2];
+    p.x = 48 * F;
+    p.y = 0;
+    armed(s, p.id, kind);
+    flight(s, 28, 0, 350);
+    s.dodge!.ball.powered = kind === "standing";
+
+    tick({ [p.id]: { strikeHeld: true } });
+
+    const a = s.dodge!.athletes[p.id];
+    expect(s.possessionId).toBe(p.id);
+    expect(a.fireReturnUntil).toBe(s.tick + DODGE.fireReturnTicks);
+    expect(a.needsRelease).toBe(true);
+    expect(s.dodge!.ball.fireReturn).toBe(false);
+  });
+
+  it.each([
+    { charge: 0, ticksLeft: 1, speed: 231 },
+    { charge: 30, ticksLeft: 1, speed: 385 },
+    { charge: 0, ticksLeft: 0, speed: 210 },
+    { charge: 30, ticksLeft: 0, speed: 350 },
+  ])("checks readiness on release at charge $charge and $ticksLeft ticks remaining", ({
+    charge, ticksLeft, speed,
+  }) => {
+    const { s, tick } = fixture();
+    const p = s.players[0];
+    const a = s.dodge!.athletes[p.id];
+    const releaseTick = s.tick + 1 + DODGE.throwTell;
+    a.fireReturnUntil = releaseTick + ticksLeft;
+    p.charging = true;
+    p.chargeTicks = charge;
+    tick({ [p.id]: { aim: 0, strikeReleased: true } });
+    while (s.tick < releaseTick) tick();
+
+    expect(s.dodge!.ball.fireReturn).toBe(ticksLeft > 0);
+    expect(s.dodge!.ball.powered).toBe(charge === DODGE.chargeTicks);
+    expect(s.ball.vx).toBe(speed * F);
+    expect(a.fireReturnUntil).toBe(0);
+  });
+
+  it.each(["pass", "unavailable pass", "dive", "transfer"] as const)(
+    "forfeits readiness on %s without empowering a later pickup",
+    action => {
+      const { s, tick } = fixture();
+      const p = s.players[0], mate = s.players[1];
+      const a = s.dodge!.athletes[p.id];
+      p.x = -100 * F;
+      p.y = 0;
+      mate.x = -70 * F;
+      mate.y = 0;
+      a.fireReturnUntil = s.tick + DODGE.fireReturnTicks;
+      if (action === "unavailable pass") s.dodge!.athletes[mate.id].lives = 0;
+      if (action === "transfer") {
+        s.dodge!.balls[0].possessionDeadline = s.tick + 1;
+        s.dodge!.balls[0].transferAt = s.tick + 1;
+      }
+      tick({ [p.id]: action === "dive" ? { slide: true } : { pass: action.includes("pass") } });
+      expect(a.fireReturnUntil).toBe(0);
+      expect(s.dodge!.ball.fireReturn).toBe(false);
+      if (action === "pass") {
+        while (s.dodge!.ball.state === "friendly-pass" && s.tick < 40) tick();
+        expect(s.possessionId).toBe(mate.id);
+        expect(s.dodge!.athletes[mate.id].passAssistUntil).toBe(s.tick + DODGE.assistTicks);
+        expect(s.dodge!.athletes[mate.id].fireReturnUntil).toBe(0);
+      }
+    },
+  );
+
+  it.each(["standing", "dive"] as const)("hits through an active %s catch", kind => {
+    const { s, tick } = fixture();
+    const p = s.players[2], a = s.dodge!.athletes[p.id];
+    p.x = 40 * F;
+    p.y = 0;
+    armed(s, p.id, kind);
+    p.slideTicks = kind === "dive" ? 14 : 0;
+    flight(s, 27, 0, 385);
+    s.dodge!.ball.fireReturn = true;
+    s.dodge!.ball.powered = kind === "standing";
+
+    tick();
+
+    expect(a.lives).toBe(2);
+    expect(a.downUntil).toBe(s.tick + DODGE.downFall + DODGE.downHold + DODGE.downGetup);
+    expect(a.catchKind).toBe(null);
+    expect(p.slideTicks).toBe(0);
+    expect(s.events.some(e => e.type === "dodge-catch")).toBe(false);
+    expect(s.dodge!.ball.fireReturn).toBe(false);
+  });
+
+  it.each([0, 1])("cancels a pending fire return and keeps the held ball through recovery with attack ball %i", index => {
+    const { s, tick } = fixture();
+    const p = s.players[2], a = s.dodge!.athletes[p.id];
+    const [first, second] = s.dodge!.balls;
+    const attack = s.dodge!.balls[index], held = s.dodge!.balls[1 - index];
+    p.x = 40 * F;
+    p.y = 0;
+    flight(s, 27, 0, 385);
+    first.mode.fireReturn = true;
+    if (attack === second) {
+      Object.assign(second.mode, first.mode);
+      Object.assign(second.physical, first.physical);
+    }
+    Object.assign(held.mode, {
+      state: "held", holderId: p.id, receivingTeam: p.team, attackingTeam: null, fireReturn: false,
+    });
+    held.possessionTeam = p.team;
+    held.possessionDeadline = s.tick + DODGE.possessionTicks;
+    a.fireReturnUntil = s.tick + DODGE.fireReturnTicks;
+    a.pendingThrow = { releaseTick: s.tick + 2, heading: 128, charge: 30 };
+    p.dashTicks = 4;
+    p.dashHeading = 64;
+
+    tick();
+
+    expect(a.fireReturnUntil).toBe(0);
+    expect(a.pendingThrow).toBe(null);
+    expect(p.dashTicks).toBe(0);
+    expect(p.vx).toBe(0);
+    expect(p.vy).toBe(0);
+    expect(held.mode.holderId).toBe(p.id);
+    const deadline = held.possessionDeadline;
+    const end = a.downUntil;
+    // Use the authoritative player coordinates because the first substep preceded impact.
+    const y = p.y;
+    while (s.tick < end - 1) {
+      tick({ [p.id]: { strikePressed: true, strikeHeld: true, moveY: 1, slide: true, dash: true, pass: true } });
+    }
+    expect(held.possessionDeadline).toBe(deadline);
+    expect(held.mode.holderId).toBe(p.id);
+    expect(p.y).toBe(y);
+    tick({ [p.id]: { strikePressed: true, strikeHeld: true, moveY: 1 } });
+    expect(p.y).toBeGreaterThan(y);
+    expect(p.immunityTicks).toBeGreaterThan(0);
+    expect(p.charging).toBe(false);
+    tick();
+    tick({ [p.id]: { strikePressed: true, strikeHeld: true } });
+    expect(p.charging).toBe(true);
+  });
+
+  it.each([false, true])("damage wins same-tick readiness with catch on ball %s", catchSecond => {
+    const { s, tick } = fixture();
+    const p = s.players[2], a = s.dodge!.athletes[p.id];
+    p.x = 40 * F;
+    p.y = 0;
+    armed(s, p.id);
+    flight(s, catchSecond ? 29 : 24, 0, 350);
+    const second = s.dodge!.balls[1];
+    Object.assign(second.mode, s.dodge!.ball, { throwId: 2, powered: !catchSecond });
+    Object.assign(second.physical, s.ball, { x: (catchSecond ? 24 : 29) * F });
+    if (catchSecond) s.dodge!.ball.powered = true;
+    // The damaging ball approaches from behind the facing catch.
+    const hit = s.dodge!.balls[catchSecond ? 0 : 1].physical;
+    hit.x = 51 * F;
+    hit.vx = -350 * F;
+
+    tick();
+
+    expect(a.lives).toBe(2);
+    expect(a.fireReturnUntil).toBe(0);
+    expect(s.events.filter(e => e.type === "dodge-catch")).toHaveLength(catchSecond ? 0 : 1);
+  });
+
+  it.each([false, true])("recovery gates possession, with a friendly pass %s", passing => {
+    const { s, tick } = fixture();
+    const [holder, receiver] = s.players;
+    holder.x = -100 * F;
+    holder.y = 0;
+    receiver.x = -75 * F;
+    receiver.y = 0;
+    s.dodge!.athletes[receiver.id].downUntil = s.tick + 2;
+    if (!passing) {
+      const b = s.dodge!.balls[1];
+      b.physical.x = receiver.x;
+      b.physical.y = receiver.y;
+    }
+
+    const b = s.dodge!.balls[passing ? 0 : 1];
+    tick(passing ? { [holder.id]: { pass: true, aim: 0 } } : undefined);
+    expect(b.mode.holderId).toBe(null);
+    tick();
+    expect(b.mode.holderId).toBe(receiver.id);
+    expect(s.dodge!.athletes[receiver.id].fireReturnUntil).toBe(0);
+  });
+
+  it.each([false, true])("both fire returns launch before contact, with a shared target %s", sharedTarget => {
+    const { s, tick } = fixture();
+    const [p, mate, firstVictim, secondVictim] = s.players;
+    p.x = mate.x = -40 * F;
+    p.y = firstVictim.y = -8 * F;
+    mate.y = 8 * F;
+    firstVictim.x = 24 * F;
+    secondVictim.x = sharedTarget ? 100 * F : 24 * F;
+    secondVictim.y = 8 * F;
+    const balls = s.dodge!.balls;
+    for (const [i, thrower] of [p, mate].entries()) {
+      const b = balls[i], a = s.dodge!.athletes[thrower.id];
+      Object.assign(b.mode, {
+        state: "held", holderId: thrower.id, receivingTeam: thrower.team,
+      });
+      b.possessionTeam = thrower.team;
+      b.possessionDeadline = s.tick + DODGE.possessionTicks;
+      a.fireReturnUntil = s.tick + DODGE.fireReturnTicks;
+      a.pendingThrow = {
+        charge: DODGE.chargeTicks,
+        heading: i && sharedTarget ? 246 : 0,
+        releaseTick: s.tick + 1,
+      };
+    }
+    tick();
+    expect(balls.map(b => b.mode.fireReturn)).toEqual([true, true]);
+    expect(balls.map(b => b.mode.throwId)).toEqual([1, 2]);
+    expect(s.events.filter(e => e.type === "dodge-throw")).toHaveLength(2);
+    validateDodgeState(s);
+
+    for (let i = 0; i < 15; i++) tick();
+    expect(balls.map(b => b.mode.fireReturn)).toEqual([false, false]);
+    expect(s.dodge!.athletes[firstVictim.id].lives).toBe(2);
+    expect(s.dodge!.athletes[secondVictim.id].lives).toBe(sharedTarget ? 3 : 2);
+  });
+
+  it("drops an eliminated holder's second ball when sudden death ends on impact", () => {
+    const { s, tick } = fixture("match");
+    const p = s.players[2], a = s.dodge!.athletes[p.id];
+    p.x = 40 * F;
+    p.y = 0;
+    a.lives = 1;
+    a.fireReturnUntil = s.tick + DODGE.fireReturnTicks;
+    s.dodge!.subphase = "sudden-death";
+    flight(s, 27, 0, 385);
+    s.dodge!.ball.fireReturn = true;
+    const held = s.dodge!.balls[1];
+    Object.assign(held.mode, { state: "held", holderId: p.id });
+    held.possessionTeam = p.team;
+    held.possessionDeadline = s.tick + DODGE.possessionTicks;
+
+    tick();
+
+    expect(s.dodge!.roundWinner).toBe(0);
+    expect(a.lives).toBe(0);
+    expect(a.downUntil).toBe(0);
+    expect(held.mode.state).toBe("dead-loose");
+    validateDodgeState(s);
+  });
+
+  it.each(["wall", "floor", "immunity", "out"] as const)(
+    "%s extinguishes the flame without adding an invalid recovery",
+    outcome => {
+      const { s, tick } = fixture();
+      const p = s.players[2], a = s.dodge!.athletes[p.id];
+      p.x = 40 * F;
+      p.y = 0;
+      flight(s, outcome === "wall" ? 159 : 27, outcome === "wall" ? 70 : 0, 385);
+      s.dodge!.ball.fireReturn = true;
+      if (outcome === "floor") {
+        s.ball.z = DODGE.ballRadius;
+        s.ball.vz = -20 * F;
+      }
+      if (outcome === "immunity") p.immunityTicks = 10;
+      if (outcome === "out") a.lives = 1;
+
+      tick();
+
+      expect(s.dodge!.ball.fireReturn).toBe(false);
+      expect(a.downUntil).toBe(0);
+      expect(a.lives).toBe(outcome === "out" ? 0 : 3);
+    },
+  );
+
+  it("moves sideways into open court after the seeded bot reaction", () => {
+    const { s } = fixture();
+    const p = s.players[2];
+    p.x = 48 * F;
+    p.y = 85 * F;
+    flight(s, 12, 85, 385);
+    s.dodge!.ball.fireReturn = true;
+    const response = dodgeAIResponse(s.dodge!.aiSeed, s.dodge!.ball.throwId, 0);
+    s.tick = s.dodge!.ball.releaseTick + response.reactionTicks - 1;
+    const before = dodgeAI(s, new Map()).get(p.id)!;
+    expect(before.dash).toBeUndefined();
+    s.tick++;
+    const after = dodgeAI(s, new Map()).get(p.id)!;
+    expect(after.strikePressed).toBeUndefined();
+    expect(after.slide).toBeUndefined();
+    expect(after.moveX).toBe(0);
+    expect(after.moveY).toBe(-1);
+    expect(after.dash).toBe(true);
+  });
 });

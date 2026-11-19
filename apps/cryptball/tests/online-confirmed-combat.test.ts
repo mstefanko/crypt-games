@@ -105,3 +105,32 @@ it('draws the continuing trajectory of a confirmed Dodge throw through contact o
   const reset = confirmedCombatPresentation(predicted, authority);
   expect(reset.dodge!.balls.map(b => b.physical.x)).toEqual([100 * 256, 100 * 256]);
 });
+
+it("confirms each Dodge fire trajectory, readiness and victim recovery from the same sample", () => {
+  const authority = createCryptballSession({ sportId: "crypt-dodge" }).observe();
+  const predicted = structuredClone(authority);
+  for (const [i, known] of authority.dodge!.balls.entries()) {
+    const local = predicted.dodge!.balls[i];
+    Object.assign(known.mode, {
+      state: "hostile-flight",
+      throwId: i + 1,
+      releaseTick: 12,
+      fireReturn: i === 0,
+    });
+    Object.assign(local.mode, known.mode, { fireReturn: i === 1 });
+    known.physical.x = 20 * 256;
+    local.physical.x = 40 * 256;
+  }
+  const [ready, down, unhurt] = authority.players.map((p) => p.id);
+  Object.assign(authority.dodge!.athletes[ready], { fireReturnUntil: 300 });
+  Object.assign(authority.dodge!.athletes[down], { downUntil: 24, downHeading: 128, lives: 2 });
+  Object.assign(predicted.dodge!.athletes[unhurt], { downUntil: 24, downHeading: 64, lives: 2 });
+  const drawn = confirmedCombatPresentation(predicted, authority);
+  expect(drawn.dodge!.balls.map((ball) => [ball.mode.fireReturn, ball.physical.x]))
+    .toEqual([[true, 20 * 256], [false, 20 * 256]]);
+  expect(drawn.ball).toBe(drawn.dodge!.balls[0].physical);
+  expect(drawn.dodge!.ball).toBe(drawn.dodge!.balls[0].mode);
+  expect(drawn.dodge!.athletes[ready].fireReturnUntil).toBe(300);
+  expect(drawn.dodge!.athletes[down]).toMatchObject({ downUntil: 24, downHeading: 128, lives: 2 });
+  expect(drawn.dodge!.athletes[unhurt]).toMatchObject({ downUntil: 0, downHeading: 0, lives: 3 });
+});

@@ -19,8 +19,8 @@ import {
 } from "../../rules";
 import { event, recordStat } from "../../actions";
 import { makePlayer } from "../../match";
-import { DODGE } from "./spec";
-export { DODGE } from "./spec";
+import { DODGE, DODGE_DOWN_TICKS } from "./spec";
+export { DODGE, DODGE_DOWN_TICKS } from "./spec";
 export interface DodgeAthlete {
   lives: number;
   aiThrowId: number;
@@ -32,6 +32,9 @@ export interface DodgeAthlete {
   needsRelease: boolean;
   collectAfter: number;
   passAssistUntil: number;
+  fireReturnUntil: number;
+  downUntil: number;
+  downHeading: number;
   pendingThrow: {
     releaseTick: number;
     heading: number;
@@ -53,6 +56,7 @@ export interface CryptDodgeState {
   balls: DodgeBall[];
   ball: {
     powered: boolean;
+    fireReturn: boolean;
     origin?: CommandOrigin;
     state: "held" | "friendly-pass" | "hostile-flight" | "dead-loose" | "reset";
     holderId: string | null;
@@ -110,6 +114,9 @@ function athlete(): DodgeAthlete {
     needsRelease: false,
     collectAfter: 0,
     passAssistUntil: 0,
+    fireReturnUntil: 0,
+    downUntil: 0,
+    downHeading: 0,
     pendingThrow: null,
   };
 }
@@ -136,6 +143,7 @@ function hold(s: State, p: Player, caught = false) {
   const d = s.dodge!,
     b = d.ball;
   const priorTeam = d.possessionTeam;
+  b.fireReturn = false;
   b.state = "held";
   b.holderId = p.id;
   b.attackingTeam = null;
@@ -160,7 +168,10 @@ function hold(s: State, p: Player, caught = false) {
 function dead(s: State, team: Team, x = s.ball.x, y = s.ball.y) {
   x = Math.max(-161 * F, Math.min(161 * F, x));
   y = Math.max(-91 * F, Math.min(91 * F, y));
-  const b = s.dodge!.ball;
+  const d = s.dodge!,
+    b = d.ball;
+  if (b.holderId) d.athletes[b.holderId].fireReturnUntil = 0;
+  b.fireReturn = false;
   b.state = "dead-loose";
   b.holderId = null;
   b.attackingTeam = null;
@@ -225,6 +236,7 @@ export function resetDodge(s: State, seed?: number) {
     balls: [],
     ball: {
       powered: false,
+      fireReturn: false,
       state: "held",
       holderId: null,
       attackingTeam: null,
@@ -285,11 +297,16 @@ function finishRound(s: State, winner: Team | "draw") {
   const d = s.dodge!;
   d.roundWinner = winner;
   d.subphase = "round-end";
+  for (const b of d.balls) b.mode.fireReturn = false;
   for (const p of s.players) {
     p.charging = false;
     p.chargeTicks = 0;
     p.vx = p.vy = 0;
-    d.athletes[p.id].pendingThrow = null;
+    const a = d.athletes[p.id];
+    a.pendingThrow = null;
+    a.fireReturnUntil = 0;
+    a.downUntil = 0;
+    a.downHeading = 0;
   }
   if (winner === "draw") d.drawnRounds++;
   else s.score[winner]++;
@@ -317,9 +334,9 @@ function compare(s: State): Team | null {
   return null;
 }
 function catchActive(s: State, p: Player) {
-  if (occupied(s, p.id)) return false;
   const a = s.dodge!.athletes[p.id],
     elapsed = s.tick - a.catchStart;
+  if (s.tick < a.downUntil || occupied(s, p.id)) return false;
   return a.catchKind === "standing"
     ? elapsed >= DODGE.catchTell &&
         elapsed < DODGE.catchTell + DODGE.catchActive &&
@@ -345,6 +362,7 @@ function release(
   const d = s.dodge!,
     b = d.ball;
   if (b.state !== "held" || b.holderId !== p.id) return;
+  const a = d.athletes[p.id];
   socket(s, p);
   s.ball.x = Math.max(-161 * F, Math.min(161 * F, s.ball.x));
   s.ball.y = Math.max(-91 * F, Math.min(91 * F, s.ball.y));
@@ -361,18 +379,23 @@ function release(
   const empowered = !pass && s.tick <= d.athletes[p.id].passAssistUntil && d.athletes[p.id].passAssistUntil > 0;
   if (empowered) charge = DODGE.chargeTicks;
   b.powered = !pass && charge >= DODGE.chargeTicks;
+  b.fireReturn = !pass && s.tick < a.fireReturnUntil;
+  a.fireReturnUntil = 0;
   if (!pass) d.athletes[p.id].passAssistUntil = 0;
   const h = target
     ? aimHeading(target.x - s.ball.x, target.y - s.ball.y)
     : heading;
   const v = headingVector(h),
-    speed = pass
+    ordinarySpeed = pass
       ? DODGE.passSpeed
       : DODGE.quickSpeed +
         Math.round(
           ((DODGE.chargedSpeed - DODGE.quickSpeed) * charge) /
             DODGE.chargeTicks,
-        );
+        ),
+    speed = b.fireReturn
+      ? Math.round(ordinarySpeed * DODGE.fireSpeedMultiplier)
+      : ordinarySpeed;
   b.state = pass ? "friendly-pass" : "hostile-flight";
   b.holderId = null;
   b.throwId = Math.max(...d.balls.map(b => b.mode.throwId)) + 1;
@@ -404,6 +427,7 @@ function release(
     origin,
     throwId: b.throwId,
     powered: b.powered,
+    fireReturn: b.fireReturn,
   });
 }
 function input(s: State, p: Player, c: CommandFrame) {
@@ -413,15 +437,19 @@ function input(s: State, p: Player, c: CommandFrame) {
     p.vx = p.vy = 0;
     return;
   }
-  if (c.aim !== undefined) p.heading = ((Math.round(c.aim) % 256) + 256) % 256;
-  else if (c.moveX || c.moveY)
-    p.heading = aimHeading(c.moveX ?? 0, c.moveY ?? 0);
   // A caught ball cannot inherit the held catch button as a new offensive press.
   const pressed = !!c.strikePressed && !a.primaryHeld;
   if (!c.strikeHeld && !c.strikePressed) {
     a.primaryHeld = false;
     a.needsRelease = false;
   } else if (c.strikeHeld || c.strikePressed) a.primaryHeld = true;
+  if (s.tick < a.downUntil) {
+    p.vx = p.vy = 0;
+    return;
+  }
+  if (c.aim !== undefined) p.heading = ((Math.round(c.aim) % 256) + 256) % 256;
+  else if (c.moveX || c.moveY)
+    p.heading = aimHeading(c.moveX ?? 0, c.moveY ?? 0);
   const held =
     s.dodge!.ball.state === "held" && s.dodge!.ball.holderId === p.id;
   if (c.cancel) {
@@ -571,12 +599,18 @@ function movement(s: State): Path[] {
         r = 14 * F;
       if (n >= r) continue;
       const nx = n ? dx / n : 0,
-        ny = n ? dy / n : 1,
-        push = (r - n) / 2;
-      p.x -= Math.round(nx * push);
-      p.y -= Math.round(ny * push);
-      q.x += Math.round(nx * push);
-      q.y += Math.round(ny * push);
+        ny = n ? dy / n : 1;
+      const pDown = s.tick < s.dodge!.athletes[p.id].downUntil;
+      const qDown = s.tick < s.dodge!.athletes[q.id].downUntil;
+      const push = pDown || qDown ? r - n : (r - n) / 2;
+      if (!pDown) {
+        p.x -= Math.round(nx * push);
+        p.y -= Math.round(ny * push);
+      }
+      if (!qDown) {
+        q.x += Math.round(nx * push);
+        q.y += Math.round(ny * push);
+      }
       clampDodgePlayer(p);
       clampDodgePlayer(q);
     }
@@ -593,7 +627,9 @@ function ding(s: State, p: Player) {
   d.ball.hitClaim = p.id;
   const damaged = !p.immunityTicks;
   if (damaged) {
+    const fireReturn = d.ball.fireReturn;
     a.lives--;
+    a.fireReturnUntil = 0;
     p.immunityTicks = DODGE.immunity;
     p.staggerTicks = 12;
     a.collectAfter = s.tick + DODGE.collectionLockout;
@@ -603,10 +639,17 @@ function ding(s: State, p: Player) {
     p.slideTicks = 0;
     p.slideRecovery = 0;
     a.catchKind = null;
+    if (fireReturn && a.lives) {
+      a.downUntil = s.tick + DODGE_DOWN_TICKS;
+      a.downHeading = aimHeading(s.ball.vx, s.ball.vy);
+      p.dashTicks = 0;
+      p.vx = p.vy = p.rx = p.ry = 0;
+    }
     ballEvent(s, "dodge-ding", p, {
       lives: a.lives,
       throwId: d.ball.throwId,
       origin: d.ball.origin,
+      fireReturn,
     });
     if (!a.lives) {
       p.vx = p.vy = 0;
@@ -692,6 +735,7 @@ function ballStep(s: State, paths: Path[]) {
           !p.slideTicks &&
           !p.slideRecovery &&
           !p.staggerTicks &&
+          s.tick >= a.downUntil &&
           s.tick >= a.collectAfter
         ) {
           const t = circleSweepCircle({ ...start, radius: 5 * F }, relative, {
@@ -703,7 +747,7 @@ function ballStep(s: State, paths: Path[]) {
         }
         continue;
       }
-      if (catchActive(s, p)) {
+      if (!db.fireReturn && catchActive(s, p)) {
         const queryBallRadius =
           a.catchKind === "dive" ? 9 * F : DODGE.ballRadius;
         const radius =
@@ -759,12 +803,16 @@ function ballStep(s: State, paths: Path[]) {
       if (contact.kind === "receive") {
         d.athletes[p.id].passAssistUntil = s.tick + DODGE.assistTicks;
         ballEvent(s, "pass-complete", p, { passerId: passer });
-      } else
+      } else {
+        // A ding in an earlier substep sets immunity before the end-of-tick decay.
+        if (s.phase === "play" && p.immunityTicks !== DODGE.immunity)
+          d.athletes[p.id].fireReturnUntil = s.tick + DODGE.fireReturnTicks;
         ballEvent(s, "dodge-catch", p, {
           throwId: db.throwId,
           diving,
           origin: d.athletes[p.id].catchOrigin,
         });
+      }
     } else if (contact.kind === "body") ding(s, contact.p!);
     else if (contact.kind === "floor") {
       dead(s, b.x === 0 ? db.receivingTeam : b.x < 0 ? 0 : 1);
@@ -810,6 +858,7 @@ function ballStep(s: State, paths: Path[]) {
           p.team === side &&
           !p.slideTicks &&
           !p.staggerTicks &&
+          s.tick >= d.athletes[p.id].downUntil &&
           s.tick >= d.athletes[p.id].collectAfter &&
           length(p.x - b.x, p.y - b.y) <= 17 * F,
       )
@@ -840,6 +889,23 @@ export function dodgeAIResponse(seed: number, throwId: number, slot: number) {
     dive: owner.drawInteger("cryptball", "dodge-response", 5) === 0,
   };
 }
+function fireDodgeTarget(p: Player, ball: DodgeBall["physical"]) {
+  const sideways = normalized(-ball.vy, ball.vx);
+  const minX = p.team === 0 ? -159 * F : DODGE.halfStrip;
+  const maxX = p.team === 0 ? -DODGE.halfStrip : 159 * F;
+  const target = (sign: number) => ({
+    x: Math.max(minX, Math.min(maxX, p.x + sign * sideways.x * 32 * F)),
+    y: Math.max(-89 * F, Math.min(89 * F, p.y + sign * sideways.y * 32 * F)),
+  });
+  const a = target(1), b = target(-1);
+  // Prefer room to move laterally, breaking ties toward the wider side of the flight path.
+  const aRoom = (a.x - p.x) * sideways.x + (a.y - p.y) * sideways.y;
+  const bRoom = (p.x - b.x) * sideways.x + (p.y - b.y) * sideways.y;
+  const offset = (p.x - ball.x) * sideways.x + (p.y - ball.y) * sideways.y;
+  const preferA = aRoom > bRoom ||
+    (aRoom === bRoom && (offset > 0 || (offset === 0 && sideways.y > 0)));
+  return preferA ? a : b;
+}
 export function dodgeAI(
   s: State,
   humans: Map<string, CommandFrame>,
@@ -847,7 +913,7 @@ export function dodgeAI(
   const out = new Map<string, CommandFrame>(),
     d = s.dodge!;
   for (const p of s.players) {
-    if (humans.has(p.id) || !living(s, p)) continue;
+    if (humans.has(p.id) || !living(s, p) || s.tick < d.athletes[p.id].downUntil) continue;
     const selected = d.balls.filter(b => !b.retired).sort((a,b) => {
       const rank = (b: DodgeBall) => b.mode.holderId === p.id ? -1e9 :
         b.mode.state === "hostile-flight" && b.mode.attackingTeam !== p.team ? -1e8 + length(b.physical.x-p.x,b.physical.y-p.y) :
@@ -901,6 +967,7 @@ export function dodgeAI(
           !p.charging &&
           db.throwId % 4 === 1 &&
           d.possessionDeadline - s.tick > 90 &&
+          s.tick >= a.fireReturnUntil &&
           s.tick > a.passAssistUntil
         ) {
           c = { pass: true, aim: c.aim };
@@ -932,7 +999,7 @@ export function dodgeAI(
           y = s.ball.y;
         }
       }
-    } else if (db.state === "hostile-flight" && p.team !== db.attackingTeam) {
+    } else if (db.state === "hostile-flight" && p.team !== db.attackingTeam && !db.fireReturn) {
       c.aim = aimHeading(s.ball.x - p.x, s.ball.y - p.y);
       const dist = length(s.ball.x - p.x, s.ball.y - p.y);
       // One deliberate response per live throw, after a bounded reaction delay.
@@ -960,7 +1027,15 @@ export function dodgeAI(
     }
     const threat = d.balls.filter(b => !b.retired && b.mode.state === "hostile-flight" && b.mode.attackingTeam !== p.team)
       .sort((a,b) => length(a.physical.x-p.x,a.physical.y-p.y)-length(b.physical.x-p.x,b.physical.y-p.y))[0];
-    if (holder && threat && s.tick-threat.mode.releaseTick >= response.reactionTicks && length(threat.physical.x-p.x,threat.physical.y-p.y)<55*F) {
+    if (threat?.mode.fireReturn &&
+        s.tick - threat.mode.releaseTick >= dodgeAIResponse(d.aiSeed, threat.mode.throwId, slot).reactionTicks &&
+        length(threat.physical.x - p.x, threat.physical.y - p.y) < 55 * F) {
+      ({ x, y } = fireDodgeTarget(p, threat.physical));
+      if (!holder) {
+        c.aim = aimHeading(x - p.x, y - p.y);
+        c.dash = !p.dashCooldown && (x !== p.x || y !== p.y);
+      }
+    } else if (holder && threat && !threat.mode.fireReturn && s.tick-threat.mode.releaseTick >= response.reactionTicks && length(threat.physical.x-p.x,threat.physical.y-p.y)<55*F) {
       y=p.y+(threat.physical.vy >= 0 ? -30 : 30)*F;
       c.dash = !p.dashCooldown;
     }
@@ -988,12 +1063,31 @@ export function stepDodge(
     commands = dodgeAI(s, humans);
   for (const [id, c] of humans) commands.set(id, c);
   for (const p of s.players) {
+    const a = d.athletes[p.id];
+    if (s.tick >= a.fireReturnUntil) a.fireReturnUntil = 0;
+    if (a.downUntil && s.tick >= a.downUntil) {
+      a.downUntil = 0;
+      a.downHeading = 0;
+    }
     const b = d.balls.find(b => !b.retired && b.mode.holderId === p.id) ?? d.balls[0];
     bind(s,b); input(s, p, commands.get(p.id) ?? {}); save(s,b);
   }
   for (let sub = 0; sub < 4 && s.phase === "play"; sub++) {
     const paths = movement(s);
-    for (const b of d.balls) if (!b.retired) { bind(s,b); ballStep(s, paths); save(s,b); }
+    for (const b of d.balls) {
+      if (s.phase !== "play") break;
+      if (b.retired) continue;
+      bind(s, b);
+      ballStep(s, paths);
+      save(s, b);
+    }
+  }
+  // A final hit can follow the held ball's last substep or end sudden death.
+  for (const b of d.balls) {
+    if (!b.mode.holderId || d.athletes[b.mode.holderId].lives) continue;
+    bind(s, b);
+    dead(s, b.mode.receivingTeam);
+    save(s, b);
   }
   primary(s);
   for (const p of s.players) {
@@ -1162,7 +1256,7 @@ function validateSingleDodgeState(s: State) {
     const a = d.athletes[p.id];
     keys(
       a,
-      "lives,aiThrowId,catchStart,catchKind,catchReady,primaryHeld,needsRelease,collectAfter,passAssistUntil,pendingThrow",
+      "lives,aiThrowId,catchStart,catchKind,catchReady,primaryHeld,needsRelease,collectAfter,passAssistUntil,fireReturnUntil,downUntil,downHeading,pendingThrow",
       ["catchOrigin"],
     );
     origin(a.catchOrigin);
@@ -1172,6 +1266,15 @@ function validateSingleDodgeState(s: State) {
     integer(a.catchReady, 0, 10000100);
     integer(a.collectAfter, 0, 10000100);
     integer(a.passAssistUntil, 0, 10000100);
+    integer(a.fireReturnUntil, 0, s.tick + DODGE.fireReturnTicks);
+    integer(a.downUntil, 0, s.tick + DODGE_DOWN_TICKS);
+    integer(a.downHeading, 0, 255);
+    if (
+      (a.fireReturnUntil && (a.fireReturnUntil <= s.tick || !a.lives || !occupied(s, p.id))) ||
+      (a.downUntil && (a.downUntil <= s.tick || !a.lives || a.fireReturnUntil))
+    ) {
+      throw Error("Invalid Dodge recovery state");
+    }
     if (
       ![null, "standing", "dive"].includes(a.catchKind) ||
       typeof a.primaryHeld !== "boolean" ||
@@ -1193,7 +1296,7 @@ function validateSingleDodgeState(s: State) {
   const b = d.ball;
   keys(
     b,
-    "powered,state,holderId,attackingTeam,throwId,releaseTick,hitClaim,receivingTeam,passTarget,passerId,unreachableTicks,lastX,lastY",
+    "powered,fireReturn,state,holderId,attackingTeam,throwId,releaseTick,hitClaim,receivingTeam,passTarget,passerId,unreachableTicks,lastX,lastY",
     ["origin"],
   );
   origin(b.origin);
@@ -1220,7 +1323,8 @@ function validateSingleDodgeState(s: State) {
   if (
     (b.state === "held") !== (b.holderId !== null) ||
     s.possessionId !== b.holderId ||
-    (b.state === "hostile-flight") !== (b.attackingTeam !== null)
+    (b.state === "hostile-flight") !== (b.attackingTeam !== null) ||
+    (b.fireReturn && (b.state !== "hostile-flight" || d.subphase === "round-end"))
   )
     throw Error("Invalid Dodge ball lifecycle");
   if (
@@ -1258,8 +1362,9 @@ export function validateDodgeState(s: State) {
   if (!d || !Array.isArray(d.balls) || d.balls.length !== 2) throw Error("Invalid Dodge balls");
   if (JSON.stringify(d.ball) !== JSON.stringify(d.balls[0].mode) || JSON.stringify(s.ball) !== JSON.stringify(d.balls[0].physical) || s.possessionId !== d.balls[0].mode.holderId || d.possessionTeam !== d.balls[0].possessionTeam || d.possessionDeadline !== d.balls[0].possessionDeadline || d.transferAt !== d.balls[0].transferAt) throw Error("Invalid Dodge primary alias");
   const holders = new Set<string>();
+  const maxSpeed = Math.round(DODGE.chargedSpeed * DODGE.fireSpeedMultiplier);
   for (const [i,b] of d.balls.entries()) {
-    if (!b || Object.keys(b).sort().join(",") !== "id,mode,physical,possessionDeadline,possessionTeam,retired,transferAt" || b.id !== `dodge-${i}` || typeof b.retired !== "boolean" || typeof b.mode?.powered !== "boolean") throw Error("Invalid Dodge ball identity");
+    if (!b || Object.keys(b).sort().join(",") !== "id,mode,physical,possessionDeadline,possessionTeam,retired,transferAt" || b.id !== `dodge-${i}` || typeof b.retired !== "boolean" || typeof b.mode?.powered !== "boolean" || typeof b.mode.fireReturn !== "boolean") throw Error("Invalid Dodge ball identity");
     if (b.retired && !["dead-loose","reset"].includes(b.mode.state)) throw Error("Retired live Dodge ball");
     if (b.mode.holderId) { if (holders.has(b.mode.holderId)) throw Error("Duplicate Dodge holder"); holders.add(b.mode.holderId); }
     if (!b.physical || Object.keys(b.physical).sort().join(",") !== Object.keys(d.balls[0].physical).sort().join(",") || Object.values(b.physical).some(v => typeof v === "number" && (!Number.isSafeInteger(v) || Math.abs(v) > 100000000))) throw Error("Invalid Dodge physics");
@@ -1270,7 +1375,7 @@ export function validateDodgeState(s: State) {
       if (b.physical[key] !== null && !s.players.some(p => p.id === b.physical[key])) throw Error("Invalid Dodge physical reference");
     }
     for (const key of ["passTeam","powerTeam"] as const) if (![null,0,1].includes(b.physical[key])) throw Error("Invalid Dodge physical team");
-    if (b.physical.z < 0 || b.physical.z > 36*F || Math.abs(b.physical.vx)>360*F || Math.abs(b.physical.vy)>360*F) throw Error("Invalid Dodge flight bounds");
+    if (b.physical.z < 0 || b.physical.z > 36*F || Math.abs(b.physical.vx) > maxSpeed || Math.abs(b.physical.vy) > maxSpeed) throw Error("Invalid Dodge flight bounds");
     const candidate = { ...s, dodge: { ...d } };
     bind(candidate,b); validateSingleDodgeState(candidate);
   }

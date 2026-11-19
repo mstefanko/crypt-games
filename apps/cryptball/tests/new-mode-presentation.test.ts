@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createCryptballSession } from '../sim/session';
-import { athleteAnimation } from '../src/animation';
+import { athleteAnimation, athleteHeading } from '../src/animation';
+import { DODGE } from '../sim/modes/crypt-dodge/spec';
 import { athleteClipId, SPORT_ART_PROFILES } from '../src/sport-presentation';
 import { ballVisual } from '../src/ball-presentation';
 import { guardianIsGuarding } from '../sim/modes/crypt-guardian/boss';
@@ -16,9 +17,13 @@ const headings=['E','SE','S','SW','W','NW','N','NE'];
 const poses=['catch-ready','catch-contact','carry','throw-windup','throw-release','throw-follow','pass-release','hit-recoil'];
 describe('new mode presentation',()=>{
   it('packs every source pose, material variant and cosmetic socket in legal nearest pages',()=>{
-    expect(manifest.provenance.sourceFrames).toBe(96);
+    expect(manifest.provenance.sourceFrames).toBe(104);
     expect(manifest.sampling).toBe('nearest');
-    expect(Object.keys(manifest.frames)).toHaveLength(448);
+    expect(Object.keys(manifest.frames)).toHaveLength(456);
+    for (let frame = 0; frame < 4; frame++) {
+      expect(manifest.frames[`new.object.fire-held-${frame}`]).toMatchObject({originalSize: {width: 20, height: 12}, pivot: {x: 10, y: 12}});
+      expect(manifest.frames[`new.object.fire-flight-${frame}`]).toMatchObject({originalSize: {width: 20, height: 12}, pivot: {x: 20, y: 6}});
+    }
     for(const team of ['ivory','ember','owls','gators','bats','hornets'])for(const heading of headings)for(const pose of poses){
       const id=athleteClipId('crypt-dodge',team,'warrior',pose,heading),f=manifest.frames[id];
       expect(manifest.clips[id]).toEqual([id]);expect(f.pivot).toEqual({x:56,y:70});
@@ -35,6 +40,33 @@ describe('new mode presentation',()=>{
     expect(athleteClipId('crypt-guardian','ivory','warrior','throw-release','E')).toBe('new.ivory.throw-release.E');
     expect(athleteClipId('crypt-guardian','ivory','warrior','dive','E')).toBe('sports.ivory.dive.E');
     expect(athleteClipId('crypt-dodge','ivory','warrior','run','E')).toBe('sports.ivory.run.E');
+  });
+  it('selects independent fall, prone and get-up poses from authoritative deadlines', () => {
+    const s = createCryptballSession({sportId: 'crypt-dodge'}).observe();
+    const [p, q] = s.players;
+    const first = s.dodge!.athletes[p.id], second = s.dodge!.athletes[q.id];
+    const fall = DODGE.downFall + DODGE.downHold + DODGE.downGetup;
+    s.tick = 100;
+    first.downUntil = s.tick + fall;
+    first.downHeading = 32;
+    second.downUntil = s.tick + DODGE.downGetup + 1;
+    second.downHeading = 192;
+    p.heading = q.heading = 0;
+    expect(athleteHeading(p, s)).toBe(32);
+    expect(athleteHeading(q, s)).toBe(192);
+    expect(athleteAnimation(p, s)).toMatchObject({clip: 'knockdown-fall', phase: 0});
+    expect(athleteAnimation(q, s)).toMatchObject({clip: 'knockdown', phase: 0});
+    s.tick++;
+    expect(athleteAnimation(q, s)).toMatchObject({clip: 'get-up', phase: 0});
+    s.tick = first.downUntil - DODGE.downGetup;
+    expect(athleteAnimation(p, s)).toMatchObject({clip: 'get-up', phase: 0});
+    expect(athleteHeading(p, s)).toBe(32);
+    s.tick = first.downUntil;
+    expect(athleteAnimation(p, s).clip).not.toBe('get-up');
+    expect(athleteHeading(p, s)).toBe(p.heading);
+    expect(athleteClipId('crypt-dodge', 'ember', 'warrior', 'knockdown-fall', 'E')).toBe('sports.ember.slide-launch.E');
+    expect(athleteClipId('crypt-dodge', 'ember', 'warrior', 'knockdown', 'E')).toBe('sports.ember.slide.E');
+    expect(athleteClipId('crypt-dodge', 'ember', 'warrior', 'get-up', 'E')).toBe('sports.ember.slide-recover.E');
   });
   it('uses catch, carry and authoritative release poses without waiting for animation completion',()=>{
     const s=createCryptballSession({sportId:'crypt-dodge'}).observe(),p=s.players[0],d=s.dodge!.athletes[p.id];

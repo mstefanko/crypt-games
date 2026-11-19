@@ -9,14 +9,15 @@ import { CryptballPresenter } from '../src/presenter';
 import { createCryptballSession } from '../sim/session';
 import { projectCourt } from '../src/projection';
 import { spriteHeading } from '../src/animation';
+import { DODGE } from '../sim/modes/crypt-dodge/spec';
 const manifest:AtlasManifest=JSON.parse(readFileSync(new URL('../public/assets/cryptball-new-modes/manifest.json',import.meta.url),'utf8'));
 function setup(sport:'crypt-dodge'|'crypt-guardian'){
   const canvas={dataset:{}} as HTMLCanvasElement;
   const stage={canvas,layers:{ground:new Container(),actors:new Container(),effects:new Container(),hud:new Container()},camera:{}} as unknown as PixiStage;
   const presenter=new CryptballPresenter(stage);
-  const atlas={manifest,texture:()=>Texture.EMPTY,clip:(id:string)=>({frames:(manifest.clips?.[id]??[]).map(name=>({...manifest.frames[name],texture:Texture.EMPTY})),mirrorable:false}),dispose:()=>{}};
+  const atlas={manifest,texture:vi.fn((_frame: string)=>Texture.EMPTY),clip:(id:string)=>({frames:(manifest.clips?.[id]??[]).map(name=>({...manifest.frames[name],texture:Texture.EMPTY})),mirrorable:false}),dispose:()=>{}};
   Object.assign(presenter,{loaded:true,newLoaded:true,sport,newAtlas:atlas});
-  return {canvas,presenter,sprites:(presenter as unknown as {sprites:Map<string,Sprite>}).sprites};
+  return {canvas,presenter,atlas,sprites:(presenter as unknown as {sprites:Map<string,Sprite>}).sprites};
 }
 it('held Dodge ball uses sampled hand coordinates on the same tick, including the catch contact pose',()=>{
   const {presenter,sprites}=setup('crypt-dodge'),s=createCryptballSession({sportId:'crypt-dodge'}).observe(),p=s.players[0];
@@ -31,6 +32,94 @@ it('held Dodge ball uses sampled hand coordinates on the same tick, including th
   expect(sprites.get('ball')!.x).toBe(Math.round(foot.x)+frame.anchors!.hand!.x-frame.pivot!.x);
   expect(sprites.get('ball')!.y).toBe(Math.round(foot.y)+frame.anchors!.hand!.y-frame.pivot!.y);
   presenter.dispose();
+});
+it('draws readiness on both held balls through windup, then hides it at expiry', () => {
+  const {presenter, sprites} = setup('crypt-dodge');
+  const s = createCryptballSession({sportId: 'crypt-dodge', mode: 'practice'}).observe();
+  const [first, second] = s.dodge!.balls;
+  s.tick = 100;
+  s.phase = 'play';
+  for (const [index, entry] of [first, second].entries()) {
+    const p = s.players[index];
+    const athlete = s.dodge!.athletes[p.id];
+    Object.assign(entry.mode, {state: 'held', holderId: p.id});
+    athlete.fireReturnUntil = s.tick + DODGE.fireReturnTicks;
+    athlete.pendingThrow = {releaseTick: s.tick + DODGE.throwTell, heading: p.heading, charge: DODGE.chargeTicks};
+  }
+  Object.assign(s.dodge!.ball, first.mode);
+  presenter.render(s);
+  for (const [index, entry] of [first, second].entries()) {
+    const ball = sprites.get(index === 0 ? 'ball' : `ball.extra.${entry.id}`)!;
+    const flame = sprites.get(`mode.fire.${entry.id}`)!;
+    expect(flame.visible).toBe(true);
+    expect(flame.scale.x).toBe(1);
+    expect(flame.rotation).toBe(0);
+    expect(flame.x).toBe(ball.x);
+    expect(flame.y).toBe(ball.y - 10);
+    expect(flame.zIndex).toBeLessThan(ball.zIndex);
+  }
+  s.tick += DODGE.fireReturnTicks;
+  presenter.render(s);
+  for (const entry of [first, second]) expect(sprites.get(`mode.fire.${entry.id}`)!.visible).toBe(false);
+  presenter.dispose();
+});
+it('layers simultaneous flames at each moving ball and reuses sprites through flicker, contact and retirement', () => {
+  const {presenter, sprites, atlas} = setup('crypt-dodge');
+  const s = createCryptballSession({sportId: 'crypt-dodge', mode: 'practice'}).observe();
+  const [first, second] = s.dodge!.balls;
+  s.tick = 100;
+  s.phase = 'play';
+  for (const [index, entry] of [first, second].entries()) {
+    entry.retired = false;
+    Object.assign(entry.mode, {state: 'hostile-flight', holderId: null, powered: true, fireReturn: true, throwId: index + 1});
+    const dir = index ? -1 : 1;
+    Object.assign(entry.physical, {x: -30 * dir * 256, y: 80 * dir * 256, z: 17 * 256, vx: 250 * dir * 256, vy: -100 * dir * 256, vz: 38 * dir * 256});
+  }
+  Object.assign(s.ball, first.physical);
+  Object.assign(s.dodge!.ball, first.mode);
+  presenter.render(s);
+  const flames = [first, second].map(entry => sprites.get(`mode.fire.${entry.id}`)!);
+  for (const [index, entry] of [first, second].entries()) {
+    const flame = flames[index];
+    const ball = sprites.get(index === 0 ? 'ball' : `ball.extra.${entry.id}`)!;
+    const {x, y, vx, vy, vz} = entry.physical;
+    const from = projectCourt(x / 256, y / 256);
+    const to = projectCourt((x + vx / 60) / 256, (y + vy / 60) / 256);
+    const angle = Math.atan2(to.y - from.y - vz / (256 * 60), to.x - from.x);
+    expect(flame.visible).toBe(true);
+    expect(flame.scale.x).toBe(1);
+    expect(flame.rotation).toBe(angle);
+    expect(flame.x).toBe(Math.round(ball.x + Math.cos(angle)));
+    expect(flame.y).toBe(Math.round(ball.y - 6 + Math.sin(angle)));
+    expect(flame.zIndex).toBeLessThan(ball.zIndex);
+    expect(ball.tint).toBe(0xffffff);
+  }
+  expect(atlas.texture).toHaveBeenCalledWith('new.object.fire-flight-1');
+  expect(atlas.texture).toHaveBeenCalledWith('new.object.fire-flight-2');
+  presenter.render(s, [{type: 'dodge-throw', tick: s.tick - 3, ballId: first.id}]);
+  expect(atlas.texture).toHaveBeenCalledWith('new.object.ball-stretch');
+  // The stretch frame is one pixel taller above the shared bottom pivot.
+  expect(flames[0].y).toBe(Math.round(sprites.get('ball')!.y - 7 + Math.sin(flames[0].rotation)));
+  const count = sprites.size;
+  atlas.texture.mockClear();
+  s.tick += 5;
+  presenter.render(s, [], true);
+  const usedFlames = atlas.texture.mock.calls.flat().filter(name => name.includes('fire-flight'));
+  expect(usedFlames).toEqual(['new.object.fire-flight-0', 'new.object.fire-flight-0']);
+  expect(sprites.size).toBe(count);
+  expect(sprites.get(`mode.fire.${first.id}`)).toBe(flames[0]);
+  first.mode.state = 'dead-loose';
+  first.mode.fireReturn = false;
+  second.retired = true;
+  Object.assign(s.dodge!.ball, first.mode);
+  presenter.render(s);
+  expect(flames.map(flame => flame.visible)).toEqual([false, false]);
+  second.retired = false;
+  s.dodge!.subphase = 'round-end';
+  presenter.render(s);
+  expect(flames[1].visible).toBe(false);
+  presenter.dispose();
+  expect(flames.map(flame => flame.destroyed)).toEqual([true, true]);
 });
 it('guardian modules follow pose sockets at legal sizes and keep broken cover low and nonthreatening',()=>{
   const {presenter,sprites,canvas}=setup('crypt-guardian'),s=createCryptballSession({sportId:'crypt-guardian'}).observe(),g=s.guardian!;

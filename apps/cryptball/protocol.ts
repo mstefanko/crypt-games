@@ -6,11 +6,11 @@ import type {
   Team,
   SportId,
 } from "./sim/contract";
-import type { CryptballSession } from "./sim/contract";
+import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
 import { isSportId } from "./sim/sports-spec";
 export { isSportId };
-// v17 adds bounded friends court observers with shared read-only checkpoints.
-export const PROTOCOL = 17;
+// v18 carries Dodge fire-return state in v17 simulation checkpoints.
+export const PROTOCOL = 18;
 export const FRIENDS_OBSERVER_CAP = 8;
 export function resolveSportId(value: unknown): SportId {
   if (value === undefined) return "cryptball";
@@ -280,8 +280,8 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
     !["waiting", "countdown", "playing", "results", "closing"].includes(
       s.phase,
     ) ||
-    !s.checkpoint ||
-    s.checkpoint.state.sportId !== s.sportId ||
+    s.checkpoint?.version !== CHECKPOINT_VERSION ||
+    s.checkpoint.state?.sportId !== s.sportId ||
     s.tick !== s.checkpoint.state.tick ||
     !Array.isArray(s.events) ||
     s.events.some(

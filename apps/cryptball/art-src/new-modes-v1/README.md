@@ -37,7 +37,7 @@ Sound design is specified in the plan but no new audio recordings are delivered.
 
 ## Installed runtime integration
 
-The source kit is now packed by `scripts/game-assets/import-cryptball-new-modes.py` into `public/assets/cryptball-new-modes/manifest.json`: **448 runtime frames on two nearest-sampled pages**, using all 96 selected source frames. Athlete variants use the existing constrained teal material mask for six teams; guardian variants recolor purple armor only for three palettes. Skin, ivory armor, weapon metal and orange fire remain separate from those masks.
+The source kit is now packed by `scripts/game-assets/import-cryptball-new-modes.py` into `public/assets/cryptball-new-modes/manifest.json`: **456 runtime frames on two nearest-sampled pages**, using the original 96 source frames and eight fire-return frames. Athlete variants use the existing constrained teal material mask for six teams; guardian variants recolor purple armor only for three palettes. Skin, ivory armor, weapon metal and orange fire remain separate from those masks.
 
 Each of the 384 directional athlete variants has an authored hand socket. All 48 guardian palette/pose variants have weapon and crown sockets, and each of the three weapon modules has a grip anchor. Sockets use the original normalized frame coordinate system and survive trimming. Held Dodge balls use the sampled hand socket; hands-first dive saves use explicit directional leading-hand offsets. The guardian layers its weapon at the sampled pose socket, aims cannon/hook modules, extends a repeated chain, and draws slam impacts from authoritative floor disks. Cover scales to its projected collider width. Sprite sockets are cosmetic and do not change authoritative collisions.
 
@@ -46,3 +46,9 @@ Runtime reuse is explicit: weapon-free idle/run and hands-first dive/recovery co
 Rebuild with `.venv-assets/bin/python scripts/game-assets/import-cryptball-new-modes.py`. `runtime-qa.json` records structural coverage. `runtime-sockets-1x.png` and `runtime-sockets-3x.png` provide light/dark socket review. The development-only `tests/new-mode-visuals/index.html` fixture selects resolved seeded appearances and renders the actual simulation's locked attack shapes at native or 3× size. Its defeat/revive settings construct explicit visual review states; they are not gameplay-success evidence. Production browser tests exercise actual selection, match/practice entry, controls and atlas readiness.
 
 Generated key poses remain discrete poses rather than hand-cleaned inbetweens. E/SE similarity and emblem variation from the source package remain. Human play sessions, mobile hardware review and balance tuning remain required; source or atlas validation does not establish gameplay quality.
+
+## Dodge fire return
+
+The two transparent ImageGen sheets, `fire-held.png` and `fire-flight.png`, each contain four loop frames in reading order. The held flame rises vertically from the visible ball at the athlete’s hand socket through all eight facings. The flight plume extends left from its root in the source sheet and rotates with projected ball travel in the renderer. Each frame keeps its authored root through atlas trimming. Both loops use nearest sampling and share the original Dodge ball. Reduced motion uses a single frame of each silhouette.
+
+[Directional check from the game renderer](fire-directions.png) shows the held flame above the ball and the projected trail below, sampled at eight court headings beginning with east and turning toward the near sideline.

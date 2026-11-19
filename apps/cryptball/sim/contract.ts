@@ -230,8 +230,9 @@ export interface Controller extends Participant {
   switchReady: number;
   revision: number;
 }
+export const CHECKPOINT_VERSION = 17;
 export interface Checkpoint {
-  version: 16;
+  version: typeof CHECKPOINT_VERSION;
   state: State;
   rng: import("@onepage/game-simulation/random").RandomSnapshot;
 }

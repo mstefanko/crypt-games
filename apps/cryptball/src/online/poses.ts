@@ -65,6 +65,7 @@ export function extractPoses(s: Observation): PoseFrame {
   for (const p of s.players)
     add(`player:${p.id}`, p, [
       s.dodge?.athletes[p.id]?.lives === 0,
+      (s.dodge?.athletes[p.id]?.downUntil ?? 0) > s.tick,
       s.guardian?.athletes[p.id]?.status,
     ]);
   const ball = (
@@ -92,7 +93,13 @@ export function extractPoses(s: Observation): PoseFrame {
       ball(
         `ball:${b.id}`,
         b.physical,
-        [b.retired, b.mode.state, b.mode.throwId, b.mode.holderId],
+        [
+          b.retired,
+          b.mode.state,
+          b.mode.throwId,
+          b.mode.holderId,
+          b.mode.fireReturn,
+        ],
         b.mode.holderId,
       );
   else if (s.guardian) {

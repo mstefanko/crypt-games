@@ -1,10 +1,10 @@
 {
-  "sourceFrames": 96,
-  "runtimeFrames": 448,
+  "sourceFrames": 104,
+  "runtimeFrames": 456,
   "pages": 2,
   "handSockets": 384,
   "weaponSockets": 48,
   "allClipsResolve": true,
   "allRgba": true,
-  "runtimeBytes": 1150609
+  "runtimeBytes": 1156413
 }

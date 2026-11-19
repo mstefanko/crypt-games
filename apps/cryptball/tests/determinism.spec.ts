@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { cpus, totalmem, platform, arch } from "node:os";
 import { test, expect } from "@playwright/test";
 import { runDeterminism, runReplayProfile } from "./determinism/run.ts";
-import { SPORT_IDS } from "../sim/session";
+import { SPORT_IDS, sportHasSpecials } from "../sim/session";
 import {
   runSportsDeterminism,
   runSportsReplayProfile,
@@ -121,9 +121,12 @@ test("new sports preserve complete match and takeover hashes across runtimes", a
       expect(result.maximumHeight).toBeGreaterThan(24 * 256);
   }
   for (const sportId of SPORT_IDS) {
-    if (sportId === "crypt-dodge" || sportId === "crypt-guardian") continue;
     const specials = actual.filter((scenario) => scenario.sportId === sportId)
       .flatMap((scenario) => Object.keys(scenario.eventCounts).filter((key) => key.startsWith("special:")));
+    if (!sportHasSpecials(sportId)) {
+      expect(specials, `${sportId} uses cosmetic teams`).toEqual([]);
+      continue;
+    }
     for (const team of ["rams", "foxes", "owls", "gators", "bats", "hornets"])
       expect(specials, `${sportId} must exercise ${team}`).toContain(`special:${team}`);
   }

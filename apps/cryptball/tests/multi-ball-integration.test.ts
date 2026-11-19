@@ -186,3 +186,43 @@ it("releases a speculative flight hold when authority catches up or confirms a c
     expect(view.draw(state, authority).dodge!.balls[1].physical.x).toBe(1000);
   }
 });
+
+it("upgrades only legacy checkpoints with the former Dodge schema", () => {
+  const session = createCryptballSession({ sportId: "crypt-dodge" });
+  const current = session.capture();
+  const legacy = { ...unpack(pack(current)), version: 16 };
+  const dodge = legacy.state.dodge;
+  for (const athlete of Object.values<Record<string, unknown>>(dodge.athletes)) {
+    delete athlete.fireReturnUntil;
+    delete athlete.downUntil;
+    delete athlete.downHeading;
+  }
+  delete dodge.ball.fireReturn;
+  for (const ball of dodge.balls) delete ball.mode.fireReturn;
+
+  session.restore(legacy);
+  const upgraded = session.capture();
+  expect(upgraded).toEqual(current);
+  expect(upgraded.state.dodge!.ball).toBe(upgraded.state.dodge!.balls[0].mode);
+  expect(upgraded.state.ball).toBe(upgraded.state.dodge!.balls[0].physical);
+  expect(dodge.ball).not.toHaveProperty("fireReturn");
+
+  expect(() => session.restore({ ...legacy, version: current.version })).toThrow();
+  dodge.ball.throwId++;
+  expect(() => session.restore(legacy)).toThrow("Invalid legacy Dodge primary alias");
+  expect(session.capture()).toEqual(current);
+});
+
+it("releases the held flight correction when authority changes the fire flag", () => {
+  const state = createCryptballSession({ sportId: "crypt-dodge" }).observe();
+  const ball = state.dodge!.balls[1];
+  Object.assign(ball.mode, { state: "hostile-flight", holderId: null, fireReturn: true });
+  ball.physical.x = 1000;
+  ball.physical.vx = 100;
+  const presentation = new DodgeFlightPresentation();
+  presentation.draw(state);
+  ball.physical.x = 0;
+  expect(presentation.draw(state).dodge!.balls[1].physical.x).toBe(1000);
+  ball.mode.fireReturn = false;
+  expect(presentation.draw(state).dodge!.balls[1].physical.x).toBe(0);
+});

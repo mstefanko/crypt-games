@@ -28,6 +28,7 @@ export const SPORTS: Readonly<Record<SportId, SportDescriptor>> = Object.freeze(
       rules: [
         "2v2 dodgeball; best of three rounds",
         "Catch on primary press; charge and release while holding",
+        "Catch an enemy throw, then throw within five seconds for an uncatchable fire return. Dodge the flames",
         "Three dings eliminate an athlete; stay in your half",
         "Pass before the six-second possession deadline",
       ],

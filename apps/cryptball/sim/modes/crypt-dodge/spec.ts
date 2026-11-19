@@ -21,12 +21,19 @@ export const DODGE = Object.freeze({
   diveReuse: 66,
   quickSpeed: 210 * 256,
   chargedSpeed: 350 * 256,
+  fireReturnTicks: 300,
+  fireSpeedMultiplier: 1.1,
   chargeTicks: 30,
   throwTell: 6,
   assistedTell: 4,
   assistTicks: 48,
   passSpeed: 170 * 256,
   immunity: 45,
+  downFall: 6,
+  downHold: 8,
+  downGetup: 10,
   collectionLockout: 18,
   stuckTicks: 90,
 });
+
+export const DODGE_DOWN_TICKS = DODGE.downFall + DODGE.downHold + DODGE.downGetup;

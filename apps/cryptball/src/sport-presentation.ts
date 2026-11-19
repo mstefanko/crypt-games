@@ -12,8 +12,8 @@ export const SPORT_ART_PROFILES = {
 
 export function athleteClipId(sport: SportId, team: string, archetype: string, clip: string, heading: string) {
   // Temporary victim poses share the authored body scale, palettes and pivot.
-  // The hockey stick is stowed while down; the puck remains in world space.
-  if (sport === "cryptcheck") {
+  // Both modes use the weapon-free poses while recovering.
+  if (sport === "cryptcheck" || sport === "crypt-dodge") {
     const recovery = clip === "knockdown-fall" ? "slide-launch" : clip === "knockdown" ? "slide" : clip === "get-up" ? "slide-recover" : null;
     if (recovery) return `sports.${team}.${recovery}.${heading}`;
   }

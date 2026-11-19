@@ -15,15 +15,21 @@ import {
   DeterministicRandom,
   type RandomSnapshot,
 } from "@onepage/game-simulation/random";
-import type { Checkpoint } from "./contract";
+import { CHECKPOINT_VERSION, type Checkpoint } from "./contract";
 /** Validate the entire detached candidate before either state or RNG is committed. */
 export function validateCheckpoint(
   value: unknown,
   configured: RandomSnapshot,
 ): Checkpoint {
   if (!value || typeof value !== "object") throw Error("Invalid checkpoint");
-  const checkpoint = structuredClone(value) as Checkpoint;
-  if (checkpoint.version !== 16 || !checkpoint.state || !checkpoint.rng)
+  const checkpoint = structuredClone(value) as Omit<Checkpoint, "version"> & {
+    version: number;
+  };
+  if (
+    (checkpoint.version !== 16 && checkpoint.version !== CHECKPOINT_VERSION) ||
+    !checkpoint.state ||
+    !checkpoint.rng
+  )
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
   validateMatchConfig(s.config);
@@ -542,6 +548,8 @@ export function validateCheckpoint(
   for (const stats of [...s.teamStats, ...Object.values(s.participantStats)])
     for (const n of [stats.shots, stats.goals, stats.passes])
       bounded(n, 0, 100_000);
+  if (checkpoint.version === 16 && s.sportId === "crypt-dodge")
+    upgradeLegacyDodge(s);
   validateDodgeState(s);
   validateGuardianState(s);
   if (!sportHasSpecials(s.sportId) && s.specials.some((t) => t.active !== null))
@@ -566,5 +574,36 @@ export function validateCheckpoint(
     })),
   );
   stagedRng.restore(checkpoint.rng);
-  return checkpoint;
+  return { ...checkpoint, version: CHECKPOINT_VERSION };
+}
+
+/** Only the v16 read path supplies defaults. Keep validating the legacy alias
+ * before linking the normalized primary record. */
+function upgradeLegacyDodge(state: Checkpoint["state"]) {
+  const dodge = state.dodge;
+  const primary = dodge?.balls?.[0];
+  if (
+    !dodge ||
+    !primary ||
+    !dodge.athletes ||
+    JSON.stringify(dodge.ball) !== JSON.stringify(primary.mode)
+  )
+    throw Error("Invalid legacy Dodge primary alias");
+  for (const athlete of Object.values(dodge.athletes)) {
+    if (
+      ["fireReturnUntil", "downUntil", "downHeading"].some((key) =>
+        Object.hasOwn(athlete, key),
+      )
+    )
+      throw Error("Invalid legacy Dodge athlete");
+    athlete.fireReturnUntil = 0;
+    athlete.downUntil = 0;
+    athlete.downHeading = 0;
+  }
+  for (const ball of dodge.balls) {
+    if (Object.hasOwn(ball.mode, "fireReturn"))
+      throw Error("Invalid legacy Dodge ball");
+    ball.mode.fireReturn = false;
+  }
+  dodge.ball = primary.mode;
 }

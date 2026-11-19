@@ -23,6 +23,8 @@ import type { SportId } from "./contract";
 import { guardianPose, isNewMode, guardianDeflectionCues, maulApproachLift } from "./new-mode-presentation";
 import { guardianIsGuarding } from "../sim/modes/crypt-guardian/boss";
 import { guardianPassTarget } from "../sim/modes/crypt-guardian/ball";
+import type { DodgeBall } from "../sim/modes/crypt-dodge";
+import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS } from "../sim/team-identities";
 const assetPrefixes = TEAM_IDS.map((id) => TEAMS[id].assetPrefix);
 /** Detached observations drive every pose; no gameplay is changed by rendering. */
@@ -416,7 +418,7 @@ export class CryptballPresenter {
       this.newReady ??= this.newAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-new-modes/manifest.json`).then(() => {
         if (this.disposed) return;
         const frames = this.newAtlas.manifest?.frames ?? {};
-        if (Object.keys(frames).length !== 448) throw Error("Incomplete new-mode atlas");
+        if (Object.keys(frames).length !== 456) throw Error("Incomplete new-mode atlas");
         for (const [name, frame] of Object.entries(frames)) {
           if (this.newAtlas.texture(name) === Texture.EMPTY) throw Error(`Missing mode art: ${name}`);
           if (name.startsWith("new.guardian.") && !(frame.anchors as Record<string, {x:number;y:number}> | undefined)?.weapon) throw Error(`Missing guardian socket: ${name}`);
@@ -914,13 +916,6 @@ export class CryptballPresenter {
     ballShadow.alpha = Math.max(.3, .8 - height / 160) * ballCorrectionAlpha;
     ballShadow.visible = !s.dodge?.balls[0].retired;
     if (s.sportId === "rift-volley") this.paintLanding(s);
-    if (!reducedMotion && speed > 45 && !s.dodge?.balls[0].retired)
-      for (let i = 1; i < this.history.length; i++) {
-        const p = projectCourt(this.history[i].x, this.history[i].y);
-        this.trails
-          .circle(p.x, p.y - visual.groundLift - this.history[i].z, Math.max(0.6, visual.trailRadius - i * 0.3))
-          .fill({ color: s.dodge?.ball.powered ? 0xffd071 : s.dodge?.ball.state === "hostile-flight" ? 0xffba7d : 0xdaf7ec, alpha: s.dodge?.ball.state === "friendly-pass" ? i % 2 ? .65 : 0 : (5 - i) * 0.1 });
-      }
     this.trails.zIndex = ball.y - 0.01;
     const orb = this.image(
       "ball",
@@ -931,25 +926,20 @@ export class CryptballPresenter {
     );
     orb.visible = !s.dodge?.balls[0].retired;
     orb.alpha = ballCorrectionAlpha;
-    orb.tint=s.dodge?.ball.state === "hostile-flight" && s.dodge.ball.powered ? 0xffb65e : 0xffffff;
     const holderId = s.dodge?.ball.state === "held" ? s.dodge.ball.holderId : s.guardian ? s.possessionId : null;
-    if (holderId) {
-      const holder = this.clips.get(holderId);
-      if (holder) {
-        // Dive source art has no socket metadata; its leading hands are authored
-        // explicitly below. Normal carries use the actual sampled pose anchor.
-        const p = s.players.find(p => p.id === holderId)!;
-        const socket = holder.sampledAnchors?.hand;
-        if (socket) orb.position.set(holder.sprite.x + socket.x - holder.sampledPivot.x, holder.sprite.y + socket.y - holder.sampledPivot.y);
-        else if (p.slideTicks || p.slideRecovery) {
-          const offsets: Record<string, [number,number]> = {E:[24,-9],SE:[23,-5],S:[0,-6],SW:[-23,-5],W:[-24,-9],NW:[-21,-14],N:[0,-17],NE:[21,-14]};
-          const [x,y] = offsets[spriteHeading(athleteHeading(p,s))]!;
-          orb.position.set(holder.sprite.x+x, holder.sprite.y+y);
-        }
+    const holder = this.positionHeldBall(s, holderId, orb);
+    orb.zIndex = (holder?.sprite.zIndex ?? ball.y) + (height - visual.radius >= VOLLEY_RULES.netHeight ? 25 : .01);
+    const fire = this.paintDodgeBallCues(s, s.dodge?.balls[0], orb, visual.frame, presentationTick, reducedMotion);
+    const poweredFlight = !fire && s.dodge?.ball.state === "hostile-flight" && s.dodge.ball.powered;
+    orb.tint = poweredFlight ? 0xffb65e : 0xffffff;
+    if (!fire && !reducedMotion && speed > 45 && orb.visible)
+      for (let i = 1; i < this.history.length; i++) {
+        const p = projectCourt(this.history[i].x, this.history[i].y);
+        this.trails
+          .circle(p.x, p.y - visual.groundLift - this.history[i].z, Math.max(0.6, visual.trailRadius - i * 0.3))
+          .fill({ color: poweredFlight ? 0xffd071 : s.dodge?.ball.state === "hostile-flight" ? 0xffba7d : 0xdaf7ec, alpha: s.dodge?.ball.state === "friendly-pass" ? i % 2 ? .65 : 0 : (5 - i) * 0.1 });
       }
-    }
-    orb.zIndex = (holderId ? this.clips.get(holderId)?.sprite.zIndex ?? ball.y : ball.y) + (height - visual.radius >= VOLLEY_RULES.netHeight ? 25 : .01);
-    const dodgePower = !!s.dodge && (s.dodge.ball.state === "hostile-flight" && s.dodge.ball.powered || s.dodge.ball.state === "held" && s.players.some(p=>p.id===s.dodge!.ball.holderId && (p.chargeTicks>=30 || s.dodge!.athletes[p.id].passAssistUntil>s.tick)));
+    const dodgePower = !fire && s.dodge && (poweredFlight || s.dodge.ball.state === "held" && s.players.some(p=>p.id===s.dodge!.ball.holderId && (p.chargeTicks>=30 || s.dodge!.athletes[p.id].passAssistUntil>s.tick)));
     if (dodgePower || s.guardian?.orbs[0].ballToken && s.guardian.orbs[0].ballToken.damage >= 10) this.polish.circle(orb.x,orb.y,visual.radius+3).stroke({color:0xffd071,width:2});
     if (isNewMode(s.sportId) && orb.visible) this.polish.circle(orb.x,orb.y,visual.radius+2).stroke({color:s.guardian?0xf9da8c:0xffc9a0,width:1,alpha:s.dodge ? .25 : .7});
     this.stage.canvas.dataset.ballPositions = JSON.stringify(s.dodge?.balls.filter(b=>!b.retired).map(b=>({id:b.id,x:b.physical.x,y:b.physical.y,holder:b.mode.holderId})) ?? s.guardian?.orbs.map(b=>({id:b.id,x:b.ball.x,y:b.ball.y,holder:b.possessionId})) ?? []);
@@ -971,17 +961,16 @@ export class CryptballPresenter {
       const extraVisual=ballVisual(s.sportId,this.orbTravel,presentationTick,this.ballContacts.get(entry.id),reducedMotion);
       const b = entry.physical, pos = projectCourt(b.x / 256, b.y / 256);
       const sprite = this.image(`ball.extra.${entry.id}`, extraVisual.frame, this.actors, pos.x, pos.y - b.z / 256);
-      const holder = entry.mode.state === 'held' && entry.mode.holderId ? this.clips.get(entry.mode.holderId) : undefined;
-      const socket = holder?.sampledAnchors?.hand;
-      if (holder && socket) sprite.position.set(holder.sprite.x + socket.x - holder.sampledPivot.x, holder.sprite.y + socket.y - holder.sampledPivot.y);
+      const holder = this.positionHeldBall(s, entry.mode.state === "held" ? entry.mode.holderId : null, sprite);
       sprite.zIndex = holder ? holder.sprite.zIndex+.02 : pos.y + .02;
-      sprite.tint=s.dodge && entry.mode.state === "hostile-flight" && entry.mode.powered ? 0xffb65e : 0xffffff;
+      const fire = this.paintDodgeBallCues(s, s.dodge?.balls.find(ball => ball.id === entry.id), sprite, extraVisual.frame, presentationTick, reducedMotion);
+      sprite.tint=!fire && s.dodge && entry.mode.state === "hostile-flight" && entry.mode.powered ? 0xffb65e : 0xffffff;
       this.polish.circle(sprite.x,sprite.y,visual.radius+2).stroke({color:s.guardian?0xf9da8c:0xffc9a0,width:1,alpha:s.dodge ? .25 : .7});
       const shadow = this.image(`ball.extra.${entry.id}.shadow`, 'shadow', this.ground, pos.x, pos.y + 1);
       shadow.scale.set(visual.shadowScale, .65 * visual.radius / 3);
       const extraPower=s.dodge ? entry.mode.state === "hostile-flight" && entry.mode.powered || entry.mode.state === "held" && s.players.some(p=>p.id===entry.mode.holderId && (p.chargeTicks>=30 || s.dodge!.athletes[p.id].passAssistUntil>s.tick)) : entry.mode.powered;
-      if (extraPower) this.polish.circle(sprite.x, sprite.y, visual.radius + 3).stroke({color:0xffd071,width:2});
-      if (!reducedMotion && entry.mode.state === 'hostile-flight') for (let i=1;i<5;i++) {
+      if (extraPower && !fire) this.polish.circle(sprite.x, sprite.y, visual.radius + 3).stroke({color:0xffd071,width:2});
+      if (!fire && !reducedMotion && entry.mode.state === 'hostile-flight') for (let i=1;i<5;i++) {
         const tail=projectCourt((b.x-b.vx*i/60)/256,(b.y-b.vy*i/60)/256);
         this.trails.circle(tail.x,tail.y-b.z/256,Math.max(.6,visual.trailRadius-i*.2)).fill({color:entry.mode.powered?0xffd071:0xffba7d,alpha:(5-i)*.12});
       }
@@ -1017,6 +1006,64 @@ export class CryptballPresenter {
     );
     debug.visible = this.debug;
   }
+  private positionHeldBall(s: Observation, holderId: string | null, ball: Sprite) {
+    const holder = holderId ? this.clips.get(holderId) : undefined;
+    if (!holder) return;
+    const socket = holder.sampledAnchors?.hand;
+    if (socket) {
+      ball.position.set(holder.sprite.x + socket.x - holder.sampledPivot.x, holder.sprite.y + socket.y - holder.sampledPivot.y);
+    } else {
+      // Low poses use the visible leading hand when the shared sports art lacks a socket.
+      const p = s.players.find(p => p.id === holderId);
+      if (p && (p.slideTicks || p.slideRecovery || (s.dodge?.athletes[p.id]?.downUntil ?? 0) > s.tick)) {
+        const offsets: Record<string, [number,number]> = {E:[24,-9],SE:[23,-5],S:[0,-6],SW:[-23,-5],W:[-24,-9],NW:[-21,-14],N:[0,-17],NE:[21,-14]};
+        const [x, y] = offsets[spriteHeading(athleteHeading(p, s))]!;
+        ball.position.set(holder.sprite.x + x, holder.sprite.y + y);
+      }
+    }
+    return holder;
+  }
+  private paintDodgeBallCues(
+    s: Observation, entry: DodgeBall | undefined, ball: Sprite, ballFrame: string, tick: number, reducedMotion: boolean,
+  ) {
+    if (!entry || entry.retired) return false;
+    const frame = this.newAtlas.manifest?.frames[ballFrame];
+    if (!frame) return false;
+    const x = ball.x + frame.width / 2 - ball.pivot.x;
+    const y = ball.y + frame.height / 2 - ball.pivot.y;
+    const {mode, physical} = entry;
+    const holderId = mode.state === "held" ? mode.holderId : null;
+    if (holderId) {
+      const left = entry.possessionDeadline - s.tick;
+      if (left > 0) {
+        const fraction = Math.min(1, left / DODGE.possessionTicks);
+        this.polish.moveTo(x, y - 7).arc(x, y, 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction)
+          .stroke({color: left < 120 ? 0xffa45e : 0xf6d79d, width: 1.5, alpha: left < 120 ? .9 : .35});
+      }
+    }
+    if (s.phase !== "play" || !s.dodge || s.dodge.subphase === "round-end") return false;
+    const readiness = holderId ? (s.dodge.athletes[holderId]?.fireReturnUntil ?? 0) - s.tick : 0;
+    const flight = mode.state === "hostile-flight" && mode.fireReturn;
+    if (!flight && readiness <= 0) return false;
+    let angle = 0;
+    if (flight) {
+      const from = projectCourt(physical.x / 256, physical.y / 256);
+      const to = projectCourt((physical.x + physical.vx / 60) / 256, (physical.y + physical.vy / 60) / 256);
+      const heightChange = physical.vz / (256 * 60);
+      angle = Math.atan2(to.y - from.y - heightChange, to.x - from.x);
+    } else if (holderId === s.controlledId) {
+      const fraction = Math.min(1, readiness / DODGE.fireReturnTicks);
+      this.polish.moveTo(x + 10, y).arc(x, y, 10, 0, Math.PI * fraction)
+        .stroke({color: 0xff943d, width: 1.5, alpha: .95});
+    }
+    const index = reducedMotion ? 0 : (Math.floor(Math.max(0, tick) / 5) + mode.throwId) % 4;
+    const flame = this.image(`mode.fire.${entry.id}`, `new.object.fire-${flight ? "flight" : "held"}-${index}`,
+      this.actors, flight ? x + Math.cos(angle) : x, flight ? y + Math.sin(angle) : y - frame.height / 2 + 2);
+    flame.rotation = angle;
+    flame.zIndex = ball.zIndex - .001;
+    flame.alpha = ball.alpha;
+    return true;
+  }
   private paintNewMode(s: Observation, reduced: boolean) {
     for (const [key, label] of this.labels) if (key.startsWith('mode.')) label.visible = false;
     const diamond = (x: number, y: number, filled: boolean, color: number) => {
@@ -1046,17 +1093,6 @@ export class CryptballPresenter {
     }
     if(s.dodge) {
       const d=s.dodge;
-      for(const entry of d.balls) {
-        if(entry.retired)continue;
-        const holder=s.players.find(p=>p.id===entry.mode.holderId);
-        if(!holder)continue;
-        const left=Math.max(0,entry.possessionDeadline-s.tick);
-        const sprite=this.sprites.get(entry.id === "dodge-0" ? "ball" : `ball.extra.${entry.id}`);
-        if(sprite && left>0) {
-          const radius=7, fraction=Math.min(1,left/360);
-          this.polish.moveTo(sprite.x,sprite.y-radius).arc(sprite.x,sprite.y,radius,-Math.PI/2,-Math.PI/2+Math.PI*2*fraction).stroke({color:left<120?0xffa45e:0xf6d79d,width:1.5,alpha:left<120?.9:.35});
-        }
-      }
       this.stage.canvas.dataset.dodgeLives=s.players.map(p=>d.athletes[p.id].lives).join(',');
       this.stage.canvas.dataset.dodgeBall=d.ball.state;
       this.stage.canvas.dataset.dodgeRound=String(d.round);

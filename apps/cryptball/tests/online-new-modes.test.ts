@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
 import type { CommandFrame } from "../sim/contract";
 import { createCryptballSession } from "../sim/session";
+import { aimHeading, FIXED } from "../sim/rules";
+import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import {
   decodeSnapshot,
   encodeSnapshot,
@@ -245,4 +247,158 @@ describe("new mode multiplayer contracts", () => {
     );
     expect(replica.observe().guardian!.athletes[downId]).toEqual(before);
   });
+});
+
+it.each([
+  { sharedVictim: false, swapBalls: false, delay: 0 },
+  { sharedVictim: false, swapBalls: true, delay: 2 },
+  { sharedVictim: true, swapBalls: false, delay: 2 },
+  { sharedVictim: true, swapBalls: true, delay: 0 },
+])("preserves simultaneous fire outcomes through transport ($sharedVictim, $swapBalls, $delay)", ({
+  sharedVictim, swapBalls, delay,
+}) => {
+  const match = new MatchAuthority("fire-return", true, "crypt-dodge", false, true);
+  for (let i = 0; i < 4; i++) {
+    match.join(`p${i}`, `Player ${i}`);
+  }
+  expect(match.start("p0")).toBe(true);
+  for (let i = 0; i < 180; i++) match.advance();
+
+  const seeded = match.session.capture();
+  const { state } = seeded;
+  const dodge = state.dodge!;
+  const [p0, p1, p2, p3] = state.players;
+  const throwers = sharedVictim ? [p0, p1] : [p0, p2];
+  const targets = sharedVictim ? [p2, p2] : [p3, p1];
+  const positions = sharedVictim
+    ? [[-55, -18], [-55, 18], [24, 0], [80, 65]]
+    : [[-55, -18], [-24, 18], [55, -18], [24, 18]];
+  state.phase = "play";
+  state.phaseTicks = 0;
+  dodge.subphase = "live";
+  for (const [i, player] of state.players.entries()) {
+    player.x = positions[i][0] * FIXED;
+    player.y = positions[i][1] * FIXED;
+  }
+  const headings = throwers.map((player, i) =>
+    aimHeading(targets[i].x - player.x, targets[i].y - player.y),
+  );
+  for (const [i, holder] of throwers.entries()) {
+    const record = dodge.balls[swapBalls ? 1 - i : i];
+    Object.assign(record.mode, {
+      state: "held",
+      holderId: holder.id,
+      attackingTeam: null,
+      receivingTeam: holder.team,
+    });
+    Object.assign(record.physical, { lastTouch: holder.id, vx: 0, vy: 0, vz: 0 });
+    record.retired = false;
+    record.possessionTeam = holder.team;
+    record.possessionDeadline = state.tick + DODGE.possessionTicks;
+    record.transferAt = 0;
+    dodge.athletes[holder.id].fireReturnUntil = state.tick + DODGE.fireReturnTicks;
+  }
+  const primary = dodge.balls[0];
+  state.possessionId = primary.mode.holderId;
+  dodge.possessionTeam = primary.possessionTeam;
+  dodge.possessionDeadline = primary.possessionDeadline;
+  dodge.transferAt = primary.transferAt;
+  match.session.restore(seeded);
+
+  const replica = createCryptballSession({ sportId: "crypt-dodge" });
+  const snapshot = (id: string, events = match.session.drainEvents()) => {
+    const bytes = encodeSnapshot(id === "observer"
+      ? match.observerSnapshot(events)
+      : match.snapshot(id, events));
+    expect(bytes.length).toBeLessThanOrEqual(MAX_PACKET_BYTES);
+    return decodeSnapshot(bytes);
+  };
+  const send = (id: string, command: CommandFrame, tick = match.session.getTick() + 1) => {
+    const peer = match.peers.get(id)!;
+    expect(match.receive(id, {
+      epoch: match.epoch,
+      generation: peer.generation,
+      seq: peer.lastSeq + 1,
+      revision: match.session.getControllerRevision(id)!,
+      tick,
+      command,
+    })).toBe(true);
+  };
+  const throwerIds = throwers.map((player) =>
+    state.controllers.find((controller) => controller.playerId === player.id)!.id,
+  );
+  replica.restore(snapshot("p0").checkpoint);
+  expect(replica.capture()).toEqual(match.session.capture());
+
+  const inputTick = match.session.getTick() + 1;
+  for (const [i, id] of throwerIds.entries())
+    send(id, { aim: headings[i], strikePressed: true }, inputTick + delay);
+  const advance = () => {
+    for (const id of match.peers.keys())
+      if (!throwerIds.includes(id)) send(id, {});
+    match.advance();
+  };
+  for (let tick = 0; tick <= delay; tick++) advance();
+  const launchTick = inputTick + delay + DODGE.throwTell;
+  const windup = snapshot("p0");
+  replica.restore(windup.checkpoint);
+  while (match.session.getTick() < launchTick) {
+    for (const id of throwerIds) send(id, {});
+    advance();
+    replica.stepParticipants({});
+  }
+  const released = snapshot("p0");
+  expect(replica.capture()).toEqual(released.checkpoint);
+  const launches = released.events.filter((e) => e.type === "dodge-throw");
+  expect(launches.map((e) => e.tick)).toEqual([launchTick, launchTick]);
+  expect(new Set(launches.map((e) => e.ballId))).toEqual(new Set(["dodge-0", "dodge-1"]));
+  expect(new Set(launches.map((e) => e.throwId)).size).toBe(2);
+  expect(launches.every((e) => e.origin?.seq === 1)).toBe(true);
+  expect(released.checkpoint.state.dodge!.balls.every((b) => b.mode.fireReturn)).toBe(true);
+
+  const reconnectId = throwerIds[0];
+  match.drop(reconnectId);
+  match.reconnect(reconnectId);
+  match.suspend(reconnectId, false);
+  const rejoined = snapshot(reconnectId);
+  expect(rejoined.generation).toBe(released.generation + 1);
+  expect(rejoined.events).toEqual([]);
+  expect(rejoined.checkpoint.state.dodge!.balls.map((b) => b.mode))
+    .toEqual(released.checkpoint.state.dodge!.balls.map((b) => b.mode));
+  replica.restore(rejoined.checkpoint);
+  for (let tick = 0; tick < 28; tick++) {
+    for (const id of throwerIds) send(id, {});
+    advance();
+    replica.stepParticipants({});
+  }
+  const observer = match.admit("watcher", "Watcher", undefined, "watch");
+  expect("queued" in observer).toBe(true);
+  const observed = snapshot("observer");
+  expect(observed.observer).toBe(true);
+  expect(replica.capture()).toEqual(observed.checkpoint);
+  const dings = observed.events.filter((e) => e.type === "dodge-ding");
+  expect(dings).toHaveLength(sharedVictim ? 1 : 2);
+  for (const ding of dings) {
+    const launch = launches.find((e) => e.ballId === ding.ballId);
+    expect(ding.throwId).toBe(launch?.throwId);
+    expect(ding.origin?.participantId).toBe(launch?.origin?.participantId);
+    expect(ding.origin?.seq).toBe(launch?.origin?.seq);
+  }
+  expect(dings.map((e) => e.playerId).sort()).toEqual([...new Set(targets.map((p) => p.id))].sort());
+  const caughtUp = createCryptballSession();
+  caughtUp.restore(observed.checkpoint);
+  const confirmed = caughtUp.observe().dodge!;
+  expect(confirmed.balls.map((b) => b.mode.fireReturn)).toEqual([false, false]);
+  expect(confirmed.balls.map((b) => b.mode.hitClaim)).toEqual(
+    (swapBalls ? targets.slice().reverse() : targets).map((p) => p.id),
+  );
+  for (const victim of targets) {
+    expect(confirmed.athletes[victim.id].lives).toBe(DODGE.lives - 1);
+    expect(confirmed.athletes[victim.id].downUntil).toBeGreaterThan(observed.tick);
+  }
+  for (let tick = 0; tick < 30; tick++) {
+    replica.stepParticipants({});
+    caughtUp.stepParticipants({});
+  }
+  expect(caughtUp.capture()).toEqual(replica.capture());
 });

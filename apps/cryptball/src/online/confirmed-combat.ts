@@ -3,15 +3,19 @@ import type { Observation } from "../contract";
 type DodgeMode = NonNullable<Observation["dodge"]>["ball"];
 
 function usePredictedBallPose(local: DodgeMode, known: DodgeMode) {
-  if (local.throwId !== known.throwId || local.holderId !== known.holderId)
+  if (
+    local.throwId !== known.throwId ||
+    local.releaseTick !== known.releaseTick ||
+    local.holderId !== known.holderId ||
+    local.fireReturn !== known.fireReturn
+  )
     return false;
   if (local.state === known.state) return true;
   // The confirmed throw has reached a surface or athlete in the prediction.
   // Reusing the older airborne position here would replay its approach.
   return (
     (known.state === "hostile-flight" || known.state === "friendly-pass") &&
-    local.state === "dead-loose" &&
-    local.releaseTick === known.releaseTick
+    local.state === "dead-loose"
   );
 }
 
@@ -25,12 +29,24 @@ export function confirmedCombatPresentation(
   if (predicted.dodge && authority.dodge) {
     const a = authority.dodge,
       p = predicted.dodge;
+    const balls = a.balls.map((known) => {
+      const local = p.balls.find((b) => b.id === known.id);
+      const physical =
+        local &&
+        local.retired === known.retired &&
+        usePredictedBallPose(local.mode, known.mode)
+          ? local.physical
+          : known.physical;
+      return {
+        ...known,
+        mode: { ...known.mode },
+        physical: { ...physical },
+      };
+    });
     return {
       ...predicted,
       possessionId: authority.possessionId,
-      ball: usePredictedBallPose(p.ball, a.ball)
-        ? predicted.ball
-        : { ...authority.ball },
+      ball: balls[0].physical,
       dodge: {
         ...p,
         subphase: a.subphase,
@@ -40,38 +56,36 @@ export function confirmedCombatPresentation(
         drawnRounds: a.drawnRounds,
         suddenDeathTicks: a.suddenDeathTicks,
         settleTicks: a.settleTicks,
-        balls: a.balls.map((known) => {
-          const local = p.balls.find((b) => b.id === known.id);
-          const physical =
-            local &&
-            local.retired === known.retired &&
-            usePredictedBallPose(local.mode, known.mode)
-              ? local.physical
-              : known.physical;
-          return {
-            ...known,
-            mode: { ...known.mode },
-            physical: { ...physical },
-          };
-        }),
-        ball: { ...a.ball },
+        balls,
+        ball: balls[0].mode,
         possessionTeam: a.possessionTeam,
         possessionDeadline: a.possessionDeadline,
         transferAt: a.transferAt,
         athletes: Object.fromEntries(
           Object.entries(p.athletes).map(([id, athlete]) => [
             id,
-            { ...athlete, lives: a.athletes[id].lives },
+            {
+              ...athlete,
+              lives: a.athletes[id].lives,
+              fireReturnUntil: a.athletes[id].fireReturnUntil,
+              downUntil: a.athletes[id].downUntil,
+              downHeading: a.athletes[id].downHeading,
+            },
           ]),
         ),
       },
       players: predicted.players.map((player) => {
         const known = authority.players.find((q) => q.id === player.id)!;
-        const predictedOut = p.athletes[player.id].lives === 0;
-        const confirmedOut = a.athletes[player.id].lives === 0;
+        const local = p.athletes[player.id];
+        const confirmed = a.athletes[player.id];
+        const outChanged = (local.lives === 0) !== (confirmed.lives === 0);
+        const predictedDown = local.downUntil > predicted.tick;
+        const confirmedDown = confirmed.downUntil > predicted.tick;
         return {
           ...player,
-          ...(predictedOut !== confirmedOut ? { x: known.x, y: known.y } : {}),
+          ...(outChanged || predictedDown !== confirmedDown
+            ? { x: known.x, y: known.y }
+            : {}),
           immunityTicks: known.immunityTicks,
           staggerTicks: known.staggerTicks,
         };
@@ -218,6 +232,7 @@ export class DodgeFlightPresentation {
         ball.mode.throwId,
         ball.mode.releaseTick,
         ball.mode.holderId,
+        ball.mode.fireReturn,
       ]);
       let prior = this.flights.get(ball.id);
       const p = ball.physical;
@@ -230,7 +245,8 @@ export class DodgeFlightPresentation {
         (authority.tick >= prior.tick ||
           (known &&
             known.mode.throwId === ball.mode.throwId &&
-            known.physical.vx * prior.vx + known.physical.vy * prior.vy < 0))
+            (known.mode.fireReturn !== ball.mode.fireReturn ||
+              known.physical.vx * prior.vx + known.physical.vy * prior.vy < 0)))
       )
         prior = undefined;
       if (
