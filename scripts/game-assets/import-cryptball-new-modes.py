@@ -3,7 +3,7 @@ Run with .venv-assets/bin/python. Gameplay never reads these screen-space anchor
 """
 from pathlib import Path
 import json, hashlib, importlib.util, colorsys
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw
 ROOT=Path(__file__).resolve().parents[2]
 SRC=ROOT/'apps/cryptball/art-src/new-modes-v1'
 OUT=ROOT/'apps/cryptball/public/assets/cryptball-new-modes'
@@ -69,6 +69,14 @@ for effect, pivot, bounds in fire_sheets:
   else:
    offset = (pivot[0] - frame.width, pivot[1] - frame.height // 2)
   cell.alpha_composite(frame, offset)
+  if effect == 'fire-held':
+   # The last two rows sit over the ball. Keep a steady, tapered ember at the seam.
+   cell.paste((0, 0, 0, 0), (0, pivot[1] - 2, cell.width, pivot[1]))
+   for dx, dy, color in [
+    (-2, -2, '#e37826'), (-1, -2, '#ffb641'), (0, -2, '#ffd379'), (1, -2, '#d96520'),
+    (-1, -1, '#d76a22'), (0, -1, '#ed9237'),
+   ]:
+    cell.putpixel((pivot[0] + dx, pivot[1] + dy), ImageColor.getcolor(color, 'RGBA'))
   add(f'new.object.{effect}-{i}', cell, pivot)
 source_count = len(source['frames']) + len(fire_sheets) * 4
 frames,pages=sprites.pack_atlas(assets,OUT)

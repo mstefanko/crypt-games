@@ -56,7 +56,19 @@ it('draws readiness on both held balls through windup, then hides it at expiry',
     expect(flame.rotation).toBe(0);
     expect(flame.x).toBe(ball.x);
     expect(flame.y).toBe(ball.y - 10);
-    expect(flame.zIndex).toBeLessThan(ball.zIndex);
+    expect(flame.zIndex).toBeGreaterThan(ball.zIndex);
+  }
+  presenter.render(s, [
+    {type: 'dodge-catch', tick: s.tick, ballId: first.id},
+    {type: 'dodge-catch', tick: s.tick - 3, ballId: second.id},
+  ]);
+  for (const [index, entry] of [first, second].entries()) {
+    const ball = sprites.get(index === 0 ? 'ball' : `ball.extra.${entry.id}`)!;
+    const flame = sprites.get(`mode.fire.${entry.id}`)!;
+    expect(ball.pivot.y).toBe(index === 0 ? 11 : 14);
+    expect(flame.x).toBe(Math.round(ball.x + (index === 0 ? 0 : .5)));
+    expect(flame.y).toBe(ball.y - ball.pivot.y + 2);
+    expect(flame.zIndex).toBeGreaterThan(ball.zIndex);
   }
   s.tick += DODGE.fireReturnTicks;
   presenter.render(s);

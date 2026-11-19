@@ -1058,9 +1058,9 @@ export class CryptballPresenter {
     }
     const index = reducedMotion ? 0 : (Math.floor(Math.max(0, tick) / 5) + mode.throwId) % 4;
     const flame = this.image(`mode.fire.${entry.id}`, `new.object.fire-${flight ? "flight" : "held"}-${index}`,
-      this.actors, flight ? x + Math.cos(angle) : x, flight ? y + Math.sin(angle) : y - frame.height / 2 + 2);
+      this.actors, flight ? x + Math.cos(angle) : x, flight ? y + Math.sin(angle) : ball.y - ball.pivot.y + 2);
     flame.rotation = angle;
-    flame.zIndex = ball.zIndex - .001;
+    flame.zIndex = ball.zIndex + (flight ? -.001 : .001);
     flame.alpha = ball.alpha;
     return true;
   }
