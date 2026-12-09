@@ -1,4 +1,4 @@
-"""Extract the six final-size Snowball yard sprites from ImageGen artwork."""
+"""Extract the final-size Snowball yard sprites from ImageGen artwork."""
 
 import argparse
 import importlib.util
@@ -84,6 +84,15 @@ def main():
     snowman = snowman.crop(snowman.getbbox()).resize((39, 49), Image.Resampling.LANCZOS)
     snowman.putalpha(snowman.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0))
     save_prop("snowman", snowman)
+
+    for species, height in (("scots-pine", 129), ("birch", 124), ("balsam-fir", 137)):
+        name = f"woodland-{species}"
+        tree = read_art(OUTPUT / f"{name}-source.png")
+        tree = tree.crop(tree.getbbox())
+        pixels = resize(tree, (round(tree.width * height / tree.height), height))
+        output = Image.new("RGBA", pixels.size)
+        output.alpha_composite(pixels)
+        output.save(OUTPUT / f"{name}.png", optimize=True)
 
 
 if __name__ == "__main__":

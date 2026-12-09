@@ -10,4 +10,4 @@ The three defense sheets were generated from the corresponding action sheets for
 
 The yard-* sprites were generated for the After-school Cabin Yard using OpenAI ImageGen. scripts/game-assets/extract-snowball-yard.py uses the transparent source sheet (yard-sheet.png) for the cabin, spruce and birch on the upper row and the mound and crib on the lower row. It scales the shovel and bank independently and fits the sled beside the lowered firewood pile. The larger snowman comes from snowman-source.png. The committed pixel sprites are the inputs to scripts/game-assets/import-snowball.py, which records the native-size ground contacts, cabin doorstep and sled track origin.
 
-The three woodland-* sprites were generated for the yard sidelines using OpenAI ImageGen. Their transparent silhouettes were cut at an alpha threshold, cropped and reduced with nearest-neighbor sampling before packing.
+The three woodland-* sprites were generated for the yard sidelines using OpenAI ImageGen. scripts/game-assets/extract-snowball-yard.py crops the checked-in woodland-*-source.png originals at an alpha threshold of 180 and reduces them with nearest-neighbor sampling before packing.

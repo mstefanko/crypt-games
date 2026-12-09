@@ -160,7 +160,7 @@ for name, root_x in (("scots-pine", 34), ("birch", 25), ("balsam-fir", 45)):
     key = "woodland-" + name
     with Image.open(SRC / f"{key}.png") as source:
         im = source.convert("RGBA")
-    assets.append(("winter." + key, im, (root_x, im.height - 1), 1 / 12))
+    assets.append(("winter." + key, im, (root_x, im.height), 1 / 12))
 
 frames, pages = sprites.pack_atlas(assets, OUT)
 for key, sockets in anchors.items():

@@ -96,12 +96,12 @@ export class WinterArena {
       [-270, -39, "woodland-birch", .83, 0xe7d9ed],
       [263, -19, "shrub", .65, 0xe4d8ef],
       [-292, -8, "woodland-scots-pine", 1, 0xe3d6ec],
-      [269, 2, "woodland-scots-pine", .95, 0xe3d6ec],
+      [278, 2, "woodland-scots-pine", .95, 0xe3d6ec],
       [-263, 19, "drift-1", .64, 0xe4d8ef],
       [280, 23, "shrub", .87, 0xd8cde8],
       [-279, 35, "woodland-balsam-fir", 1, 0xe2d8f0],
       [-256, 56, "shrub", -.75, 0xe4d8ef],
-      [271, 66, "woodland-balsam-fir", 1.02, 0xe2d8f0],
+      [271, 66, "woodland-balsam-fir", 1, 0xe2d8f0],
       [260, 69, "drift-1", .88, 0xebe1f3],
     ] as const) {
       const point = project(x, y);
