@@ -64,7 +64,7 @@ def foot_anchor(im):
     return ((min(xs)+max(xs))/2,box[3])
 
 
-def pack_atlas(assets, output, page_size=1024):
+def pack_atlas(assets, output, page_size=1024, *, trim_last_page=False):
     """Trim without changing pivots, with one transparent pixel between frames."""
     frames={};pages={};page=Image.new('RGBA',(page_size,page_size));x=y=1;row=0;pageid=0
     def savepage():
@@ -78,6 +78,8 @@ def pack_atlas(assets, output, page_size=1024):
         page.alpha_composite(crop,(x,y))
         frames[name]={'pageId':str(pageid),'x':x,'y':y,'width':w,'height':h,'originalSize':{'width':im.width,'height':im.height},'trim':{'x':box[0],'y':box[1]},'pivot':{'x':pivot[0],'y':pivot[1]},'duration':duration,'mirrorable':False}
         x+=w+2;row=max(row,h)
+    if trim_last_page:
+        page = page.crop((0, 0, page_size, min(page_size, y + row + 1)))
     savepage()
     for stale in output.glob('page-*.png'):
         if stale.name not in pages.values():stale.unlink()

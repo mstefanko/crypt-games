@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Lobby } from "../protocol";
+import { SNOWBALL_SKINS, type Lobby } from "../protocol";
 import { createCryptballSession } from "../src/session";
 import { victoryContent } from "../src/victory-panel";
 
 describe("online victory presentation", () => {
-  it.each(["cowboy", "pilot", "gentleman"] as const)("shows the departed Snowball winner's %s portrait to a spectator", skin => {
+  it.each(SNOWBALL_SKINS)("shows the departed Snowball winner's %s portrait to a spectator", skin => {
     const snapshot = createCryptballSession({ mode: "match", sportId: "snowball" }).observe();
     Object.assign(snapshot.snowball!, {
       winnerId: "player-0",

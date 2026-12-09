@@ -56,8 +56,8 @@ action_clips = {
 }
 legacy_heights = [44, 42, 42, 30, 39, 46, 43, 29, 30, 43, 42, 44]
 # Measured from the unmirrored key poses, from the upper left. Facing
-# columns are E, SE, S, NE, N. The release pose shares its terminal aim
-# socket with the first airborne sample on the following tick.
+# columns are E, SE, S, NE, N. Sockets position the held snowball on the
+# mitten. Once airborne, the projectile follows the authoritative shot.
 throw_sockets = {
     "keeper": {
         5: [(0.28, .12), (.22, .12), (.17, .18), (.22, .12), (.20, .12)],
@@ -204,10 +204,12 @@ for name, root_x in (("scots-pine", 34), ("birch", 25), ("balsam-fir", 45)):
         im = source.convert("RGBA")
     assets.append(("winter." + key, im, (root_x, im.height), 1 / 12))
 
-frames, pages = sprites.pack_atlas(assets + wardrobe_assets, OUT)
+# Group similar heights on packing shelves to avoid uploading empty rows.
+wardrobe_assets.sort(key=lambda entry: -entry[1].height)
+frames, pages = sprites.pack_atlas(assets + wardrobe_assets, OUT, trim_last_page=True)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets
 for name, rects in yard_occlusion.items():
     frames[f"winter.yard-{name}"]["occlusion"] = rects
 (OUT / "manifest.json").write_text(json.dumps(dict(version=2, recipeId="snowball-v3",
-    sampling="nearest", pages=pages, frames=frames, clips=clips), indent=2) + "\n")
+    sampling="nearest", pages=pages, frames=frames, clips=clips), separators=(",", ":")) + "\n")
