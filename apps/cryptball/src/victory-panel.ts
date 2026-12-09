@@ -176,6 +176,7 @@ export function victoryContent(options: VictoryPanelOptions) {
         <section class="victory-card victory-final" aria-labelledby="victory-standings-title">
           <h3 id="victory-standings-title">${snowball ? "Final standings" : "Final lineups"}</h3>
           ${standings}
+          ${snowball ? "" : '<p class="victory-stat-note">Seat totals include plays made by computer cover.</p>'}
         </section>
         ${liveCourt(lobby, participantId, textSlot)}
       </div>
