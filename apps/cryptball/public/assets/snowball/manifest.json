@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "recipeId": "snowball-v2",
+  "recipeId": "snowball-v3",
   "sampling": "nearest",
   "pages": {
     "0": "page-0.png",
@@ -53958,166 +53958,201 @@
       "pageId": "2",
       "x": 679,
       "y": 565,
-      "width": 69,
-      "height": 30,
+      "width": 72,
+      "height": 29,
       "originalSize": {
-        "width": 69,
-        "height": 30
+        "width": 72,
+        "height": 29
       },
       "trim": {
         "x": 0,
         "y": 0
       },
       "pivot": {
-        "x": 30,
-        "y": 30
+        "x": 39,
+        "y": 29
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false,
+      "anchors": {
+        "coverLeft": {
+          "x": 9,
+          "y": 29
+        },
+        "coverRight": {
+          "x": 69,
+          "y": 29
+        }
+      },
+      "occlusion": [
+        [
+          12,
+          12,
+          53,
+          17
+        ]
+      ]
+    },
+    "winter.yard-snowman": {
+      "pageId": "2",
+      "x": 753,
+      "y": 565,
+      "width": 29,
+      "height": 35,
+      "originalSize": {
+        "width": 29,
+        "height": 35
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "pivot": {
+        "x": 16,
+        "y": 35
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false,
+      "anchors": {
+        "coverLeft": {
+          "x": 7,
+          "y": 35
+        },
+        "coverRight": {
+          "x": 25,
+          "y": 35
+        }
+      },
+      "occlusion": [
+        [
+          8,
+          5,
+          14,
+          17
+        ],
+        [
+          6,
+          22,
+          19,
+          13
+        ]
+      ]
+    },
+    "winter.yard-crib": {
+      "pageId": "2",
+      "x": 784,
+      "y": 565,
+      "width": 76,
+      "height": 24,
+      "originalSize": {
+        "width": 76,
+        "height": 24
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "pivot": {
+        "x": 22,
+        "y": 24
       },
       "duration": 0.08333333333333333,
       "mirrorable": false,
       "anchors": {
         "coverLeft": {
           "x": 1,
-          "y": 30
+          "y": 24
         },
         "coverRight": {
-          "x": 59,
-          "y": 30
-        }
-      }
-    },
-    "winter.yard-snowman": {
-      "pageId": "2",
-      "x": 750,
-      "y": 565,
-      "width": 24,
-      "height": 32,
-      "originalSize": {
-        "width": 24,
-        "height": 32
-      },
-      "trim": {
-        "x": 0,
-        "y": 0
-      },
-      "pivot": {
-        "x": 12,
-        "y": 32
-      },
-      "duration": 0.08333333333333333,
-      "mirrorable": false,
-      "anchors": {
-        "coverLeft": {
-          "x": 3,
-          "y": 32
+          "x": 43,
+          "y": 24
         },
-        "coverRight": {
-          "x": 21,
-          "y": 32
+        "sled": {
+          "x": 69,
+          "y": 24
         }
-      }
-    },
-    "winter.yard-crib": {
-      "pageId": "2",
-      "x": 776,
-      "y": 565,
-      "width": 56,
-      "height": 27,
-      "originalSize": {
-        "width": 56,
-        "height": 27
       },
-      "trim": {
-        "x": 0,
-        "y": 0
-      },
-      "pivot": {
-        "x": 20,
-        "y": 27
-      },
-      "duration": 0.08333333333333333,
-      "mirrorable": false,
-      "anchors": {
-        "coverLeft": {
-          "x": 2,
-          "y": 27
-        },
-        "coverRight": {
-          "x": 39,
-          "y": 27
-        }
-      }
+      "occlusion": [
+        [
+          1,
+          3,
+          43,
+          21
+        ]
+      ]
     },
     "winter.yard-spruce": {
       "pageId": "2",
-      "x": 834,
+      "x": 862,
       "y": 565,
-      "width": 56,
-      "height": 62,
+      "width": 72,
+      "height": 104,
       "originalSize": {
-        "width": 56,
-        "height": 62
+        "width": 72,
+        "height": 104
       },
       "trim": {
         "x": 0,
         "y": 0
       },
       "pivot": {
-        "x": 25,
-        "y": 62
+        "x": 36,
+        "y": 104
       },
       "duration": 0.08333333333333333,
       "mirrorable": false,
       "anchors": {
         "coverLeft": {
-          "x": 20,
-          "y": 62
+          "x": 29,
+          "y": 104
         },
         "coverRight": {
-          "x": 31,
-          "y": 62
+          "x": 44,
+          "y": 104
         }
-      }
+      },
+      "occlusion": [
+        [
+          32,
+          12,
+          10,
+          20
+        ],
+        [
+          24,
+          32,
+          24,
+          19
+        ],
+        [
+          16,
+          51,
+          41,
+          20
+        ],
+        [
+          8,
+          71,
+          55,
+          24
+        ],
+        [
+          30,
+          95,
+          13,
+          9
+        ]
+      ]
     },
     "winter.yard-birch": {
       "pageId": "2",
-      "x": 892,
+      "x": 936,
       "y": 565,
-      "width": 59,
-      "height": 70,
+      "width": 76,
+      "height": 98,
       "originalSize": {
-        "width": 59,
-        "height": 70
-      },
-      "trim": {
-        "x": 0,
-        "y": 0
-      },
-      "pivot": {
-        "x": 24,
-        "y": 70
-      },
-      "duration": 0.08333333333333333,
-      "mirrorable": false,
-      "anchors": {
-        "coverLeft": {
-          "x": 18,
-          "y": 70
-        },
-        "coverRight": {
-          "x": 31,
-          "y": 70
-        }
-      }
-    },
-    "winter.yard-cabin": {
-      "pageId": "2",
-      "x": 953,
-      "y": 565,
-      "width": 70,
-      "height": 65,
-      "originalSize": {
-        "width": 70,
-        "height": 65
+        "width": 76,
+        "height": 98
       },
       "trim": {
         "x": 0,
@@ -54125,20 +54160,103 @@
       },
       "pivot": {
         "x": 35,
-        "y": 65
+        "y": 98
       },
       "duration": 0.08333333333333333,
       "mirrorable": false,
       "anchors": {
         "coverLeft": {
-          "x": 3,
-          "y": 65
+          "x": 29,
+          "y": 98
         },
         "coverRight": {
-          "x": 66,
-          "y": 65
+          "x": 41,
+          "y": 98
         }
-      }
+      },
+      "occlusion": [
+        [
+          29,
+          48,
+          17,
+          22
+        ],
+        [
+          30,
+          70,
+          10,
+          28
+        ]
+      ]
+    },
+    "winter.yard-cabin": {
+      "pageId": "2",
+      "x": 1,
+      "y": 671,
+      "width": 130,
+      "height": 114,
+      "originalSize": {
+        "width": 130,
+        "height": 114
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "pivot": {
+        "x": 61,
+        "y": 114
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false,
+      "anchors": {
+        "coverLeft": {
+          "x": 4,
+          "y": 114
+        },
+        "coverRight": {
+          "x": 118,
+          "y": 114
+        },
+        "door": {
+          "x": 64,
+          "y": 114
+        },
+        "doorTopLeft": {
+          "x": 49,
+          "y": 65
+        },
+        "doorBottomRight": {
+          "x": 78,
+          "y": 109
+        }
+      },
+      "occlusion": [
+        [
+          95,
+          3,
+          20,
+          25
+        ],
+        [
+          51,
+          21,
+          33,
+          16
+        ],
+        [
+          19,
+          37,
+          94,
+          19
+        ],
+        [
+          5,
+          56,
+          118,
+          58
+        ]
+      ]
     }
   },
   "clips": {

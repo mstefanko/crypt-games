@@ -1,6 +1,6 @@
-import { Container, Graphics, Sprite, type AtlasLoader } from "@onepage/game-runtime/pixi";
+import { Container, Graphics, Sprite, type AtlasFrame, type AtlasLoader } from "@onepage/game-runtime/pixi";
 import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
-import { VIEW, projectCourt } from "./projection";
+import { VIEW, projectCourt, unprojectCourt } from "./projection";
 
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
 export const WINTER_SIDE_COLORS = [0x175875, 0x932f49] as const;
@@ -9,6 +9,10 @@ export const WINTER_ATHLETE_SCALE = .78;
 type Foot = ReturnType<typeof project>;
 
 type YardProp = (typeof SNOW_COVER)[number];
+type YardFrame = AtlasFrame & {
+  anchors: Record<string, Foot>;
+  occlusion: readonly (readonly [x: number, y: number, width: number, height: number])[];
+};
 
 function coverFront(prop: YardProp) {
   return project(prop.x, prop.y + prop.depth / 2);
@@ -69,26 +73,26 @@ export class WinterArena {
     const mound = SNOW_COVER.find(prop => prop.kind === "yard-mound")!;
     const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
     const crib = SNOW_COVER.find(prop => prop.kind === "yard-crib")!;
+    const door = this.groundMark(cabin, "door");
+    const sled = this.groundMark(crib, "sled");
     this.tracks(yard, [
-      [cabin.x + 7, cabin.y + cabin.depth / 2 + 5], [-15, -18], [-31, -8],
-      [-52, 3], [-82, 9], [mound.x + 6, mound.y - mound.depth / 2 - 3],
+      [door.x, door.y + 5], [-38, -18], [-56, -6],
+      [-77, 4], [-105, 17], [mound.x + 8, mound.y - mound.depth / 2 - 3],
     ]);
     this.tracks(yard, [
-      [crib.x + crib.width / 2 + 3, crib.y + crib.depth / 4], [149, -16], [147, 5], [128, 24],
-      [102, 39], [71, 53], [28, 54], [-19, 50], [-63, 53], [-106, 57], [-141, 52],
+      [sled.x + 3, sled.y + 1], [179, -16], [164, 8], [141, 31],
+      [102, 49], [58, 58], [16, 57], [-28, 56], [-72, 58],
+      [mound.x + 10, mound.y + mound.depth / 2 + 10],
     ], true);
 
-    for (let x = -half + 15; x < half; x += 30) {
-      const point = project(x, -flank);
-      const rail = this.add(this.backdrop, "fence", point.x, point.y);
-      rail.scale.set(.78, .68);
-      rail.tint = 0xe1d4e8;
-    }
+    const fence = new Graphics();
+    this.backdrop.addChild(fence);
+    this.fence(fence, outline[0]!, outline[1]!, 12, 17);
     for (const [x, y, frame, scale, mirrored] of [
-      [-270, -59, "yard-birch", .74, false], [-281, -36, "pine-2", .44, false],
-      [-273, 16, "yard-spruce", .69, true], [-263, 57, "shrub", .75, false],
-      [271, -64, "yard-spruce", .8, false], [290, -40, "pine-1", .72, false],
-      [273, 0, "shrub", .86, false], [276, 24, "yard-birch", .61, true],
+      [-270, -59, "yard-birch", .42, false], [-281, -36, "pine-2", .44, false],
+      [-273, 16, "yard-spruce", .38, true], [-263, 57, "shrub", .75, false],
+      [271, -64, "yard-spruce", .46, false], [290, -40, "pine-1", .72, false],
+      [273, 0, "shrub", .86, false], [276, 24, "yard-birch", .36, true],
       [275, 68, "drift-1", .88, false],
     ] as const) {
       const point = project(x, y);
@@ -96,27 +100,15 @@ export class WinterArena {
       detail.scale.set(mirrored ? -scale : scale, scale);
       detail.tint = 0xe4d8ef;
     }
-    for (const side of [-1, 1]) {
-      for (let section = 0; section < 8; section++) {
-        const y = -flank + 2 * flank * section / 8;
-        const a = project(side * half, y);
-        const b = project(side * half, y + 2 * flank / 8);
-        const rail = this.add(this.backdrop, "fence", (a.x + b.x) / 2, (a.y + b.y) / 2);
-        // Shear the rail onto the receding edge, keeping the posts upright.
-        rail.scale.set(Math.hypot(b.x - a.x, b.y - a.y) / rail.texture.width, .56);
-        rail.skew.y = Math.atan2(b.y - a.y, b.x - a.x);
-        rail.tint = 0xe7dcf1;
-      }
-    }
-    // The low front rail carries the perceived boundary through the gaps between shrubs.
-    const frontSections = 16;
-    for (let section = 0; section < frontSections; section++) {
-      const x = -half + (section + .5) * 2 * half / frontSections;
-      const point = project(x, flank);
-      const rail = this.add(this.backdrop, "fence", point.x, point.y + 5);
-      rail.scale.set((VIEW.nearRight - VIEW.nearLeft) / (frontSections * rail.texture.width) + .01, .5);
-      rail.tint = 0xecdae8;
-    }
+    const sideFence = new Graphics();
+    this.backdrop.addChild(sideFence);
+    const frontLeft = project(-half, flank + 12), frontRight = project(half, flank + 12);
+    this.fence(sideFence, outline[0]!, frontLeft, 5, 19, 17);
+    this.fence(sideFence, outline[1]!, frontRight, 5, 19, 17);
+    // Keep the front timber on the ground layer so running athletes stay legible.
+    const frontFence = new Graphics();
+    this.backdrop.addChild(frontFence);
+    this.fence(frontFence, frontLeft, frontRight, 12, 19);
     for (const [x, y, size, shrub] of [
       [-224, 89, .67, true], [-204, 89, .52, true], [-128, 98, .64, false],
       [-49, 88, .58, true], [-25, 89, .73, true],
@@ -140,7 +132,7 @@ export class WinterArena {
       const sprite = this.add(actors, prop.kind, front.x, front.y);
       sprite.label = prop.id;
       sprite.zIndex = front.y;
-      this.coverSprites.push(sprite);
+      this.coverSprites.push({ sprite, frame: this.yardFrame(prop.kind) });
     }
     for (let i = 0; i < SNOWBALL_MAX_SHOTS * 2; i++) {
       const splash = this.add(actors, "splat-1", 0, 0);
@@ -149,16 +141,72 @@ export class WinterArena {
     }
   }
 
-  private coverSprites: Sprite[] = [];
+  private coverSprites: { sprite: Sprite; frame: YardFrame }[] = [];
+
+  private occludes({ sprite, frame }: (typeof this.coverSprites)[number], foot: Foot) {
+    if (foot.y >= sprite.zIndex) return false;
+    const x = foot.x - sprite.x + frame.pivot!.x;
+    const y = foot.y - sprite.y + frame.pivot!.y;
+    return frame.occlusion.some(([left, top, width, height]) =>
+      x + 6 > left && x - 6 < left + width && y > top + 5 && y - 24 < top + height);
+  }
+
+  isCovered(foot: Foot) {
+    return this.coverSprites.some(cover => this.occludes(cover, foot));
+  }
 
   fadeCover(local?: Foot) {
-    for (const sprite of this.coverSprites) {
-      const left = sprite.x - sprite.pivot.x * sprite.scale.x;
-      const right = left + sprite.texture.width * sprite.scale.x;
-      const top = sprite.y - sprite.pivot.y * sprite.scale.y;
-      const obscured = local && local.y < sprite.zIndex && local.y >= top + 5 &&
-        local.x + 6 > left && local.x - 6 < right;
-      sprite.alpha = obscured ? .31 : 1;
+    for (const cover of this.coverSprites)
+      cover.sprite.alpha = local && this.occludes(cover, local) ? .31 : 1;
+  }
+
+  private yardFrame(kind: YardProp["kind"]): YardFrame {
+    return this.atlas.manifest!.frames[`winter.${kind}`]! as YardFrame;
+  }
+
+  private groundMark(prop: YardProp, name: string) {
+    const frame = this.yardFrame(prop.kind);
+    const mark = frame.anchors[name]!;
+    const front = coverFront(prop);
+    return unprojectCourt(front.x + mark.x - frame.pivot!.x, front.y + mark.y - frame.pivot!.y, "snowball");
+  }
+
+  private fence(g: Graphics, a: Foot, b: Foot, bays: number, nearHeight: number, farHeight = nearHeight) {
+    const posts = Array.from({ length: bays + 1 }, (_, i) => {
+      const t = i / bays;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
+        height: farHeight + (nearHeight - farHeight) * t };
+    });
+    for (const [i, end] of posts.slice(1).entries()) {
+      const start = posts[i]!;
+      for (const fraction of [.31, .77]) {
+        const y1 = start.y - start.height * fraction;
+        const y2 = end.y - end.height * fraction;
+        g.poly([start.x, y1, end.x, y2, end.x, y2 + 4, start.x, y1 + 4])
+          .fill(fraction > .5 ? 0x936743 : 0x795037);
+        g.moveTo(start.x, y1).lineTo(end.x, y2)
+          .stroke({ color: fraction > .5 ? 0xe2dfee : 0xac8264, width: fraction > .5 ? 1.25 : 1 });
+        // A little uneven snow and exposed grain break up the long timber faces.
+        const t = .18 + (i % 3) * .12;
+        const u = t + (fraction > .5 ? .32 : .19);
+        const x = start.x + (end.x - start.x) * t, y = y1 + (y2 - y1) * t;
+        const tipX = start.x + (end.x - start.x) * u, tipY = y1 + (y2 - y1) * u;
+        if (fraction > .5) {
+          g.poly([x, y, x + (tipX - x) * .2, y + (tipY - y) * .2 - 2,
+            tipX, tipY - 1, tipX, tipY + 1, x, y + 1]).fill(0xf5eff6);
+        } else {
+          g.moveTo(x, y + 2).lineTo(tipX, tipY + 2).stroke({ color: 0x513749, width: 1 });
+        }
+      }
+    }
+    for (const { x, y, height } of posts) {
+      const width = height < 18 ? 4 : 5;
+      const left = x - width / 2;
+      g.rect(left, y - height, width, height).fill(0xa57550);
+      g.rect(left + width - 1.5, y - height, 1.5, height).fill(0x68432f);
+      g.rect(left - 1, y - height, width + 2, 2).fill(0xe9e9f5);
+      g.rect(left, y - height + 2, 2, 2).fill(0xcfc8db);
+      g.rect(left + 1, y - height * .73, 1, 1).fill(0x523745);
     }
   }
 
@@ -210,7 +258,7 @@ export class WinterArena {
 
   show(visible: boolean) {
     this.backdrop.visible = this.weather.visible = visible;
-    for (const prop of this.coverSprites) prop.visible = visible;
+    for (const { sprite } of this.coverSprites) sprite.visible = visible;
     if (!visible) this.clear();
   }
 

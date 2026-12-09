@@ -113,12 +113,23 @@ for skin_index, skin in enumerate(("keeper", "groundskeeper", "knight")):
 # Measure cover across the packed bases, logs, trunks and cabin foundation.
 # The sled and the trees' boughs and snow skirts extend beyond these bounds.
 yard_contacts = {
-    "mound": (30, 1, 59),
-    "snowman": (12, 3, 21),
-    "crib": (20, 2, 39),
-    "spruce": (25, 20, 31),
-    "birch": (24, 18, 31),
-    "cabin": (35, 3, 66),
+    "mound": (39, 9, 69),
+    "snowman": (16, 7, 25),
+    "crib": (22, 1, 43),
+    "spruce": (36, 29, 44),
+    "birch": (35, 29, 41),
+    "cabin": (61, 4, 118),
+}
+# Tight screen rectangles around the opaque parts that can hide an athlete.
+# Branch tips and isolated snow fringes are outside the occluders.
+yard_occlusion = {
+    "cabin": [(95, 3, 20, 25), (51, 21, 33, 16), (19, 37, 94, 19), (5, 56, 118, 58)],
+    "spruce": [(32, 12, 10, 20), (24, 32, 24, 19), (16, 51, 41, 20),
+               (8, 71, 55, 24), (30, 95, 13, 9)],
+    "birch": [(29, 48, 17, 22), (30, 70, 10, 28)],
+    "mound": [(12, 12, 53, 17)],
+    "crib": [(1, 3, 43, 21)],
+    "snowman": [(8, 5, 14, 17), (6, 22, 19, 13)],
 }
 for name, (pivot_x, left, right) in yard_contacts.items():
     with Image.open(SRC / f"yard-{name}.png") as source:
@@ -126,9 +137,17 @@ for name, (pivot_x, left, right) in yard_contacts.items():
     key = f"winter.yard-{name}"
     assets.append((key, im, (pivot_x, im.height), 1 / 12))
     anchors[key] = {"coverLeft": {"x": left, "y": im.height}, "coverRight": {"x": right, "y": im.height}}
+    if name == "cabin":
+        anchors[key]["door"] = {"x": 64, "y": im.height}
+        anchors[key]["doorTopLeft"] = {"x": 49, "y": 65}
+        anchors[key]["doorBottomRight"] = {"x": 78, "y": 109}
+    if name == "crib":
+        anchors[key]["sled"] = {"x": 69, "y": im.height}
 
 frames, pages = sprites.pack_atlas(assets, OUT)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets
-(OUT / "manifest.json").write_text(json.dumps(dict(version=2, recipeId="snowball-v2",
+for name, rects in yard_occlusion.items():
+    frames[f"winter.yard-{name}"]["occlusion"] = rects
+(OUT / "manifest.json").write_text(json.dumps(dict(version=2, recipeId="snowball-v3",
     sampling="nearest", pages=pages, frames=frames, clips=clips), indent=2) + "\n")

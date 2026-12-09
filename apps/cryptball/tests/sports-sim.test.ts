@@ -67,7 +67,7 @@ describe("shared sport identity and checkpoints", () => {
     const session = createCryptballSession();
     expect(session.observe().sportId).toBe("cryptball");
     expect(session.observe().ball.z).toBe(0);
-    expect(session.capture().version).toBe(19);
+    expect(session.capture().version).toBe(20);
     expect(() =>
       createCryptballSession({ sportId: "bogus" as SportId }),
     ).toThrow();

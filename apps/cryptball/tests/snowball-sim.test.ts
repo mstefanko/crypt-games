@@ -127,12 +127,12 @@ describe("Snowball free-for-all", () => {
   });
 
   it.each([
-    { name: "standing shot clears low cover", x: 94, y: -37, target: 151, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 1 },
-    { name: "low cover blocks a low shot before a crouched target", x: 94, y: -37, target: 151, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
-    { name: "an exposed crouched target can be hit by a low shot", x: 94, y: -65, target: 151, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 1 },
-    { name: "a high shot hits an exposed crouched target", x: 94, y: -65, target: 151, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 1 },
-    { name: "crouching behind the firewood crib shelters against a high shot", x: 94, y: -37, target: 151, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
-    { name: "a trunk blocks a high flight", x: 33, y: 24, target: 66, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 0, coverId: "yard-birch" },
+    { name: "standing shot clears low cover", x: 115, y: -37, target: 176, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 1 },
+    { name: "low cover blocks a low shot before a crouched target", x: 115, y: -37, target: 176, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
+    { name: "an exposed crouched target can be hit by a low shot", x: 115, y: -65, target: 171, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 1 },
+    { name: "a high shot hits an exposed crouched target", x: 115, y: -65, target: 171, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 1 },
+    { name: "crouching behind the firewood crib shelters against a high shot", x: 115, y: -37, target: 176, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
+    { name: "a trunk blocks a high flight", x: 63, y: 31, target: 99, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 0, coverId: "yard-birch" },
   ])("$name", ({ x, y, target, z, duckHeld, damage, coverId }) => {
     const { s, tick, snow, a, b } = fixture();
     a.x = -180 * F; a.y = 65 * F;
@@ -229,10 +229,10 @@ describe("Snowball free-for-all", () => {
     expect(athlete.health).toBe(2);
   });
 
-  it("loads v16 through v18 checkpoints for unaffected sports", () => {
+  it("loads v16 through v19 checkpoints for unaffected sports", () => {
     const session = createCryptballSession();
     const expected = session.capture();
-    for (const version of [16, 17, 18]) {
+    for (const version of [16, 17, 18, 19]) {
       const { snowball: _snowball, ...legacyState } = expected.state;
       session.restore({ ...expected, version, state: legacyState });
       expect(session.capture()).toEqual(expected);
@@ -256,13 +256,13 @@ describe("Snowball free-for-all", () => {
     expect(start).toEqual(goal);
   });
 
-  it("keeps all spawn marks and both perimeter lanes clear at body radius", () => {
+  it("keeps all spawn marks, the central crossing, and both perimeter lanes clear at body radius", () => {
     for (const spawn of SNOW_SPAWNS) {
       expect(Math.abs(spawn.x) * F + SNOW_BODY_RADIUS).toBeLessThanOrEqual(SNOW_HALF_LENGTH * F);
       expect(Math.abs(spawn.y) * F + SNOW_BODY_RADIUS).toBeLessThanOrEqual(SNOW_HALF_WIDTH * F);
       expect(coverTime({ x: spawn.x * F, y: spawn.y * F }, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
     }
-    for (const y of [-67, 67])
+    for (const y of [-67, -9, 67])
       expect(coverTime({ x: -233 * F, y: y * F }, { x: 466 * F, y: 0 }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
   });
 
@@ -314,7 +314,7 @@ describe("Snowball free-for-all", () => {
     for (let i = 0; i < 16; i++) tick({ [a.id]: { moveY: 1 } });
     expect(a.y).toBeLessThanOrEqual(back - SNOW_BODY_RADIUS);
     expect(a.y).toBeGreaterThan(back - SNOW_BODY_RADIUS - F);
-    for (let i = 0; i < 32; i++) tick({ [a.id]: { moveX: 1 } });
+    for (let i = 0; i < Math.ceil(cabin.width / 2 + 8); i++) tick({ [a.id]: { moveX: 1 } });
     expect(a.x).toBeGreaterThan((cabin.x + cabin.width / 2) * F + SNOW_BODY_RADIUS);
     for (let i = 0; i < 25; i++) tick({ [a.id]: { moveY: 1 } });
     expect(a.y).toBeGreaterThan((cabin.y + cabin.depth / 2) * F);
@@ -328,7 +328,8 @@ describe("Snowball free-for-all", () => {
     expect(session.observe().snowball!.athletes[ids[0]]).toMatchObject({ primaryHeld: false, phase: "ready" });
     const checkpoint = session.capture();
     expect(() => session.restore({ ...checkpoint, version: 17 })).toThrow(/team Snowball/);
-    expect(() => session.restore({ ...checkpoint, version: 18 })).toThrow(/Snowball yard/);
+    for (const version of [18, 19])
+      expect(() => session.restore({ ...checkpoint, version })).toThrow(/Snowball yard/);
     checkpoint.state.snowball!.athletes[ids[0]].health = 4;
     expect(() => session.restore(checkpoint)).toThrow(/Invalid Snowball checkpoint/);
   });
@@ -365,9 +366,11 @@ describe("Snowball free-for-all", () => {
     s.controllers = s.controllers.filter((controller) => controller.playerId === b.id);
     s.tick = 200;
     snow.clock -= 200;
-    a.x = -71 * F;
-    b.x = 48 * F;
-    a.y = b.y = -43 * F;
+    const cabin = SNOW_COVER.find((prop) => prop.kind === "yard-cabin")!;
+    const clearance = (cabin.width / 2 + 16) * F;
+    a.x = cabin.x * F - clearance;
+    b.x = cabin.x * F + clearance;
+    a.y = b.y = cabin.y * F;
     expect(coverContact(a, { x: b.x - a.x, y: 0 }, SNOWBALL_STANDING_HEIGHT)?.id).toBe("yard-cabin");
     for (let i = 0; i < 180 && snow.athletes[b.id].health === 3; i++) tick();
     expect(snow.athletes[b.id].health).toBe(2);

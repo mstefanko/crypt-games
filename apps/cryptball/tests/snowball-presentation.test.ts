@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { AtlasLoader, Container } from "@onepage/game-runtime/pixi";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
-import { SNOW_COVER } from "../sim/modes/snowball/spec";
+import { SNOW_COVER, SNOW_SPAWNS } from "../sim/modes/snowball/spec";
 import { TEAM_IDS, TEAMS } from "../sim/team-identities";
 import { athleteAnimation } from "../src/animation";
 import { athleteClipId } from "../src/sport-presentation";
@@ -14,7 +14,7 @@ import { modeStatus } from "../src/new-mode-presentation";
 import { applyPoses, extractPoses } from "../src/online/poses";
 import { CourtTouchControls } from "../src/touch-controls";
 import { projectCourt } from "../src/projection";
-import { WinterArena, winterImpactDepth } from "../src/winter-arena";
+import { WINTER_ATHLETE_SCALE, WinterArena, winterImpactDepth } from "../src/winter-arena";
 
 const atlas = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifest.json", import.meta.url), "utf8"));
 const observation = () => createCryptballSession({ sportId: "snowball" }).observe();
@@ -68,6 +68,45 @@ it("matches native-size yard bases to the projected front edge of each solid foo
     expect(coverLeft.y, id).toBe(frame.pivot.y);
     expect(coverRight.y, id).toBe(frame.pivot.y);
   }
+});
+
+it("scales the cabin door to standing athletes and keeps all spawn silhouettes clear", () => {
+  const standing = atlas.frames["winter.keeper.ivory.pose0.S"].height * WINTER_ATHLETE_SCALE;
+  const door = atlas.frames["winter.yard-cabin"].anchors;
+  expect((door.doorBottomRight.y - door.doorTopLeft.y) / standing).toBeGreaterThanOrEqual(1.1);
+  expect((door.doorBottomRight.y - door.doorTopLeft.y) / standing).toBeLessThanOrEqual(1.3);
+  expect(door.doorBottomRight.x - door.doorTopLeft.x).toBeGreaterThanOrEqual(20);
+
+  for (const spawn of SNOW_SPAWNS) {
+    const foot = projectCourt(spawn.x, spawn.y, "snowball");
+    for (const prop of SNOW_COVER) {
+      const frame = atlas.frames[`winter.${prop.kind}`];
+      const front = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball");
+      const left = front.x - frame.pivot.x + frame.trim.x;
+      const top = front.y - frame.pivot.y + frame.trim.y;
+      const overlaps = foot.y < front.y && foot.y > top &&
+        foot.x + 10 > left && foot.x - 10 < left + frame.width;
+      expect(overlaps, `${spawn.x},${spawn.y} vs ${prop.id}`).toBe(false);
+    }
+  }
+});
+
+it("fades cover across the local athlete and reports occluded remote feet", () => {
+  const loader = new AtlasLoader();
+  loader.manifest = atlas;
+  const actors = new Container();
+  const arena = new WinterArena(loader, actors);
+  const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
+  const sprite = actors.getChildByLabel(cabin.id)!;
+  const rear = projectCourt(cabin.x, cabin.y - cabin.depth / 2 - 8, "snowball");
+  const front = projectCourt(cabin.x, cabin.y + cabin.depth / 2 + 8, "snowball");
+
+  expect(arena.isCovered(rear)).toBe(true);
+  expect(arena.isCovered(front)).toBe(false);
+  arena.fadeCover(rear);
+  expect(sprite.alpha).toBeLessThan(.5);
+  arena.fadeCover(front);
+  expect(sprite.alpha).toBe(1);
 });
 
 it("sorts splats on the rear and hidden side of the cabin behind its visible walls", () => {

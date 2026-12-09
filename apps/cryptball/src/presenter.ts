@@ -1133,6 +1133,11 @@ export class CryptballPresenter {
     for (const p of active) {
       const athlete = match.athletes[p.id];
       const point = this.project(p.x / 256, p.y / 256);
+      if (p.id !== s.controlledId && this.winter?.isCovered(point)) {
+        this.polish.ellipse(point.x, point.y, 8, 3)
+          .stroke({ color: 0x252d46, width: 3, alpha: .8 })
+          .stroke({ color: 0xeef5ff, width: 1, alpha: .9 });
+      }
       for (let i = 0; i < SNOWBALL_HEALTH; i++)
         this.polish.circle(point.x + (i - 1) * 6, point.y + 6, 2.2)
           .fill(i < athlete.health ? 0x175875 : 0xd5e3ed).stroke({ color: 0xf6fbff, width: 1 });

@@ -22,17 +22,17 @@ export const SNOWBALL_STANDING_HEIGHT = 18 * F;
 export const SNOWBALL_DUCK_HEIGHT = 10 * F;
 export const SNOW_SPAWNS = [
   { x: -205, y: 0 }, { x: 205, y: 0 },
-  { x: -116, y: -66 }, { x: 116, y: 66 },
+  { x: -223, y: -66 }, { x: 116, y: 66 },
   { x: -116, y: 66 }, { x: 116, y: -66 },
-  { x: -70, y: -66 }, { x: 10, y: 67 },
+  { x: 172, y: -63 }, { x: 10, y: 67 },
 ] as const;
 export const SNOW_COVER = [
-  { id: "yard-mound", kind: "yard-mound", x: -111, y: 37, width: 54, depth: 22, height: 16 },
-  { id: "yard-snowman", kind: "yard-snowman", x: 8, y: 1, width: 18, depth: 14, height: 30 },
-  { id: "yard-crib", kind: "yard-crib", x: 122, y: -37, width: 40, depth: 19, height: 14 },
-  { id: "yard-spruce", kind: "yard-spruce", x: -63, y: -24, width: 12, depth: 11, height: 48 },
-  { id: "yard-birch", kind: "yard-birch", x: 49, y: 24, width: 12, depth: 11, height: 48 },
-  { id: "yard-cabin", kind: "yard-cabin", x: -3, y: -43, width: 68, depth: 24, height: 64 },
+  { id: "yard-mound", kind: "yard-mound", x: -126, y: 39, width: 55, depth: 22, height: 16 },
+  { id: "yard-snowman", kind: "yard-snowman", x: 19, y: 6, width: 18, depth: 14, height: 30 },
+  { id: "yard-crib", kind: "yard-crib", x: 145, y: -37, width: 45, depth: 19, height: 16 },
+  { id: "yard-spruce", kind: "yard-spruce", x: -145, y: -24, width: 16, depth: 14, height: 96 },
+  { id: "yard-birch", kind: "yard-birch", x: 83, y: 31, width: 11, depth: 13, height: 89 },
+  { id: "yard-cabin", kind: "yard-cabin", x: -29, y: -44, width: 123, depth: 26, height: 94 },
 ] as const;
 
 export const SNOW_BLOCKERS = SNOW_COVER.map((cover) => ({
