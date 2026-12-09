@@ -298,6 +298,10 @@ for (const [sportId, label] of [
         await expect(name).toHaveValue("Frost");
         await expect(selector).toContainText("Graveyard Groundskeeper");
         await expect(returning.locator(".lobby-roster")).toHaveCount(0);
+        await selector.locator("img").evaluate(async (portrait: HTMLImageElement) => {
+          await portrait.decode();
+          await new Promise(requestAnimationFrame);
+        });
         await returning.screenshot({ path: info.outputPath("mobile-name.png") });
         await returning.setViewportSize({ width: 844, height: 390 });
         await returning.getByRole("button", { name: "Continue", exact: true }).tap();
