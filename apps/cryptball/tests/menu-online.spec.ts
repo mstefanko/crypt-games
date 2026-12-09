@@ -326,3 +326,45 @@ test("a failed court connection keeps the original seat, then a successful switc
     await Promise.all([mike.close(), jeff.close()]);
   }
 });
+
+test("Snowball friends keep custom appearance in their waiting seat and give watchers no editor", async ({ browser }) => {
+  const host = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });
+  const guest = await browser.newPage();
+  const viewer = await browser.newPage();
+  const editor = (page: Page) => page.getByRole("group", { name: "Character selection" });
+  const snowball = (page: Page) => page.locator("#overlay .friends-sport").filter({
+    has: page.getByRole("heading", { name: "Snowball Fight", exact: true }),
+  });
+
+  try {
+    await host.goto("/games/cryptball/?sport=snowball");
+    await host.getByRole("button", { name: "Play online", exact: true }).click();
+    await host.getByRole("button", { name: "Play with friends", exact: true }).click();
+    await expect(editor(host)).toBeVisible();
+    await editor(host).getByRole("button", { name: "Next character" }).click();
+    await editor(host).getByLabel("Uniform color").selectOption("bats");
+    await identify(host, "Cedar");
+    await host.getByRole("button", { name: "Copy lobby link", exact: true }).click();
+    const link = await host.evaluate(() => navigator.clipboard.readText());
+    await snowball(host).getByRole("button", { name: "Play Snowball Fight", exact: true }).click();
+    await expect(editor(host)).toContainText("Lantern Keeper");
+    await expect(editor(host).getByLabel("Uniform color")).toHaveValue("bats");
+
+    await guest.goto(link);
+    await expect(editor(guest)).toHaveCount(0);
+    await identify(guest, "Aspen");
+    await snowball(guest).getByRole("button", { name: "Join court", exact: true }).click();
+    await expect(editor(guest)).toBeVisible();
+    await editor(guest).getByRole("button", { name: "Previous character" }).click();
+    await expect(editor(guest)).toContainText("Graveyard Groundskeeper");
+
+    await viewer.goto(link);
+    await identify(viewer, "Birch");
+    await snowball(viewer).getByRole("button", { name: "Watch", exact: true }).click();
+    await expect(viewer.locator("#game")).toHaveAttribute("data-spectator", "true");
+    await expect(editor(viewer)).toHaveCount(0);
+    await expect(editor(host)).toContainText("Lantern Keeper");
+  } finally {
+    await Promise.all([host, guest, viewer].map(page => page.close()));
+  }
+});

@@ -39,6 +39,8 @@ export type OnlineStatus =
   | "reconnecting"
   | "interrupted"
   | "left";
+type SnowballAppearance = { color: TeamId; skin: SnowballSkin };
+
 export interface OnlineOptions {
   groupKey?: string;
   autoReady?: boolean;
@@ -47,6 +49,7 @@ export interface OnlineOptions {
   sportId?: SportId;
   preferredTeamId?: TeamId;
   skin?: SnowballSkin;
+  discoveredSnowballAppearance?: SnowballAppearance;
   onTeamError?: (message: string) => void;
   endpoint?: string;
   onStatus?: (status: OnlineStatus) => void;
@@ -78,6 +81,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     lastSnapshotSeq = -1,
     lastSnapshotAt = 0,
     lastFeedbackSampleSeq = -1;
+  const pendingAppearances: SnowballAppearance[] = [];
   const coveredView = new CoveredViewBuffer();
   let authorityCovered = false;
   let observer = false;
@@ -397,11 +401,21 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     if (!observer && (rejoined || controlCheckpoint))
       room?.send(suspended ? "suspend" : "resume");
   }
-  function bind(next: Room) {
+  function selectAppearance(appearance: SnowballAppearance) {
+    if (lobby?.sportId !== "snowball" || lobby.phase !== "waiting" || !room) return;
+    const seat = lobby.seats.find(seat => seat.id === room?.sessionId && seat.connected);
+    if (!seat) return;
+    const previous = pendingAppearances.at(-1) ?? { color: seat.avatarColor, skin: seat.skin };
+    if (previous.color === appearance.color && previous.skin === appearance.skin) return;
+    pendingAppearances.push(appearance);
+    room.send("avatar", { teamId: appearance.color, skin: appearance.skin });
+  }
+
+  function bind(next: Room, initialAppearance?: SnowballAppearance, reservedColor?: TeamId) {
     room = next;
     joinedAt = performance.now();
     next.reconnection.minUptime = 0;
-    let initialAvatarSeat = "";
+    pendingAppearances.length = 0;
     next.onMessage("pong", (v: unknown) => {
       if (clock.pong(v, performance.now(), epoch)) {
         diagnostics.rttMs = clock.rtt;
@@ -428,14 +442,21 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       const newWaiting =
         value.phase === "waiting" && lobby?.epoch !== value.epoch;
       lobby = value;
-      if (value.sportId === "snowball" && value.phase === "waiting" && options.preferredTeamId) {
-        const seat = value.seats.find((seat) => seat.id === next.sessionId);
-        const seatKey = seat && `${value.epoch}:${seat.generation}`;
-        if (seatKey && seatKey !== initialAvatarSeat) {
-          initialAvatarSeat = seatKey;
-          if (!seat?.avatarColor) next.send("avatar", { teamId: options.preferredTeamId });
+      const seat = value.seats.find(seat => seat.id === next.sessionId && seat.connected);
+      if (value.sportId === "snowball" && value.phase === "waiting" && seat) {
+        // Every change broadcasts a lobby echo. Consume only the earliest matching
+        // request so cycling back to a previous choice still preserves the latest intent.
+        const inFlight = pendingAppearances[0];
+        if (inFlight && inFlight.color === seat.avatarColor && inFlight.skin === seat.skin) pendingAppearances.shift();
+        if (initialAppearance) selectAppearance(initialAppearance);
+        if (reservedColor && !seat.avatarColor) {
+          next.send("avatar", { teamId: reservedColor });
         }
+        reservedColor = undefined;
+      } else {
+        pendingAppearances.length = 0;
       }
+      initialAppearance = undefined;
       if (newWaiting && options.autoReady !== false) next.send("ready");
       options.onLobby?.(value);
     });
@@ -454,14 +475,17 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     next.onMessage("team-error", (message: string) =>
       options.onTeamError?.(message),
     );
-    next.onMessage("avatar-error", (message: string) =>
-      options.onTeamError?.(message),
-    );
+    next.onMessage("avatar-error", (message: string) => {
+      pendingAppearances.length = 0;
+      options.onTeamError?.(message);
+      if (lobby) options.onLobby?.(lobby);
+    });
     next.onMessage("interrupted", (message: string) => fail(message));
     next.onError((_code, message) =>
       options.onError?.(message ?? "Connection error"),
     );
     next.onDrop(() => {
+      pendingAppearances.length = 0;
       events.length = 0;
       history = [];
       scheduler.reset();
@@ -486,7 +510,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       if (status !== "left" && status !== "interrupted")
         fail("Match interrupted. Please join again or play Solo.");
     });
-    if (options.autoReady !== false) next.send("ready");
+    if (!initialAppearance && options.autoReady !== false) next.send("ready");
   }
   // Serve state and controller switches can change within one rally. They do
   // not invalidate a submitted court pose while a point is unconfirmed.
@@ -612,7 +636,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       setStatus("connecting");
       discoveringSport = true;
       const next = await client.consumeSeatReservation(reservation);
-      bind(next);
+      bind(next, undefined, options.preferredTeamId);
       return next.roomId;
     },
     playNext() { room?.send("play-next"); },
@@ -643,13 +667,14 @@ export function createOnlineSession(options: OnlineOptions = {}) {
             save(null);
           }
         }
+        const resumed = !!next;
         next ??=
           kind === "join"
             ? await client.joinById(code ?? "", join)
             : kind === "private"
               ? await client.create("cryptball", join)
               : await client.joinOrCreate("cryptball", join);
-        bind(next);
+        bind(next, kind === "join" && !resumed ? options.discoveredSnowballAppearance : undefined);
         return next.roomId;
       } catch (error) {
         fail(
@@ -857,10 +882,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       if (lobby?.phase === "waiting" && lobby.sportId === "snowball")
         room?.send("bot-fill", { fill });
     },
-    selectAvatar(teamId?: TeamId, skin?: SnowballSkin) {
-      if (lobby?.phase === "waiting" && lobby.sportId === "snowball")
-        room?.send("avatar", { ...(teamId && { teamId }), ...(skin && { skin }) });
-    },
+    selectAppearance,
+    get pendingAppearance() { return pendingAppearances.at(-1); },
     get controllerOwners() { return authoritativeControllers.map(c=>({...c})); },
     get spectator() { return observer || !!lobby && !lobby.seats.some(seat => seat.id === room?.sessionId); },
     get participantId() {

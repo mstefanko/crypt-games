@@ -85,7 +85,7 @@ for(const mode of ['crypt-dodge','crypt-guardian'] as const)test(`${mode} moveme
 test('Snowball contestants gather a fresh ball and throw it with a second press', async ({ page }, info) => {
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();
-  await page.getByLabel('Character', { exact: true }).selectOption('groundskeeper');
+  await page.getByRole('button', { name: 'Previous character' }).click();
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
   await active(page);
   const game = page.locator('#game');
@@ -101,4 +101,54 @@ test('Snowball contestants gather a fresh ball and throw it with a second press'
   await page.keyboard.up('j');
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
   await page.screenshot({ path: info.outputPath('yard.png') });
+});
+
+test('Snowball character selection wraps, previews every uniform, and saves the choice', async ({ page }, info) => {
+  await page.goto('/games/cryptball/?sport=snowball');
+  await page.getByRole('button', { name: 'Single player', exact: true }).click();
+  const previous = page.getByRole('button', { name: 'Previous character' });
+  const next = page.getByRole('button', { name: 'Next character' });
+  const color = page.getByLabel('Uniform color');
+  const name = (text: string) => page.locator('#overlay').getByText(text, { exact: true });
+  const portrait = page.locator('#overlay img[src*="/snowball/select/"]');
+  const loaded = () => expect.poll(() => portrait.evaluate((image: HTMLImageElement) =>
+    image.complete && image.naturalWidth > 0,
+  )).toBe(true);
+
+  await expect(name('Crypt Knight')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Player name' })).toHaveCount(0);
+  await loaded();
+  await page.screenshot({ path: info.outputPath('desktop-solo.png') });
+  await previous.focus();
+  await previous.press('ArrowLeft');
+  await expect(name('Graveyard Groundskeeper')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Graveyard Groundskeeper' })).toHaveText('Graveyard Groundskeeper, 3 of 3.');
+  await expect(previous).toBeFocused();
+  await previous.press('ArrowRight');
+  await expect(name('Crypt Knight')).toBeVisible();
+  await next.press('Space');
+  await expect(name('Lantern Keeper')).toBeVisible();
+
+  const paletteIds = await color.locator('option').evaluateAll(options =>
+    options.map(option => (option as HTMLOptionElement).value),
+  );
+  expect(paletteIds).toHaveLength(6);
+  const portraits = new Set<string>();
+  for (const palette of paletteIds) {
+    await color.selectOption(palette);
+    await loaded();
+    portraits.add((await portrait.getAttribute('src'))!);
+  }
+  expect(portraits.size).toBe(paletteIds.length);
+
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
+  await expect(name('Lantern Keeper')).toBeVisible();
+  await expect(color).toHaveValue(paletteIds.at(-1)!);
+  await expect(page.getByText(/start with a packed snowball/i)).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Player name' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Begin', exact: true }).click();
+  await active(page);
+  await expect(page.locator('#game')).toHaveAttribute('data-controlled-action', 'ready');
 });

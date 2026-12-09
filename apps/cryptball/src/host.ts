@@ -1,9 +1,10 @@
+import { characterSelect } from "./character-select";
 import { SnowballGamepad } from "./snowball-gamepad";
 import { COURT_ACTIONS, resolveCourtAction, type CourtAction } from "./court-intent";
 import { FrameInterpolation } from "./online/frame-interpolation";
 import { installPerformanceDiagnostics } from "./online/performance-diagnostics";
 import type { FriendsDirectory, FriendsSession } from "./online/friends";
-import { BUILD, PROTOCOL, SNOWBALL_SKINS, isSnowballSkin, type SnowballSkin } from "../protocol";
+import { BUILD, PROTOCOL, isSnowballSkin, type SnowballSkin } from "../protocol";
 import type { CourtIntent } from "../friends-protocol";
 import { PixiStage } from "@onepage/game-runtime/pixi";
 import { BrowserLifecycle } from "@onepage/game-runtime/browser/lifecycle";
@@ -39,6 +40,11 @@ export async function mountCryptball() {
     overlay = document.querySelector<HTMLElement>("#overlay")!,
     notice = document.querySelector<HTMLElement>("#notice")!,
     prompt = document.querySelector<HTMLElement>("#prompt")!;
+  const characterAnnouncement = document.createElement("div");
+  characterAnnouncement.className = "visually-hidden";
+  characterAnnouncement.setAttribute("role", "status");
+  game.append(characterAnnouncement);
+  const announceCharacter = (message: string) => { characterAnnouncement.textContent = message; };
   const requestedSport = new URL(location.href).searchParams.get("sport");
   let sportId: SportId = isSportId(requestedSport)
     ? requestedSport
@@ -377,6 +383,7 @@ export async function mountCryptball() {
   });
   const button = (label: string, action: () => void, primary = false) => {
     const b = document.createElement("button");
+    b.type = "button";
     b.textContent = label;
     if (primary) b.className = "primary";
     b.addEventListener(
@@ -395,9 +402,10 @@ export async function mountCryptball() {
     description: string,
     actions: [string, () => void][],
     eyebrow = "CRYPTBALL",
+    focusPrimary = true,
   ) {
     overlay.className = "";
-    game.dataset.menu = ["title", "online-lobby", "online-choice", "friends", "friends-directory"].includes(screen) ? "setup" : "other";
+    game.dataset.menu = ["title", "online-lobby", "online-choice", "friends", "friends-directory", "snow-character-setup", "online-name"].includes(screen) ? "setup" : "other";
     document.querySelector<HTMLElement>("#hud")!.hidden = !["play", "pause", "results"].includes(screen);
     if (screen !== "loading") resize();
     overlay.hidden = false;
@@ -427,7 +435,7 @@ export async function mountCryptball() {
     overlay.append(buttons);
     h.tabIndex = -1;
     overlay.setAttribute("aria-label", title);
-    (buttons.firstElementChild as HTMLElement)?.focus();
+    if (focusPrimary) (buttons.firstElementChild as HTMLElement)?.focus();
   }
   function localTeams(): TeamSelection {
     return resolveTeamSelection(prefs.teamId, prefs.opponentId);
@@ -578,31 +586,46 @@ export async function mountCryptball() {
       "Your name",
       "Shown in the lobby and above your athlete. Up to 24 characters.",
       [["Back", onlineChoices]],
+      sportId === "snowball" ? "SNOWBALL FIGHT" : undefined,
     );
+    playerNameForm(groupKey ? "Join group" : "Continue", sportId === "snowball", () => {
+      void enterFriends(groupKey);
+    });
+  }
+  function playerNameForm(label: string, chooseCharacter: boolean, submitName: () => void) {
     const form = document.createElement("form");
     form.className = "room-entry";
     const name = document.createElement("input");
     name.required = true;
     name.maxLength = 24;
     name.value = playerName;
+    if (chooseCharacter && !name.value) {
+      try { name.value = sessionStorage.getItem("cryptball-friends-name") ?? ""; } catch {}
+    }
     name.placeholder = "Player name";
     name.setAttribute("aria-label", "Player name");
     const submit = document.createElement("button");
     submit.type = "submit";
-    submit.textContent = groupKey ? "Join group" : "Continue";
-    form.append(name, submit);
-    overlay.append(form);
-    name.focus();
-    form.addEventListener(
-      "submit",
-      (e) => {
-        e.preventDefault();
-        playerName = name.value.trim();
-        if (!playerName) return;
-        void enterFriends(groupKey);
-      },
-      { signal },
-    );
+    submit.textContent = label;
+    if (chooseCharacter) {
+      overlay.classList.add("snow-character-setup");
+      submit.className = "primary";
+      overlay.querySelector(".menu-actions button")?.classList.remove("primary");
+    }
+    form.append(name);
+    if (chooseCharacter) form.append(preferredCharacter());
+    form.append(submit);
+    if (chooseCharacter) overlay.insertBefore(form, overlay.querySelector(".menu-actions"));
+    else overlay.append(form);
+    name.focus({ preventScroll: true });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const entered = name.value.trim();
+      if (!entered) return;
+      playerName = entered;
+      try { sessionStorage.setItem("cryptball-friends-name", playerName); } catch {}
+      submitName();
+    }, { signal });
   }
   async function enterFriends(groupKey?: string) {
     try {
@@ -947,6 +970,7 @@ export async function mountCryptball() {
         name: playerName,
         sportId: id,
         preferredTeamId: id === "snowball" ? prefs.avatarColor : undefined,
+        onTeamError: (message) => { if (current() && online === next) showLobbyError(message); },
         autoReady: false,
         groupKey: directory?.groupKey,
         onStatus: (status) => {
@@ -1071,46 +1095,29 @@ export async function mountCryptball() {
       }
     }
   }
-  function avatarPicker(current: TeamId, onChange?: (color: TeamId) => void) {
-    const label = document.createElement("label"), select = document.createElement("select");
-    label.className = "snow-avatar";
-    label.textContent = "Uniform color";
-    const names = { rams: "Teal", foxes: "Ember", owls: "Blue", gators: "Green", bats: "Violet", hornets: "Gold" };
-    for (const id of TEAM_IDS) select.append(new Option(names[id], id));
-    select.value = current;
-    select.onchange = () => {
-      if (!isTeamId(select.value)) return;
-      prefs.avatarColor = select.value;
-      save();
-      onChange?.(select.value);
-    };
-    label.append(select);
-    return label;
+  function preferredCharacter() {
+    return characterSelect({
+      skin: prefs.skin,
+      color: prefs.avatarColor,
+      onSkin(skin) { prefs.skin = skin; save(); },
+      onColor(color) { prefs.avatarColor = color; save(); },
+      announce: announceCharacter,
+    });
   }
   function snowballSetup(mode: "match" | "practice") {
-    menu("Snowball Fight", "Play against seven computers.", [
+    screen = "snow-character-setup";
+    menu("Snowball Fight", mode === "practice"
+      ? "Start with a packed snowball and practice aiming, throwing and dodging against seven computers."
+      : "Play against seven computers.", [
       ["Begin", () => start(mode)],
       ["Back", title],
-    ]);
-    overlay.insertBefore(skinPicker(prefs.skin), overlay.lastChild);
-    overlay.insertBefore(avatarPicker(prefs.avatarColor), overlay.lastChild);
+    ], mode === "practice" ? "PRACTICE" : "SINGLE PLAYER");
+    overlay.classList.add("snow-character-setup");
+    overlay.insertBefore(preferredCharacter(), overlay.querySelector(".menu-actions"));
   }
-  function skinPicker(current: SnowballSkin, onChange?: (skin: SnowballSkin) => void) {
-    const label = document.createElement("label"), select = document.createElement("select");
-    label.className = "snow-avatar";
-    label.textContent = "Character";
-    select.setAttribute("aria-label", "Character");
-    const names = { knight: "Crypt Knight", keeper: "Lantern Keeper", groundskeeper: "Graveyard Groundskeeper" };
-    for (const skin of SNOWBALL_SKINS) select.append(new Option(names[skin], skin));
-    select.value = current;
-    select.onchange = () => {
-      if (!isSnowballSkin(select.value)) return;
-      prefs.skin = select.value;
-      save();
-      onChange?.(select.value);
-    };
-    label.append(select);
-    return label;
+  function showLobbyError(message: string) {
+    notice.textContent = message;
+    onlineLobbyKey = "";
   }
   let paintedLobby: Lobby | null = null;
   function renderLobby(lobby: Lobby) {
@@ -1131,10 +1138,12 @@ export async function mountCryptball() {
       return;
     }
     if (lobby.phase === "results" || lobby.phase === "closing") return;
-    const focusedButton = document.activeElement instanceof HTMLButtonElement && overlay.contains(document.activeElement) ? document.activeElement : null;
-    const focusedTeam = focusedButton?.dataset.team;
-    const focusedAction = focusedButton && !focusedTeam ? focusedButton.textContent : null;
-    const key = JSON.stringify(lobby);
+    const wasLobby = screen === "online-lobby";
+    const active = document.activeElement;
+    const focusKey = active instanceof HTMLElement && overlay.contains(active) ? active.dataset.focusKey : undefined;
+    const focus = rememberFocus(overlay);
+    const scroll = overlay.scrollTop;
+    const key = JSON.stringify([lobby, online.pendingAppearance]);
     if (key === onlineLobbyKey) return;
     onlineLobbyKey = key;
     screen = "online-lobby";
@@ -1165,6 +1174,7 @@ export async function mountCryptball() {
         ["Leave", friendsSession ? leaveFriendsCourt : title],
       ],
       `ONLINE · ${sport().label.toUpperCase()}`,
+      !wasLobby,
     );
     overlay.className = friendsSession ? "setup-menu lobby-menu friends-waiting" : "setup-menu lobby-menu";
     if (sportId === "snowball") {
@@ -1172,6 +1182,7 @@ export async function mountCryptball() {
       overlay.style.setProperty("--snowball-lobby-art", `url("${import.meta.env.BASE_URL}assets/crypt-menu-v2/snowball.webp")`);
     }
     const readyButton = overlay.querySelector<HTMLButtonElement>(".menu-actions button");
+    if (["Ready", "Ready ✓"].includes(readyButton?.textContent ?? "")) readyButton!.dataset.focusKey = "lobby-ready";
     if (seat?.ready && readyButton?.textContent === "Ready ✓") readyButton.disabled = true;
     const roster = document.createElement("div");
     roster.className = "lobby-roster";
@@ -1203,6 +1214,7 @@ export async function mountCryptball() {
       overlay.insertBefore(rules, roster);
       const fill = document.createElement("input");
       fill.type = "checkbox";
+      fill.dataset.focusKey = "lobby-bot-fill";
       fill.checked = lobby.fillBots === true;
       fill.disabled = lobby.phase !== "waiting" || online.participantId !== lobby.botFillOwner;
       fill.onchange = () => online?.setBotFill(fill.checked);
@@ -1212,9 +1224,29 @@ export async function mountCryptball() {
       choices.className = "snow-lobby-choices";
       choices.append(label);
       overlay.insertBefore(choices, roster);
-      if (seat && lobby.phase === "waiting") {
-        choices.append(skinPicker(seat.skin ?? prefs.skin, skin => online?.selectAvatar(undefined, skin)));
-        choices.append(avatarPicker(seat.avatarColor ?? prefs.avatarColor, color => online?.selectAvatar(color)));
+      if (seat?.connected && !online.spectator && lobby.phase === "waiting") {
+        const current = online;
+        const lineup = document.createElement("div");
+        lineup.className = "snow-lobby-lineup";
+        overlay.insertBefore(lineup, roster);
+        const appearance = {
+          skin: current.pendingAppearance?.skin ?? seat.skin ?? "knight",
+          color: current.pendingAppearance?.color ?? seat.avatarColor ?? TEAM_IDS[Number(seat.playerId.slice(7)) % TEAM_IDS.length]!,
+        };
+        lineup.append(characterSelect({
+          ...appearance,
+          onSkin(skin) {
+            appearance.skin = prefs.skin = skin;
+            save();
+            current.selectAppearance({ ...appearance });
+          },
+          onColor(color) {
+            appearance.color = prefs.avatarColor = color;
+            save();
+            current.selectAppearance({ ...appearance });
+          },
+          announce: announceCharacter,
+        }), roster);
       }
     }
     if (lobby.private && !friendsSession) {
@@ -1228,7 +1260,16 @@ export async function mountCryptball() {
       });
       overlay.querySelector(".menu-actions")!.append(copy);
     }
-    if (focusedAction) Array.from(overlay.querySelectorAll<HTMLButtonElement>(".menu-actions button")).find(candidate => candidate.textContent === focusedAction)?.focus();
+    if (wasLobby) {
+      const nextFocus = focusKey && overlay.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focusKey)}"]`);
+      if (nextFocus && !nextFocus.matches(":disabled")) nextFocus.focus({ preventScroll: true });
+      else {
+        restoreFocus(overlay, focus);
+        if ((focusKey || focus) && !overlay.contains(document.activeElement))
+          overlay.querySelector<HTMLButtonElement>(".menu-actions button:not(:disabled)")?.focus({ preventScroll: true });
+      }
+      overlay.scrollTop = scroll;
+    }
   }
   function announcePauseShortcut() {
     if (notice.textContent || online?.spectator) return;
@@ -1268,21 +1309,22 @@ export async function mountCryptball() {
   }
   let playerName = "";
   let shuffle = false;
-  async function joinOnline(kind: "quick" | "private" | "join", code?: string) {
+  function joinOnline(kind: "quick" | "private" | "join", code?: string) {
     if (kind !== "join") shuffle = false;
     if (sportId === "crypt-guardian" && kind !== "join") {
       onlineFailure("Crypt Guardian is a solo activity for now."); return;
     }
-    if (!playerName) {
-      menu("Your name", "Shown above your athlete. Up to 24 characters.", [["Back", title]]);
-      const form = document.createElement("form"); form.className = "room-entry";
-      const input = document.createElement("input"); input.required = true; input.maxLength = 24;
-      input.placeholder = "Player name"; input.setAttribute("aria-label", "Player name");
-      const submit = document.createElement("button"); submit.type = "submit"; submit.textContent = "Continue";
-      form.append(input); if (sportId === "snowball") form.append(skinPicker(prefs.skin), avatarPicker(prefs.avatarColor)); form.append(submit); overlay.append(form); input.focus();
-      form.addEventListener("submit", e => { e.preventDefault(); playerName = input.value.trim(); if(playerName) void joinOnline(kind,code); }, {signal});
+    if (!playerName || sportId === "snowball") {
+      if (sportId === "snowball") screen = "online-name";
+      menu("Your name", "Shown above your athlete. Up to 24 characters.", [
+        ["Back", sportId === "snowball" && kind !== "join" ? onlineChoices : title],
+      ], sportId === "snowball" ? "SNOWBALL FIGHT" : undefined);
+      playerNameForm("Continue", sportId === "snowball", () => { void connectOnline(kind, code); });
       return;
     }
+    void connectOnline(kind, code);
+  }
+  async function connectOnline(kind: "quick" | "private" | "join", code?: string) {
     const generation = ++onlineJoinGeneration;
     if (online) {
       void online.leave();
@@ -1298,12 +1340,15 @@ export async function mountCryptball() {
         name: playerName,
         shuffle,
         sportId,
-        skin: sportId === "snowball" ? prefs.skin : undefined,
-        preferredTeamId: sportId === "snowball" ? prefs.avatarColor : undefined,
+        skin: sportId === "snowball" && kind !== "join" ? prefs.skin : undefined,
+        preferredTeamId: sportId === "snowball" && kind !== "join" ? prefs.avatarColor : undefined,
+        discoveredSnowballAppearance: kind === "join" ? { skin: prefs.skin, color: prefs.avatarColor } : undefined,
 
         onPerformance: performanceDiagnostics.enabled
           ? event => performanceDiagnostics.onlineEvent(event, `online:${generation}`) : undefined,
-        onTeamError: (message) => { notice.textContent = message; },
+        onTeamError: (message) => {
+          if (generation === onlineJoinGeneration) showLobbyError(message);
+        },
         onLobby: (value) => {
           if (generation === onlineJoinGeneration) renderLobby(value);
         },
@@ -1397,7 +1442,7 @@ export async function mountCryptball() {
     screen = "starting";
     startingReady = false;
     warmFrames = 0;
-    menu("Get ready", "Opening the stadium…", []);
+    menu(mode === "practice" && sportId === "snowball" ? "Opening practice" : "Get ready", "Opening the stadium…", []);
     localMusicMatch++;
     audio.resetMatch();
     observeMusic();
@@ -2108,6 +2153,7 @@ export async function mountCryptball() {
     performanceDiagnostics.dispose();
     friendsSession?.disconnectForReload();
     friendsPanel.remove();
+    characterAnnouncement.remove();
     modeHud.remove(); duckButton.remove();
     touchCues.remove();
     presenter.dispose();
@@ -2134,7 +2180,7 @@ export async function mountCryptball() {
       if (playerName && membership) { restoringGroupCourt = true; void enterFriends(group); } else friends(group);
     }
     const invite = new URL(location.href).searchParams.get("room");
-    if (!group && invite) void joinOnline("join", invite);
+    if (!group && invite) joinOnline("join", invite);
   } catch (error) {
     notice.textContent = String(error);
     menu("The gates are stuck", "A required asset failed to load.", [

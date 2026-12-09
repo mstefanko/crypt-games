@@ -239,8 +239,8 @@ for (const [sportId, label] of [
   ["snowball", "Snowball Fight"],
 ] as const) {
   test(`${label} private invitation hydrates the sport, starts a match, and reconnects on reload`, async ({
-    browser,
-  }) => {
+    browser, baseURL,
+  }, info) => {
     const contexts = await Promise.all([
       browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] }),
       browser.newContext({ permissions: ["clipboard-read", "clipboard-write"], ...(sportId === "snowball" && { hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } }) }),
@@ -252,27 +252,77 @@ for (const [sportId, label] of [
     for (const page of [creator, returning])
       page.on("pageerror", (error) => errors.push(error.message));
     let fixture: Room | undefined;
+    let fixtureLobby: import("../protocol").Lobby | undefined;
     try {
       const { BUILD, PROTOCOL } = await import("../protocol");
       fixture = await new Client("http://127.0.0.1:2568").create("cryptball", {
         build: BUILD, protocol: PROTOCOL, private: true, sportId, name: "Fixture",
       });
       fixture.onMessage("*", () => {});
+      fixture.onMessage("lobby", lobby => { fixtureLobby = lobby; });
       fixture.send("ready");
-      const url = new URL("http://127.0.0.1:4226/games/cryptball/");
+      const url = new URL("/games/cryptball/", baseURL);
       url.searchParams.set("room", fixture.roomId);
-      for (const page of [creator, returning]) {
-        await page.goto(url.href);
-        await enterName(page, page === creator ? "Juniper" : "Frost");
+      const nextCharacter = creator.getByRole("button", { name: "Next character" });
+      if (sportId === "snowball") {
+        await creator.addInitScript(() => {
+          if (!localStorage.getItem("cryptball-preferences")) {
+            localStorage.setItem("cryptball-preferences", JSON.stringify({
+              skin: "knight", avatarColor: "foxes", teamId: "owls",
+            }));
+          }
+        });
+      }
+      await creator.goto(url.href);
+      await enterName(creator, "Juniper");
+      if (sportId === "snowball") {
+        await expect(creator.getByLabel("Uniform color")).toHaveValue("foxes");
+        await expect.poll(() => creator.evaluate(() =>
+          JSON.parse(localStorage.getItem("cryptball-preferences")!).teamId,
+        )).toBe("owls");
+        await nextCharacter.focus();
+        url.searchParams.set("sport", "snowball");
+      }
+      await returning.goto(url.href);
+      if (sportId === "snowball") {
+        await returning.setViewportSize({ width: 390, height: 844 });
+        const name = returning.getByRole("textbox", { name: "Player name" });
+        const previous = returning.getByRole("button", { name: "Previous character" });
+        const selector = returning.getByRole("group", { name: "Character selection" });
+        await name.fill("Frost");
+        await name.press("ArrowLeft");
+        await expect(selector).toContainText("Crypt Knight");
+        await previous.tap();
+        await expect(name).toHaveValue("Frost");
+        await expect(selector).toContainText("Graveyard Groundskeeper");
+        await expect(returning.locator(".lobby-roster")).toHaveCount(0);
+        await returning.screenshot({ path: info.outputPath("mobile-name.png") });
+        await returning.setViewportSize({ width: 844, height: 390 });
+        await returning.getByRole("button", { name: "Continue", exact: true }).tap();
+      } else {
+        await enterName(returning, "Frost");
       }
       if (sportId === "snowball") {
-        await creator.getByLabel("Character", { exact: true }).selectOption("keeper");
-        await returning.getByLabel("Character", { exact: true }).selectOption("groundskeeper");
+        await expect(creator.locator(".lobby-roster")).toContainText("Frost");
+        await creator.bringToFront();
+        await expect(nextCharacter).toBeFocused();
+        await nextCharacter.press("Enter");
+        await expect(creator.getByRole("group", { name: "Character selection" })).toContainText("Lantern Keeper");
+        await expect(returning.getByRole("group", { name: "Character selection" })).toContainText("Graveyard Groundskeeper");
         await creator.getByLabel("Uniform color").selectOption("bats");
         await returning.getByLabel("Uniform color").selectOption("gators");
-        await returning.screenshot({path: ".local-game-tests/cryptball-online-menu-regression/snowball-lobby.png"});
+        await expect.poll(() => fixtureLobby?.seats.find(seat => seat.name === "Juniper")).toMatchObject({
+          skin: "keeper", avatarColor: "bats",
+        });
+        await expect.poll(() => fixtureLobby?.seats.find(seat => seat.name === "Frost")).toMatchObject({
+          skin: "groundskeeper", avatarColor: "gators",
+        });
+        await creator.screenshot({ path: info.outputPath("online-waiting.png") });
+        await returning.screenshot({ path: info.outputPath("online-waiting-short.png") });
       }
       expect(new URL(await copyInvite(returning)).searchParams.get("sport")).toBe(sportId);
+      if (sportId === "snowball")
+        await returning.screenshot({ path: info.outputPath("online-waiting-short-actions.png") });
       await creator.getByRole("button", { name: sportId === "snowball" ? "Start match" : "Start with bots", exact: true }).click();
       for (const page of [creator, returning])
         await enterOnlineCourt(page, sportId, label);
@@ -298,9 +348,24 @@ for (const [sportId, label] of [
         creator.getByRole("heading", { name: "Computer covering" }),
       ).toBeVisible();
       await creator.getByRole("button", { name: "Return to play" }).click();
+      const returningSeat = await returning.locator("#game").getAttribute("data-controlled-id");
+      if (sportId === "snowball") {
+        await returning.evaluate(() => {
+          const prefs = JSON.parse(localStorage.getItem("cryptball-preferences")!);
+          localStorage.setItem("cryptball-preferences", JSON.stringify({
+            ...prefs, skin: "knight", avatarColor: "owls",
+          }));
+        });
+      }
       await returning.reload();
       await enterName(returning);
       await enterOnlineCourt(returning, sportId, label);
+      if (sportId === "snowball") {
+        await expect(returning.locator("#game")).toHaveAttribute("data-controlled-id", returningSeat!);
+        await expect.poll(() => fixtureLobby?.seats.find(seat => seat.playerId === returningSeat)).toMatchObject({
+          skin: "groundskeeper", avatarColor: "gators", connected: true,
+        });
+      }
       await returning.keyboard.press("Escape");
       await expect(
         returning.getByRole("heading", {
@@ -417,7 +482,7 @@ test("Snowball Fight shows a full eight-player match on two independent screens"
       await page.goto(`/games/cryptball/?room=${host.roomId}&sport=snowball`);
       await enterName(page, i ? "Winter" : "Frost");
       await expect(page.locator(".lobby-roster")).toContainText(names[0]);
-      await page.getByLabel("Character", { exact: true }).selectOption(i ? "keeper" : "groundskeeper");
+      await page.getByRole("button", { name: i ? "Next character" : "Previous character" }).click();
       await page.getByLabel("Uniform color").selectOption(i ? "bats" : "hornets");
     }
     for (const name of names.slice(1)) {
@@ -448,7 +513,15 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
       await page.goto("/games/cryptball/?sport=snowball");
       await chooseOnline(page, "Find a match", index === 0 ? "Juniper" : "Holly");
       await expect(page.getByRole("checkbox", {name: "Fill empty spots with bots"})).not.toBeChecked();
-      await page.getByLabel("Character", {exact: true}).selectOption(index ? "keeper" : "groundskeeper");
+      await page.getByRole("button", { name: index ? "Next character" : "Previous character" }).click();
+      if (index === 0) {
+        await page.getByRole("button", { name: "Leave", exact: true }).click();
+        await page.getByRole("button", { name: "Play online", exact: true }).click();
+        await page.getByRole("button", { name: "Find a match", exact: true }).click();
+        await expect(page.getByRole("textbox", { name: "Player name" })).toHaveValue("Juniper");
+        await expect(page.getByRole("group", { name: "Character selection" })).toBeVisible();
+        await page.getByRole("button", { name: "Continue", exact: true }).click();
+      }
     }
     await pages[0].getByRole("button", {name: "Start match", exact: true}).click();
     for (const page of pages) {

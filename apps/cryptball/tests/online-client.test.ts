@@ -285,6 +285,74 @@ it.each(SPORT_IDS)(
   },
 );
 
+it("keeps the newest Snowball appearance through rapid lobby echoes and reconciles rejection", async () => {
+  const authority = new MatchAuthority("room", true, "snowball");
+  authority.join("p0", "Guest", "rams", "knight");
+  const onLobby = vi.fn();
+  const onTeamError = vi.fn();
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball", onLobby, onTeamError });
+  await client.connect("quick");
+  const deliverLobby = () => fake.messages.get("lobby")!(authority.lobby());
+  deliverLobby();
+
+  const first = { color: "bats", skin: "keeper" } as const;
+  const second = { color: "hornets", skin: "groundskeeper" } as const;
+  const latest = { color: "rams", skin: "knight" } as const;
+  for (const choice of [first, second, latest]) client.selectAppearance(choice);
+  deliverLobby();
+  expect(client.pendingAppearance).toEqual(latest);
+  for (const {color, skin} of [first, second]) {
+    authority.selectAvatar("p0", color, skin);
+    deliverLobby();
+    expect(client.pendingAppearance).toEqual(latest);
+  }
+  authority.selectAvatar("p0", latest.color, latest.skin);
+  deliverLobby();
+  expect(client.pendingAppearance).toBeUndefined();
+
+  client.selectAppearance(second);
+  fake.messages.get("avatar-error")!("Appearance rejected");
+  expect(client.pendingAppearance).toBeUndefined();
+  expect(onTeamError).toHaveBeenCalledWith("Appearance rejected");
+  expect(onLobby).toHaveBeenLastCalledWith(authority.lobby());
+});
+
+it.each(["snowball", "cryptball"] as const)("applies a room-only preference after discovering %s", async (sportId) => {
+  const authority = new MatchAuthority("room", true, sportId);
+  authority.join("p0", "Guest");
+  const client = createOnlineSession({
+    endpoint: "ws://test",
+    discoveredSnowballAppearance: { skin: "keeper", color: "bats" },
+  });
+  await client.connect("join", "room");
+  expect(fake.joins.at(-1)?.preferredTeamId).toBeUndefined();
+  expect(fake.joins.at(-1)?.skin).toBeUndefined();
+  fake.messages.get("lobby")!(authority.lobby());
+  const avatarMessages = fake.sent.filter(([type]) => type === "avatar");
+  expect(avatarMessages).toEqual(sportId === "snowball"
+    ? [["avatar", { teamId: "bats", skin: "keeper" }]]
+    : []);
+});
+
+it("retains a resumed Snowball seat's authoritative appearance", async () => {
+  const authority = new MatchAuthority("room", true, "snowball");
+  authority.join("p0", "Guest", "bats", "keeper");
+  const original = createOnlineSession({ endpoint: "ws://test", sportId: "snowball" });
+  await original.connect("quick");
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
+  fake.sent.length = 0;
+
+  const resumed = createOnlineSession({
+    endpoint: "ws://test",
+    discoveredSnowballAppearance: { skin: "knight", color: "rams" },
+  });
+  await resumed.connect("join", "room");
+  fake.messages.get("lobby")!(authority.lobby());
+  expect(fake.reconnects).toEqual(["room:secret"]);
+  expect(fake.sent.some(([type]) => type === "avatar")).toBe(false);
+  expect(resumed.lobby?.seats[0]).toMatchObject({ skin: "keeper", avatarColor: "bats" });
+});
+
 it("replays a pending Snowball duck and clears it on input release", async () => {
   const authority = new MatchAuthority("room", true, "snowball");
   authority.join("p0", "Guest");
@@ -293,8 +361,8 @@ it("replays a pending Snowball duck and clears it on input release", async () =>
   await client.connect("quick");
   expect(fake.joins.at(-1)?.shuffle).toBe(false);
   fake.messages.get("lobby")!(authority.lobby());
-  client.selectAvatar(TEAM_IDS[0]);
-  expect(fake.sent.at(-1)).toEqual(["avatar", { teamId: TEAM_IDS[0] }]);
+  client.selectAppearance({ color: TEAM_IDS[0], skin: "keeper" });
+  expect(fake.sent.at(-1)).toEqual(["avatar", { teamId: TEAM_IDS[0], skin: "keeper" }]);
   authority.ready("p0");
   authority.ready("p1");
   authority.start();
