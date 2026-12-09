@@ -296,7 +296,7 @@ for (const [sportId, label] of [
         await expect(selector).toContainText("Crypt Knight");
         await previous.tap();
         await expect(name).toHaveValue("Frost");
-        await expect(selector).toContainText("Gentleman");
+        await expect(selector).toContainText("Snow Gentleman");
         await expect(returning.locator(".lobby-roster")).toHaveCount(0);
         await selector.locator("img").evaluate(async (portrait: HTMLImageElement) => {
           await portrait.decode();
@@ -315,7 +315,7 @@ for (const [sportId, label] of [
         await expect(originalUniform).toHaveAttribute("data-open-picker", "original");
         await nextCharacter.press("Enter");
         await expect(creator.getByRole("group", { name: "Character selection" })).toContainText("Lantern Keeper");
-        await expect(returning.getByRole("group", { name: "Character selection" })).toContainText("Gentleman");
+        await expect(returning.getByRole("group", { name: "Character selection" })).toContainText("Snow Gentleman");
         await creator.getByLabel("Uniform color").selectOption("bats");
         await returning.getByLabel("Uniform color").selectOption("gators");
         await expect.poll(() => fixtureLobby?.seats.find(seat => seat.name === "Juniper")).toMatchObject({

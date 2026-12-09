@@ -122,8 +122,8 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
   await page.screenshot({ path: info.outputPath('desktop-solo.png') });
   await previous.focus();
   await previous.press('ArrowLeft');
-  await expect(name('Gentleman')).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'Gentleman' })).toHaveText('Gentleman, 6 of 6.');
+  await expect(name('Snow Gentleman')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Snow Gentleman' })).toHaveText('Snow Gentleman, 6 of 6.');
   await expect(previous).toBeFocused();
   await previous.press('ArrowRight');
   await expect(name('Crypt Knight')).toBeVisible();
@@ -136,7 +136,7 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
   expect(paletteIds).toHaveLength(6);
   const portraits = new Set<string>();
   for (const [index, character] of [
-    'Lantern Keeper', 'Graveyard Groundskeeper', 'Cowboy', 'Pilot', 'Gentleman', 'Crypt Knight',
+    'Lantern Keeper', 'Graveyard Groundskeeper', 'Snow Cowboy', 'Snow Pilot', 'Snow Gentleman', 'Crypt Knight',
   ].entries()) {
     if (index > 0) await next.click();
     await expect(name(character)).toBeVisible();
@@ -153,7 +153,7 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
   await page.setViewportSize({ width: 844, height: 390 });
   await page.reload();
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
-  await expect(name('Gentleman')).toBeVisible();
+  await expect(name('Snow Gentleman')).toBeVisible();
   await expect(color).toHaveValue(paletteIds.at(-1)!);
   await expect(page.getByText(/start with a packed snowball/i)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Begin', exact: true })).toBeInViewport({ ratio: 1 });
