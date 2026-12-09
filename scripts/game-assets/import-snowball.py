@@ -21,6 +21,7 @@ def load_tool(name):
 materials = load_tool("cryptball-team-palettes")
 sprites = load_tool("cryptball-sprite-tools")
 assets = []
+wardrobe_assets = []
 clips = {}
 anchors = {}
 scenery = (
@@ -40,8 +41,6 @@ for filename in scenery:
     assets.append(("winter." + path.stem, im, pivot, 1 / 12))
 
 directions = ("E", "SE", "S", "SW", "W", "NW", "N", "NE")
-# Each generated sheet contains four unique facings per action. Three
-# reflected facings and the dedicated rear-view sheet complete the compass.
 def sheet_cells(filename, columns, rows):
     sheet = Image.open(SRC / filename).convert("RGBA")
     clean = sprites.clean_alpha(sheet)
@@ -55,7 +54,7 @@ action_clips = {
     "throw-windup": [5], "throw-release": [6], "throw-follow": [10, 0],
     "hit-recoil": [9], "knockdown-fall": [9, 7], "knockdown": [7], "get-up": [7, 4],
 }
-heights = [44, 42, 42, 30, 39, 46, 43, 29, 30, 43, 42, 44]
+legacy_heights = [44, 42, 42, 30, 39, 46, 43, 29, 30, 43, 42, 44]
 # Measured from the unmirrored key poses, from the upper left. Facing
 # columns are E, SE, S, NE, N. The release pose shares its terminal aim
 # socket with the first airborne sample on the following tick.
@@ -73,14 +72,57 @@ throw_sockets = {
         6: [(.96, .44), (.94, .45), (.83, .52), (.93, .40), (.93, .41)],
     },
 }
-for skin_index, skin in enumerate(("keeper", "groundskeeper", "knight")):
-    cells = sheet_cells(f"{skin}-actions.png", 4, 8)
-    defense = sheet_cells(f"{skin}-defense.png", 5, 4)
+# Fit the new character silhouettes to the existing athlete scale, including
+# the hats in standing poses and preserving the lower profile of prone poses.
+wardrobe_heights = {
+    "cowboy": (43, 42, 42, 33, 39, 43, 43, 26, 32, 42, 39, 40),
+    "pilot": (42, 40, 40, 34, 35, 40, 41, 24, 29, 37, 32, 36),
+    "gentleman": (44, 43, 42, 34, 39, 42, 42, 24, 34, 43, 37, 41),
+}
+# Centers of the visible mittens in the trimmed key poses. The animations
+# with two mittens use the forward one, or the midpoint for a two-handed hold.
+# Use the near silhouette edge where the rear view conceals a mitten.
+wardrobe_sockets = {
+    "cowboy": {
+        5: [(.19, .49), (.20, .43), (.18, .48), (.17, .51), (.19, .50)],
+        6: [(.91, .49), (.90, .52), (.85, .56), (.88, .52), (.88, .56)],
+        8: [(.55, .62), (.57, .78), (.52, .82), (.87, .61), (.86, .68)],
+        11: [(.72, .66), (.69, .70), (.50, .77), (.86, .57), (.87, .62)],
+    },
+    "pilot": {
+        5: [(.15, .42), (.17, .38), (.16, .38), (.87, .39), (.88, .40)],
+        6: [(.89, .53), (.87, .51), (.21, .62), (.85, .47), (.88, .49)],
+        8: [(.31, .73), (.31, .76), (.84, .76), (.86, .57), (.89, .72)],
+        11: [(.82, .57), (.78, .64), (.52, .65), (.87, .57), (.89, .67)],
+    },
+    "gentleman": {
+        5: [(.12, .49), (.16, .41), (.16, .39), (.87, .33), (.86, .33)],
+        6: [(.90, .55), (.90, .55), (.15, .65), (.87, .46), (.87, .46)],
+        8: [(.81, .67), (.56, .75), (.51, .79), (.89, .57), (.89, .67)],
+        11: [(.74, .66), (.66, .69), (.52, .67), (.80, .64), (.85, .62)],
+    },
+}
+legacy_skins = ("keeper", "groundskeeper", "knight")
+for skin_index, skin in enumerate((*legacy_skins, *wardrobe_heights)):
+    if skin in wardrobe_heights:
+        skin_assets = wardrobe_assets
+        poses = sheet_cells(f"{skin}-poses.png", 5, 12)
+        heights = wardrobe_heights[skin]
+        sockets = wardrobe_sockets[skin]
+    else:
+        skin_assets = assets
+        cells = sheet_cells(f"{skin}-actions.png", 4, 8)
+        defense = sheet_cells(f"{skin}-defense.png", 5, 4)
+        heights = legacy_heights
+        sockets = throw_sockets[skin]
     for direction, col in zip(directions, (0, 1, 2, 1, 0, 3, None, 3)):
         flipped = direction in ("SW", "W", "NW")
         for row, height in enumerate(heights):
-            if row >= 8:
-                pose = defense[(row - 8) * 5 + (4 if col is None else col)]
+            source_col = 4 if col is None else col
+            if skin in wardrobe_heights:
+                pose = poses[row * 5 + source_col]
+            elif row >= 8:
+                pose = defense[(row - 8) * 5 + source_col]
             elif col is None:
                 pose = north_cells[row * 3 + skin_index]
             else:
@@ -94,15 +136,15 @@ for skin_index, skin in enumerate(("keeper", "groundskeeper", "knight")):
             hand_y = (.64, .60, .60, .84, .52, .13, .46, .74, .43, .52, .67, .60)[row]
             if row in (8, 11):
                 hand_x = (.68, .56, .32, .78, .77)[4 if col is None else col]
-            if row in throw_sockets[skin]:
-                hand_x, hand_y = throw_sockets[skin][row][4 if col is None else col]
+            if row in sockets:
+                hand_x, hand_y = sockets[row][source_col]
             if flipped:
                 hand_x = 1 - hand_x
             socket = {"x": round(width * hand_x), "y": round(height * hand_y)}
             for palette in materials.PALETTES:
                 prefix = f"winter.{skin}.{palette}"
                 key = f"{prefix}.pose{row}.{direction}"
-                assets.append((key, materials.team_variant(pixels, palette), (round(pivot[0]), height), 1 / 12))
+                skin_assets.append((key, materials.team_variant(pixels, palette), (round(pivot[0]), height), 1 / 12))
                 anchors[key] = {"hand": socket, "heldProjectile": {**socket, "y": max(0, socket["y"] - 2)}}
         for palette in materials.PALETTES:
             prefix = f"winter.{skin}.{palette}"
@@ -162,7 +204,7 @@ for name, root_x in (("scots-pine", 34), ("birch", 25), ("balsam-fir", 45)):
         im = source.convert("RGBA")
     assets.append(("winter." + key, im, (root_x, im.height), 1 / 12))
 
-frames, pages = sprites.pack_atlas(assets, OUT)
+frames, pages = sprites.pack_atlas(assets + wardrobe_assets, OUT)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets
 for name, rects in yard_occlusion.items():

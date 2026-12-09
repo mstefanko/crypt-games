@@ -188,12 +188,15 @@ describe("multiplayer result and rematch", () => {
   it.each([false, true])("freezes Snowball kickoff identities after a departure with bot fill %s", fill => {
     const match = new MatchAuthority("frozen", false, "snowball");
     match.join("a", "Ada", "gators", "keeper");
-    match.join("b", "Bea", "rams", "groundskeeper");
+    match.join("b", "Bea", "rams", "cowboy");
+    expect(match.selectAvatar("b", "rams", "pilot")).toBe(true);
+    expect(match.lobby().seats.find(seat => seat.id === "b")).toMatchObject({ skin: "pilot" });
     match.setBotFill("a", fill);
     match.ready("a");
     match.ready("b");
     match.start("a");
     for (let i = 0; i < 180; i++) match.advance();
+    expect(match.lobby().seats.find(seat => seat.id === "b")).toMatchObject({ skin: "pilot" });
     match.remove("b");
     const checkpoint = match.session.capture();
     checkpoint.state.phase = "results";
@@ -209,12 +212,12 @@ describe("multiplayer result and rematch", () => {
       epoch: 1, sportId: "snowball", teamIds: lobby.teamIds,
       roster: expect.arrayContaining([
         { playerId: "player-0", team: 0, kind: "human", participantId: "a", name: "Ada", avatarColor: "gators", skin: "keeper" },
-        { playerId: "player-1", team: 0, kind: "human", participantId: "b", name: "Bea", avatarColor: "rams", skin: "groundskeeper" },
+        { playerId: "player-1", team: 0, kind: "human", participantId: "b", name: "Bea", avatarColor: "rams", skin: "pilot" },
       ]),
     });
     expect(lobby.result?.roster).toHaveLength(fill ? 8 : 2);
-    if (fill) expect(lobby.result?.roster[2]).toEqual(
-      { playerId: "player-2", team: 0, kind: "bot", avatarColor: TEAM_IDS[2], skin: "groundskeeper" },
+    if (fill) expect(lobby.result?.roster.slice(2).map(player => player.skin)).toEqual(
+      ["groundskeeper", "cowboy", "pilot", "gentleman", "knight", "keeper"],
     );
     expect(lobby.resultsTicksRemaining).toBe(REMATCH_TICKS);
   });
@@ -447,7 +450,7 @@ describe("sport-specific online authority", () => {
     }))).toThrow("Invalid Snowball remote input");
   });
 
-  it.each([false, true])("preserves Snowball colors over reconnect and rematch (friends=%s)", (friends) => {
+  it.each([false, true])("preserves Snowball appearances over reconnect and rematch (friends=%s)", (friends) => {
     const match = new MatchAuthority("winter", true, "snowball", true, friends);
     match.join("a", "A", TEAM_IDS[0]);
     match.join("b", "B", TEAM_IDS[0]);
@@ -455,7 +458,7 @@ describe("sport-specific online authority", () => {
     const teams = [...match.teamIds];
     expect(match.selectTeam("a", TEAM_IDS[1])).toBe(false);
     expect(match.selectAvatar("a", "wrong")).toBe(false);
-    expect(match.selectAvatar("a", TEAM_IDS[1])).toBe(true);
+    expect(match.selectAvatar("a", TEAM_IDS[1], "cowboy")).toBe(true);
     expect(match.teamIds).toEqual(teams);
     match.drop("a");
     expect(match.selectAvatar("a", TEAM_IDS[2])).toBe(false);
@@ -467,7 +470,7 @@ describe("sport-specific online authority", () => {
     for (let i = 0; i < 180; i++) match.advance();
     expect(match.selectAvatar("a", TEAM_IDS[2])).toBe(false);
     if (friends) {
-      match.admit("c", "C", "gators", "watch");
+      match.admit("c", "C", "gators", "watch", "gentleman");
       expect(match.observers.has("c")).toBe(true);
       expect(match.selectAvatar("c", TEAM_IDS[2])).toBe(false);
       expect(match.playNext("c")).toBe(true);
@@ -477,9 +480,9 @@ describe("sport-specific online authority", () => {
     match.rematch("a");
     match.rematch("b");
     expect(match.lobby().phase).toBe("countdown");
-    expect(match.lobby().seats.find((seat) => seat.id === "a")?.avatarColor).toBe(TEAM_IDS[1]);
+    expect(match.lobby().seats.find(seat => seat.id === "a")).toMatchObject({ avatarColor: TEAM_IDS[1], skin: "cowboy" });
     expect(match.lobby().seats.find((seat) => seat.id === "b")?.avatarColor).toBe(TEAM_IDS[0]);
-    if (friends) expect(match.lobby().seats.find(seat => seat.id === "c")?.avatarColor).toBe("gators");
+    if (friends) expect(match.lobby().seats.find(seat => seat.id === "c")).toMatchObject({ avatarColor: "gators", skin: "gentleman" });
   });
 
   it("keeps eliminated Snowball seats inert through reconnect", () => {

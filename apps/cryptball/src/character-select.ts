@@ -5,6 +5,9 @@ const characterNames = {
   knight: "Crypt Knight",
   keeper: "Lantern Keeper",
   groundskeeper: "Graveyard Groundskeeper",
+  cowboy: "Cowboy",
+  pilot: "Pilot",
+  gentleman: "Gentleman",
 } satisfies Record<SnowballSkin, string>;
 
 const colorNames = {

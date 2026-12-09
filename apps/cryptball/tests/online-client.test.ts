@@ -297,8 +297,8 @@ it("keeps the newest Snowball appearance through rapid lobby echoes and reconcil
   const deliverLobby = () => fake.messages.get("lobby")!(authority.lobby());
   deliverLobby();
 
-  const first = { color: "bats", skin: "keeper" } as const;
-  const second = { color: "hornets", skin: "groundskeeper" } as const;
+  const first = { color: "bats", skin: "cowboy" } as const;
+  const second = { color: "hornets", skin: "pilot" } as const;
   const latest = { color: "rams", skin: "knight" } as const;
   for (const choice of [first, second, latest]) client.selectAppearance(choice);
   deliverLobby();
