@@ -29,9 +29,9 @@ def shovel_and_bank(source):
     bank_src = source.crop((128, 0, source.width, source.height))
     shovel = resize(shovel_src.crop(shovel_src.getbbox()), (10, 29))
     bank = resize(bank_src.crop(bank_src.getbbox()), (63, 23))
-    mound = Image.new("RGBA", (72, 29))
-    mound.alpha_composite(bank, (9, 6))
-    mound.alpha_composite(shovel)
+    mound = Image.new("RGBA", (63, 29))
+    mound.alpha_composite(bank, (0, 6))
+    mound.alpha_composite(shovel, (4, 0))
     return mound
 
 

@@ -103,6 +103,18 @@ it("fades cover across the local athlete and reports occluded remote feet", () =
 
   expect(arena.isCovered(rear)).toBe(true);
   expect(arena.isCovered(front)).toBe(false);
+  for (const kind of ["yard-spruce", "yard-mound"]) {
+    const prop = SNOW_COVER.find(candidate => candidate.kind === kind)!;
+    const base = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball");
+    const frame = atlas.frames[`winter.${kind}`];
+    // Position one shoulder just under the broadest occluding region.
+    const [left, top, width, height] = frame.occlusion.reduce((a: number[], b: number[]) =>
+      a[2]! > b[2]! ? a : b);
+    const edge = base.x - frame.pivot.x + left + width;
+    const y = base.y - frame.pivot.y + top + height - 1;
+    expect(arena.isCovered({ x: edge + 8, y }), kind).toBe(true);
+    expect(arena.isCovered({ x: edge + 11, y }), kind).toBe(false);
+  }
   arena.fadeCover(rear);
   expect(sprite.alpha).toBeLessThan(.5);
   arena.fadeCover(front);

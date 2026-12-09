@@ -53958,10 +53958,10 @@
       "pageId": "2",
       "x": 679,
       "y": 565,
-      "width": 72,
+      "width": 63,
       "height": 29,
       "originalSize": {
-        "width": 72,
+        "width": 63,
         "height": 29
       },
       "trim": {
@@ -53969,24 +53969,24 @@
         "y": 0
       },
       "pivot": {
-        "x": 39,
+        "x": 30,
         "y": 29
       },
       "duration": 0.08333333333333333,
       "mirrorable": false,
       "anchors": {
         "coverLeft": {
-          "x": 9,
+          "x": 0,
           "y": 29
         },
         "coverRight": {
-          "x": 69,
+          "x": 60,
           "y": 29
         }
       },
       "occlusion": [
         [
-          12,
+          3,
           12,
           53,
           17
@@ -53995,7 +53995,7 @@
     },
     "winter.yard-snowman": {
       "pageId": "2",
-      "x": 753,
+      "x": 744,
       "y": 565,
       "width": 29,
       "height": 35,
@@ -54040,7 +54040,7 @@
     },
     "winter.yard-crib": {
       "pageId": "2",
-      "x": 784,
+      "x": 775,
       "y": 565,
       "width": 76,
       "height": 24,
@@ -54083,7 +54083,7 @@
     },
     "winter.yard-spruce": {
       "pageId": "2",
-      "x": 862,
+      "x": 853,
       "y": 565,
       "width": 72,
       "height": 104,
@@ -54146,7 +54146,7 @@
     },
     "winter.yard-birch": {
       "pageId": "2",
-      "x": 936,
+      "x": 927,
       "y": 565,
       "width": 76,
       "height": 98,

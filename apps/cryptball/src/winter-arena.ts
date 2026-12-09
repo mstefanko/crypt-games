@@ -105,7 +105,8 @@ export class WinterArena {
     const frontLeft = project(-half, flank + 12), frontRight = project(half, flank + 12);
     this.fence(sideFence, outline[0]!, frontLeft, 5, 19, 17);
     this.fence(sideFence, outline[1]!, frontRight, 5, 19, 17);
-    // Keep the front timber on the ground layer so running athletes stay legible.
+    // The nearest legal foot projects to y=297.6. The cap starts at y=298.7,
+    // so athletes can share the backdrop fence without overlapping its timber.
     const frontFence = new Graphics();
     this.backdrop.addChild(frontFence);
     this.fence(frontFence, frontLeft, frontRight, 12, 19);
@@ -148,7 +149,7 @@ export class WinterArena {
     const x = foot.x - sprite.x + frame.pivot!.x;
     const y = foot.y - sprite.y + frame.pivot!.y;
     return frame.occlusion.some(([left, top, width, height]) =>
-      x + 6 > left && x - 6 < left + width && y > top + 5 && y - 24 < top + height);
+      x + 9 > left && x - 9 < left + width && y > top && y - 44 * WINTER_ATHLETE_SCALE < top + height);
   }
 
   isCovered(foot: Foot) {
