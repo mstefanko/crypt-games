@@ -12,4 +12,6 @@ The yard-* sprites were generated for the After-school Cabin Yard using OpenAI I
 
 The three woodland-* sprites were generated for the yard sidelines using OpenAI ImageGen. scripts/game-assets/extract-snowball-yard.py crops the checked-in woodland-*-source.png originals at an alpha threshold of 180 and reduces them with nearest-neighbor sampling before packing.
 
-The cowboy-poses, pilot-poses and gentleman-poses sheets were generated for Crypt Games with OpenAI ImageGen. Each transparent sheet contains twelve poses in E, SE, S, NE and N facings. The Snowball importer reflects three facings, resizes the poses and recolors their teal uniform material. Selection and victory portraits share the exported SE idle pose.
+The cowboy-poses, pilot-poses, gentleman-poses, witch-poses and captain-poses sheets were generated for Crypt Games with OpenAI ImageGen. Each transparent sheet contains twelve poses in E, SE, S, NE and N facings. The Snowball importer reflects three facings, resizes the poses and recolors their teal uniform material. Selection and victory portraits share the exported SE idle pose.
+
+The Crypt Witch and Pirate Captain poses were cropped by cell, centered in a transparent grid and checked for uniform mask spill.

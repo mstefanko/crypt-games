@@ -115,15 +115,15 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
     image.complete && image.naturalWidth > 0,
   )).toBe(true);
 
-  await expect(previous).toHaveAccessibleDescription(/Crypt Knight.*1 of 6/);
+  await expect(previous).toHaveAccessibleDescription(/Crypt Knight.*1 of 8/);
   await expect(name('Crypt Knight')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Player name' })).toHaveCount(0);
   await loaded();
   await page.screenshot({ path: info.outputPath('desktop-solo.png') });
   await previous.focus();
   await previous.press('ArrowLeft');
-  await expect(name('Snow Gentleman')).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'Snow Gentleman' })).toHaveText('Snow Gentleman, 6 of 6.');
+  await expect(name('Pirate Captain')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Pirate Captain' })).toHaveText('Pirate Captain, 8 of 8.');
   await expect(previous).toBeFocused();
   await previous.press('ArrowRight');
   await expect(name('Crypt Knight')).toBeVisible();
@@ -136,7 +136,7 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
   expect(paletteIds).toHaveLength(6);
   const portraits = new Set<string>();
   for (const [index, character] of [
-    'Lantern Keeper', 'Graveyard Groundskeeper', 'Snow Cowboy', 'Snow Pilot', 'Snow Gentleman', 'Crypt Knight',
+    'Lantern Keeper', 'Graveyard Groundskeeper', 'Snow Cowboy', 'Snow Pilot', 'Snow Gentleman', 'Crypt Witch', 'Pirate Captain', 'Crypt Knight',
   ].entries()) {
     if (index > 0) await next.click();
     await expect(name(character)).toBeVisible();
@@ -146,14 +146,14 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
       portraits.add((await portrait.getAttribute('src'))!);
     }
   }
-  expect(portraits.size).toBe(6 * paletteIds.length);
+  expect(portraits.size).toBe(8 * paletteIds.length);
   await previous.click();
 
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.setViewportSize({ width: 844, height: 390 });
   await page.reload();
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
-  await expect(name('Snow Gentleman')).toBeVisible();
+  await expect(name('Pirate Captain')).toBeVisible();
   await expect(color).toHaveValue(paletteIds.at(-1)!);
   await expect(page.getByText(/start with a packed snowball/i)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Begin', exact: true })).toBeInViewport({ ratio: 1 });

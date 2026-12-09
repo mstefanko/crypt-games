@@ -136,7 +136,7 @@ export type RoomPhase =
   | "playing"
   | "results"
   | "closing";
-export const SNOWBALL_SKINS = ["knight", "keeper", "groundskeeper", "cowboy", "pilot", "gentleman"] as const;
+export const SNOWBALL_SKINS = ["knight", "keeper", "groundskeeper", "cowboy", "pilot", "gentleman", "witch", "captain"] as const;
 export type SnowballSkin = (typeof SNOWBALL_SKINS)[number];
 export const isSnowballSkin = (value: unknown): value is SnowballSkin =>
   SNOWBALL_SKINS.some(skin => skin === value);

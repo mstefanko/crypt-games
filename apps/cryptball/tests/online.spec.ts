@@ -296,7 +296,7 @@ for (const [sportId, label] of [
         await expect(selector).toContainText("Crypt Knight");
         await previous.tap();
         await expect(name).toHaveValue("Frost");
-        await expect(selector).toContainText("Snow Gentleman");
+        await expect(selector).toContainText("Pirate Captain");
         await expect(returning.locator(".lobby-roster")).toHaveCount(0);
         await selector.locator("img").evaluate(async (portrait: HTMLImageElement) => {
           await portrait.decode();
@@ -315,14 +315,14 @@ for (const [sportId, label] of [
         await expect(originalUniform).toHaveAttribute("data-open-picker", "original");
         await nextCharacter.press("Enter");
         await expect(creator.getByRole("group", { name: "Character selection" })).toContainText("Lantern Keeper");
-        await expect(returning.getByRole("group", { name: "Character selection" })).toContainText("Snow Gentleman");
+        await expect(returning.getByRole("group", { name: "Character selection" })).toContainText("Pirate Captain");
         await creator.getByLabel("Uniform color").selectOption("bats");
         await returning.getByLabel("Uniform color").selectOption("gators");
         await expect.poll(() => fixtureLobby?.seats.find(seat => seat.name === "Juniper")).toMatchObject({
           skin: "keeper", avatarColor: "bats",
         });
         await expect.poll(() => fixtureLobby?.seats.find(seat => seat.name === "Frost")).toMatchObject({
-          skin: "gentleman", avatarColor: "gators",
+          skin: "captain", avatarColor: "gators",
         });
         await creator.screenshot({ path: info.outputPath("online-waiting.png") });
         await returning.screenshot({ path: info.outputPath("online-waiting-short.png") });
@@ -371,7 +371,7 @@ for (const [sportId, label] of [
       if (sportId === "snowball") {
         await expect(returning.locator("#game")).toHaveAttribute("data-controlled-id", returningSeat!);
         await expect.poll(() => fixtureLobby?.seats.find(seat => seat.playerId === returningSeat)).toMatchObject({
-          skin: "gentleman", avatarColor: "gators", connected: true,
+          skin: "captain", avatarColor: "gators", connected: true,
         });
       }
       await returning.keyboard.press("Escape");

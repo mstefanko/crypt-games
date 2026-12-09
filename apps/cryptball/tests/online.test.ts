@@ -217,7 +217,7 @@ describe("multiplayer result and rematch", () => {
     });
     expect(lobby.result?.roster).toHaveLength(fill ? 8 : 2);
     if (fill) expect(lobby.result?.roster.slice(2).map(player => player.skin)).toEqual(
-      ["groundskeeper", "cowboy", "pilot", "gentleman", "knight", "keeper"],
+      ["groundskeeper", "cowboy", "pilot", "gentleman", "witch", "captain"],
     );
     expect(lobby.resultsTicksRemaining).toBe(REMATCH_TICKS);
   });

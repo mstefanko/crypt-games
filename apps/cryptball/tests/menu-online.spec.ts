@@ -352,7 +352,7 @@ test("Snowball friends keep custom appearance in their waiting seat and give wat
     await snowball(guest).getByRole("button", { name: "Join court", exact: true }).click();
     await expect(editor(guest)).toBeVisible();
     await editor(guest).getByRole("button", { name: "Previous character" }).click();
-    await expect(editor(guest)).toContainText("Snow Gentleman");
+    await expect(editor(guest)).toContainText("Pirate Captain");
 
     await viewer.goto(link);
     await identify(viewer, "Birch");

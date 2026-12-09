@@ -8,6 +8,8 @@ const characterNames = {
   cowboy: "Snow Cowboy",
   pilot: "Snow Pilot",
   gentleman: "Snow Gentleman",
+  witch: "Crypt Witch",
+  captain: "Pirate Captain",
 } satisfies Record<SnowballSkin, string>;
 
 const colorNames = {
