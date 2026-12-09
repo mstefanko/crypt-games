@@ -1,6 +1,6 @@
 # Crypt Games
 
-A dungeon sports prototype with five competitive modes and one solo boss mode with an allied bot on one arena. Uses the shared public simulation geometry, browser lifecycle, Pixi renderer and audio synth. Quick Play and private rooms seat up to four humans, with optional bot fill and reconnect takeover. There are no dedicated keepers.
+A dungeon sports prototype with six competitive modes and one solo boss mode with an allied bot. Uses the shared public simulation geometry, browser lifecycle, Pixi renderer and audio synth. Quick Play and private rooms seat up to eight humans in Snowball Fight and four in the other competitive sports, with optional bot fill and reconnect takeover. There are no dedicated keepers.
 
 | Sport | Play | Scoring |
 | --- | --- | --- |
@@ -9,9 +9,10 @@ A dungeon sports prototype with five competitive modes and one solo boss mode wi
 | Cryptcheck · Hockey | Momentum skating, exposed stick control, low passes, wrist/slap shots and committed checks | Same timed scoring; neutral center faceoffs |
 | Rift Volley | Stay on your half; serve, set, attack and dig over the spectral net; three team contacts with no consecutive contact by one athlete | First to 11, win by two, capped at 15 |
 | Crypt Dodge | 2v2, two balls, stay on your half, deliberate catches and diving saves, charged throws and teammate passes | Three lives per athlete; best of three rounds |
+| Snowball Fight | Two to eight contestants in a fenced cabin yard with trees, forts, woodpiles and selectable characters | Three lives, individual winner |
 | Crypt Guardian | Two allies carry, throw and pass two orbs against a seeded cannon/hook/maul guardian, read weapon tells and dodge attacks and revive allies | Defeat the boss before the party falls or the three-minute limit |
 
-Select a sport before Solo, Practice or Find a match. Play with friends opens a named group where each of the five competitive sports can have multiple courts. Share the group link, join a waiting court and start with any two connected players. Watchers can choose Play next for the next lineup. At results, seated players have ten seconds to choose Play again. The longest-waiting queued spectators get seats first. Legacy room links still open a specific court. Crypt Shuffle rotates sports in single player. Guardian is solo only.
+Select a sport before Solo, Practice or Find a match. Play with friends opens a named group where each of the six competitive sports can have multiple courts. Share the group link, join a waiting court and start with any two connected players. Watchers can choose Play next for the next lineup. At results, seated players have ten seconds to choose Play again. The longest-waiting queued spectators get seats first. Legacy room links still open a specific court. Crypt Shuffle rotates sports in single player. Guardian is solo only.
 
 The new modes use `?sport=crypt-dodge` and `?sport=crypt-guardian`. In Dodge, press J while empty-handed to catch; holding it does not extend the catch window. With possession, hold/release J to throw or K to pass. Shift/right mouse dives to catch; diving while holding drops a safe ball. Three pips show each athlete's remaining lives. Wall/floor contact or the first body hit ends a dangerous throw. Same-side passes cannot renew the possession clock. Eliminated athletes wait until the next round.
 

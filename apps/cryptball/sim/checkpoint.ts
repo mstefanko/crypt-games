@@ -6,10 +6,12 @@ import {
 } from "./specials";
 import { validateTeamSelection } from "./team-identities";
 import { ROSTER, validateMatchConfig } from "./spec";
-import { isSportId } from "./sports-spec";
+import { isSportId, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sports-spec";
 import { validateDodgeState } from "./modes/crypt-dodge/index";
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
+import { validateSnowball } from "./modes/snowball/checkpoint";
+import { isSnowballId } from "./modes/snowball/spec";
 import { HOCKEY } from "./modes/cryptcheck/spec";
 import {
   DeterministicRandom,
@@ -26,12 +28,16 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    (checkpoint.version !== 16 && checkpoint.version !== CHECKPOINT_VERSION) ||
+    (checkpoint.version !== 16 && checkpoint.version !== 17 && checkpoint.version !== CHECKPOINT_VERSION) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
+  if (checkpoint.version < CHECKPOINT_VERSION) {
+    if (s.sportId === "snowball") throw Error("Incompatible team Snowball checkpoint");
+    s.snowball = null;
+  }
   validateMatchConfig(s.config);
   validateTeamSelection(s.teamIds);
   const bounded = (n: unknown, min: number, max: number) => {
@@ -81,7 +87,9 @@ export function validateCheckpoint(
     !["match", "practice"].includes(s.mode) ||
     !["ready", "play", "goal", "results"].includes(s.phase) ||
     !Array.isArray(s.players) ||
-    s.players.length !== (s.sportId === "crypt-guardian" ? 2 : ROSTER.playerCount) ||
+    (s.sportId === "snowball"
+      ? s.players.length < 2 || s.players.length > sportPlayerCount(s.sportId)
+      : s.players.length !== sportPlayerCount(s.sportId)) ||
     !Array.isArray(s.controllers) ||
     s.controllers.length > s.players.length ||
     !Array.isArray(s.events) ||
@@ -104,11 +112,15 @@ export function validateCheckpoint(
   bounded(s.switchReady, 0, 10_000_100);
   bounded(s.touchTick, -100, 10_000_000);
   const ids = s.players.map((p) => p.id);
+  const teamSize = sportTeamSize(s.sportId);
   for (const [i, p] of s.players.entries()) {
+    const slot = s.sportId === "snowball" ? Number(p.id?.slice(7)) : i;
     if (
-      p.id !== `player-${i}` ||
-      p.team !== (i < ROSTER.teamSize ? 0 : 1) ||
-      p.role !== ROSTER.roles[i % ROSTER.teamSize] ||
+      (s.sportId === "snowball"
+        ? !isSnowballId(p.id) || (i > 0 && ids[i - 1] >= p.id)
+        : p.id !== `player-${i}`) ||
+      p.team !== (slot < teamSize ? 0 : 1) ||
+      p.role !== ROSTER.roles[(slot % teamSize) % ROSTER.roles.length] ||
       !["warrior", "knight"].includes(p.archetype)
     )
       throw Error("Invalid athlete");
@@ -267,7 +279,7 @@ export function validateCheckpoint(
   if (
     s.sportId !== "cryptkick" &&
     s.sportId !== "cryptcheck" &&
-    s.sportId !== "crypt-dodge" &&
+    !usesDodgeRules(s.sportId) &&
     s.sportId !== "crypt-guardian" &&
     s.possessionId !== null
   )
@@ -432,9 +444,9 @@ export function validateCheckpoint(
   if (s.sportId !== "rift-volley") {
     if (
       s.volley !== null ||
-      (s.sportId !== "crypt-dodge" && s.ball.z !== 0) ||
-      (s.sportId !== "crypt-dodge" && s.ball.vz !== 0) ||
-      (s.sportId !== "crypt-dodge" && s.ball.rz !== 0)
+      (!usesDodgeRules(s.sportId) && s.ball.z !== 0) ||
+      (!usesDodgeRules(s.sportId) && s.ball.vz !== 0) ||
+      (!usesDodgeRules(s.sportId) && s.ball.rz !== 0)
     )
       throw Error("Invalid ground sport state");
   } else {
@@ -474,7 +486,7 @@ export function validateCheckpoint(
   }
   if (
     s.possessionId !== null &&
-    s.sportId !== "crypt-dodge" &&
+    !usesDodgeRules(s.sportId) &&
     s.sportId !== "crypt-guardian" &&
     ((s.sportId !== "cryptcheck" && s.ball.lastTouch !== s.possessionId) ||
       !s.players.some(
@@ -499,7 +511,8 @@ export function validateCheckpoint(
           (isCooperativeSport(s.sportId) || p.team === c.team),
       ) ||
       typeof c.active !== "boolean" ||
-      typeof c.canSwitch !== "boolean"
+      typeof c.canSwitch !== "boolean" ||
+      (s.sportId === "snowball" && (c.canSwitch || c.pendingSwitch !== null))
     )
       throw Error("Invalid controller");
     participants.add(c.id);
@@ -550,6 +563,7 @@ export function validateCheckpoint(
       bounded(n, 0, 100_000);
   if (checkpoint.version === 16 && s.sportId === "crypt-dodge")
     upgradeLegacyDodge(s);
+  validateSnowball(s, origin);
   validateDodgeState(s);
   validateGuardianState(s);
   if (!sportHasSpecials(s.sportId) && s.specials.some((t) => t.active !== null))

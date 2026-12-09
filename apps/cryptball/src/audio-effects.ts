@@ -51,7 +51,7 @@ export function specialCue(kind: TeamId, stage: "tell" | "active" | "second" | "
 
 export function eventCue(event: CryptballEvent, sport: SportId): AudioCue | null {
   const type = event.type, hockey = sport === "cryptcheck";
-  if (type === "match-end" && (sport === "crypt-dodge" || sport === "crypt-guardian")) return null;
+  if (type === "match-end" && (sport === "snowball" || sport === "crypt-dodge" || sport === "crypt-guardian")) return null;
   if (["special", "special-burst", "special-success", "special-release"].includes(type)) {
     if (!["rams", "foxes", "owls", "gators", "bats", "hornets"].includes(String(event.kind))) return null;
     return specialCue(event.kind as TeamId, type === "special" ? "tell" : type === "special-burst" ? "second" : type === "special-success" ? "success" : "release");
@@ -62,9 +62,12 @@ export function eventCue(event: CryptballEvent, sport: SportId): AudioCue | null
   const variation = Math.abs(seed * 17 + event.tick * 7) % 3 - 1;
   const gain = .54 + (Math.abs(seed * 13) % 5) * .025;
   const one = (patch: Patch, pitch: number, duration = .085, priority = false): AudioCue => ({ voices: [voice(patch, pitch + variation, duration, 0, gain)], priority });
+  if (type === "snowball-gather") return one(patches.rush, 53, .14);
+  if (type === "snowball-ready") return one(patches.glass, 78, .075);
+  if (type === "snowball-splat") return one(patches.body, 61, .055);
   if (["dodge-catch", "guardian-catch"].includes(type)) return one(patches.save, 76, .12, true);
-  if (["dodge-ding", "guardian-damage"].includes(type)) return {voices:[voice(patches.body,42,.1,0,.4),voice(patches.glass,85,.08,.02,.25)],priority:true};
-  if (["dodge-out", "guardian-down", "guardian-out"].includes(type)) return {voices:[voice(patches.glass,72,.2,0,.3),voice(patches.glass,60,.28,.1,.25)],priority:true};
+  if (["snowball-hit", "dodge-ding", "guardian-damage"].includes(type)) return {voices:[voice(patches.body,42,.1,0,.4),voice(patches.glass,85,.08,.02,.25)],priority:true};
+  if (["snowball-eliminated", "dodge-out", "guardian-down", "guardian-out"].includes(type)) return {voices:[voice(patches.glass,72,.2,0,.3),voice(patches.glass,60,.28,.1,.25)],priority:true};
   if (type === "guardian-revive") return {voices:[voice(patches.save,67,.12,0,.4),voice(patches.glass,79,.18,.09,.35)],priority:true};
   if (["dodge-possession-warning", "dodge-possession-transfer"].includes(type)) return one(patches.whistle, 87, .12, true);
   if (type === "guardian-tell") {
@@ -81,7 +84,7 @@ export function eventCue(event: CryptballEvent, sport: SportId): AudioCue | null
   if(type === "guardian-stagger")return {voices:[voice(patches.body,28,.15),voice(patches.glass,71,.2,.05,.35)],priority:true};
   if(type === "guardian-deflect-tell")return one(patches.buzz,78,.13,true);
   if(type === "guardian-deflect")return one(patches.metal,82,.1,true);
-  if(["dodge-throw", "guardian-throw"].includes(type))return one(patches.strike,50,.07);
+  if(["snowball-throw", "dodge-throw", "guardian-throw"].includes(type))return one(patches.strike,50,.07);
   if(["dodge-pass", "guardian-pass"].includes(type))return one(patches.pass,69,.06);
   if (type === "goal" || type === "rally-point" || type === "match-end") return { voices: [voice(patches.goal, 72, .3, 0, .48), voice(patches.goal, 79, .3, .08, .4), voice(patches.goal, 84, .4, .16, .36)], priority: true, duck: true };
   if (["horn", "whistle", "overtime", "ready", "restart"].includes(type)) return one(patches.whistle, 91, .18, true);

@@ -16,9 +16,10 @@ it("measures simulation decode/restore/replay/event intake at bounded horizons w
   }[] = [];
   for (const sport of SPORT_IDS) {
     const authority = new MatchAuthority("benchmark", false, sport);
-    for (let i = 0; i < 4; i++) {
-      authority.join(`p${i}`, "Guest");
-      authority.ready(`p${i}`);
+    const ids = Array.from({ length: authority.capacity }, (_, i) => `p${i}`);
+    for (const id of ids) {
+      authority.join(id, "Guest");
+      authority.ready(id);
     }
     authority.start();
     for (let tick = 0; tick < 240; tick++) authority.advance();
@@ -41,9 +42,9 @@ it("measures simulation decode/restore/replay/event intake at bounded horizons w
         };
         for (let tick = 0; tick < horizon; tick++) {
           session.stepParticipants(
-            Object.fromEntries([0, 1, 2, 3].map((i) => [`p${i}`, command])),
+            Object.fromEntries(ids.map((id) => [id, command])),
           );
-          command = heldCommand(command) as typeof command;
+          command = heldCommand(command, sport) as typeof command;
         }
         session.drainEvents();
         session.observeFor("p0");

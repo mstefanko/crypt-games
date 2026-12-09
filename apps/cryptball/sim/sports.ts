@@ -1,3 +1,5 @@
+import { resetSnowball, advanceSnowball, stepSnowball } from "./modes/snowball";
+import { usesDodgeRules } from "./sports-spec";
 import type { CommandFrame, State, Team } from "./contract";
 import type { DeterministicRandom } from "@onepage/game-simulation/random";
 import { resetCourt, advancePhase } from "./match";
@@ -17,10 +19,11 @@ import {
   guardianStep,
 } from "./modes/crypt-guardian/index";
 export { predictVolleyLanding } from "./modes/rift-volley";
-/** Shared sport reset uses the same four athletes, court and controller ownership. */
+/** Keep roster and controller ownership when resetting the court for a sport. */
 export function resetSport(s: State, team: Team | null = null, seed?: number) {
-  resetCourt(s, team);
-  if (s.sportId === "crypt-dodge") {
+  resetCourt(s, s.sportId === "snowball" ? null : team);
+  if (s.sportId === "snowball") return resetSnowball(s, seed);
+  if (usesDodgeRules(s.sportId)) {
     resetDodge(s, seed);
     return;
   }
@@ -60,7 +63,8 @@ export function resetSport(s: State, team: Team | null = null, seed?: number) {
 }
 
 export function advanceSportPhase(s: State, rng?: DeterministicRandom) {
-  if (s.sportId === "crypt-dodge") {
+  if (s.sportId === "snowball") return advanceSnowball(s);
+  if (usesDodgeRules(s.sportId)) {
     advanceDodge(s);
     return;
   }
@@ -94,6 +98,8 @@ export function stepSport(
   rng: DeterministicRandom,
 ) {
   switch (s.sportId) {
+    case "snowball":
+      return stepSnowball(s, humans);
     case "crypt-dodge":
       return stepDodge(s, humans, rng);
     case "crypt-guardian":

@@ -1,3 +1,4 @@
+import { ROSTER } from "./spec";
 import type { SportId } from "./contract";
 /** Sport identity is independent from match/practice, renderer and transport. */
 export const SPORT_IDS = [
@@ -6,17 +7,27 @@ export const SPORT_IDS = [
   "rift-volley",
   "cryptcheck",
   "crypt-dodge",
+  "snowball",
   "crypt-guardian",
 ] as const;
 export function isSportId(value: unknown): value is SportId {
   return SPORT_IDS.includes(value as SportId);
+}
+export function usesDodgeRules(sportId: SportId): boolean {
+  return sportId === "crypt-dodge";
+}
+export function sportPlayerCount(sportId: SportId): number {
+  return sportId === "snowball" ? 8 : sportId === "crypt-guardian" ? 2 : ROSTER.playerCount;
+}
+export function sportTeamSize(sportId: SportId): number {
+  return sportId === "snowball" ? 8 : ROSTER.teamSize;
 }
 export interface SportDescriptor {
   id: SportId;
   label: string;
   description: string;
   rules: readonly string[];
-  controls: { strike: string; pass: string; dash: string; slide: string };
+  controls: { strike: string; pass: string; dash: string; slide: string; duck?: string };
   scoring: string;
 }
 export const SPORTS: Readonly<Record<SportId, SportDescriptor>> = Object.freeze(
@@ -39,6 +50,25 @@ export const SPORTS: Readonly<Record<SportId, SportDescriptor>> = Object.freeze(
         slide: "Diving catch",
       },
       scoring: "90-second rounds; first to two round wins",
+    },
+    snowball: {
+      id: "snowball",
+      label: "Snowball Fight",
+      description: "A free-for-all in a snowy cabin yard.",
+      rules: [
+        "Two to eight contestants, three hits each, one winner",
+        "Duck behind low cover to block incoming throws",
+        "Gather one snowball at a time",
+        "At time, health breaks ties before hits and kickoff order",
+      ],
+      controls: {
+        strike: "Gather / throw",
+        pass: "",
+        slide: "",
+        dash: "Dash",
+        duck: "Duck behind cover",
+      },
+      scoring: "Last survivor or highest ranked at 90 seconds",
     },
     "crypt-guardian": {
       id: "crypt-guardian",
@@ -141,6 +171,12 @@ export const VOLLEY_RULES = Object.freeze({
 /** Authored pixels; convert once at fixed-point simulation boundaries. */
 export const SPORT_BALL_PROFILES = Object.freeze({
   "crypt-dodge": Object.freeze({
+    radius: 5,
+    rollingDeceleration: 48,
+    boardRestitution: 0.45,
+    dribbleOffset: 12,
+  }),
+  snowball: Object.freeze({
     radius: 5,
     rollingDeceleration: 48,
     boardRestitution: 0.45,

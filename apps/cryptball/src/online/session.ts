@@ -27,7 +27,9 @@ import {
   quantizeCommand,
   resolveSportId,
   isSportId,
+  validSnowballSeats,
   type Lobby,
+  type SnowballSkin,
   type InputPacket,
   type Snapshot,
 } from "@onepage/cryptball/protocol";
@@ -44,6 +46,7 @@ export interface OnlineOptions {
   shuffle?: boolean;
   sportId?: SportId;
   preferredTeamId?: TeamId;
+  skin?: SnowballSkin;
   onTeamError?: (message: string) => void;
   endpoint?: string;
   onStatus?: (status: OnlineStatus) => void;
@@ -277,7 +280,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     let replayRevision = nextRevision === undefined ? undefined : nextRevision + (restoredTransfer?.pending ? 1 : 0);
     for (const packet of history)
       if (packet.seq > snapshot.terminalSeq && !rejectedSequences.has(packet.seq) &&
-          (packet.command.switch || (supportsPassTransfer && restoredTransfer?.canSwitch && packet.command.pass)) &&
+          ((sportId !== "snowball" && packet.command.switch) || (supportsPassTransfer && restoredTransfer?.canSwitch && packet.command.pass)) &&
           packet.revision === replayRevision)
         replayRevision = replayRevision! + 1;
     const pendingOwnership = replayRevision === previousRevision;
@@ -329,7 +332,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
             seq: packet.seq,
           },
         };
-      session.stepParticipants({ ...remote, [id]: replayHeld }, { automaticSwitches: !["crypt-dodge", "crypt-guardian"].includes(sportId) });
+      session.stepParticipants({ ...remote, [id]: replayHeld }, { automaticSwitches: !["crypt-dodge", "crypt-guardian", "snowball"].includes(sportId) });
       if (launchCandidate) launchSamples.push(session.sampleBallPose());
       replayHeld = heldCommand(replayHeld, sportId);
     }
@@ -398,6 +401,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     room = next;
     joinedAt = performance.now();
     next.reconnection.minUptime = 0;
+    let initialAvatarSeat = "";
     next.onMessage("pong", (v: unknown) => {
       if (clock.pong(v, performance.now(), epoch)) {
         diagnostics.rttMs = clock.rtt;
@@ -414,7 +418,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         void next.leave();
         return;
       }
-      if (value.build !== BUILD || value.protocol !== PROTOCOL) {
+      if (value.build !== BUILD || value.protocol !== PROTOCOL || !validSnowballSeats(value)) {
         fail(
           "This room uses a different sport or game version. Please rejoin.",
         );
@@ -424,6 +428,14 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       const newWaiting =
         value.phase === "waiting" && lobby?.epoch !== value.epoch;
       lobby = value;
+      if (value.sportId === "snowball" && value.phase === "waiting" && options.preferredTeamId) {
+        const seat = value.seats.find((seat) => seat.id === next.sessionId);
+        const seatKey = seat && `${value.epoch}:${seat.generation}`;
+        if (seatKey && seatKey !== initialAvatarSeat) {
+          initialAvatarSeat = seatKey;
+          if (!seat?.avatarColor) next.send("avatar", { teamId: options.preferredTeamId });
+        }
+      }
       if (newWaiting && options.autoReady !== false) next.send("ready");
       options.onLobby?.(value);
     });
@@ -440,6 +452,9 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       }
     });
     next.onMessage("team-error", (message: string) =>
+      options.onTeamError?.(message),
+    );
+    next.onMessage("avatar-error", (message: string) =>
       options.onTeamError?.(message),
     );
     next.onMessage("interrupted", (message: string) => fail(message));
@@ -497,6 +512,27 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       if (awaitingTransition) observation = structuredClone(authority!);
       if (authority) {
         observation = confirmedCombatPresentation(observation, authority);
+        if (observation.snowball && authority.snowball) {
+          const predicted = observation.snowball;
+          const confirmed = authority.snowball;
+          observation.snowball = {
+            ...predicted,
+            clock: confirmed.clock,
+            winnerId: confirmed.winnerId,
+            placements: confirmed.placements,
+            finishReason: confirmed.finishReason,
+            tiebreakReason: confirmed.tiebreakReason,
+            athletes: Object.fromEntries(Object.entries(confirmed.athletes).map(([playerId, athlete]) => [
+              playerId,
+              {
+                ...predicted.athletes[playerId] ?? athlete,
+                health: athlete.health,
+                hits: athlete.hits,
+                eliminatedTick: athlete.eliminatedTick,
+              },
+            ])),
+          };
+        }
         observation.score = [...authority.score];
         if (!scheduledStart) {
           observation.phase = authority.phase;
@@ -589,8 +625,9 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         protocol: PROTOCOL,
         name: options.name?.trim() || "Guest",
         preferredTeamId: options.preferredTeamId,
+        skin: options.skin,
         private: kind === "private",
-        shuffle: options.shuffle === true,
+        shuffle: sportId !== "snowball" && options.shuffle === true,
       };
       try {
         let next: Room | undefined;
@@ -633,6 +670,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         lobby?.phase !== "playing" ||
         lobby.epoch !== epoch ||
         !playingCheckpoint ||
+        (authority?.snowball?.athletes[authority.controlledId]?.health === 0) ||
         !room ||
         !id
       )
@@ -643,6 +681,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
           command.strikeHeld ||
           command.passHeld ||
           command.slide ||
+          command.duckHeld ||
           command.check ||
           command.special ||
           command.strikePressed ||
@@ -658,7 +697,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       scheduler.capture(
         quantizeCommand(command),
         now,
-        ["cryptcheck", "crypt-dodge", "crypt-guardian"].includes(sportId),
+        ["cryptcheck", "crypt-dodge", "crypt-guardian", "snowball"].includes(sportId),
         sportId,
       );
       diagnostics.queuedEdges = scheduler.queuedEdges;
@@ -706,7 +745,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         session.stepParticipants({
           ...remote,
           [id]: t === tick ? predicted : localHeld,
-        }, { automaticSwitches: !["crypt-dodge", "crypt-guardian"].includes(sportId) });
+        }, { automaticSwitches: !["crypt-dodge", "crypt-guardian", "snowball"].includes(sportId) });
         if (t === tick - 1) previousPrediction = confirmedObservation(participantObservation(id));
         diagnostics.predictedSteps++;
         if (t === tick) {
@@ -813,6 +852,14 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     selectTeam(teamId: TeamId) {
       if (lobby?.phase === "waiting") room?.send("team", { teamId });
+    },
+    setBotFill(fill: boolean) {
+      if (lobby?.phase === "waiting" && lobby.sportId === "snowball")
+        room?.send("bot-fill", { fill });
+    },
+    selectAvatar(teamId?: TeamId, skin?: SnowballSkin) {
+      if (lobby?.phase === "waiting" && lobby.sportId === "snowball")
+        room?.send("avatar", { ...(teamId && { teamId }), ...(skin && { skin }) });
     },
     get controllerOwners() { return authoritativeControllers.map(c=>({...c})); },
     get spectator() { return observer || !!lobby && !lobby.seats.some(seat => seat.id === room?.sessionId); },

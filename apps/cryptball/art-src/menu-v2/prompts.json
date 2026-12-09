@@ -41,6 +41,10 @@
       "id": "shuffle",
       "path": "/Users/mstefanko/.codex/generated_images/01a1acfc-71d0-72f0-ba17-ac012b374f3c/exec-4707d054-71fe-4cf7-b706-28bc64a2d372.png",
       "prompt": "Use case: stylized-concept. Production game-menu illustration, original 16-bit SNES pixel art, wide landscape 3:2 canvas. Same world as a charming gothic sports game: purple slate masonry crypt, arched stone niches and torch amber lighting, squat chibi athletic knights with rounded gold armor, dark helmet slit, teal cloth versus coral-orange cloth, large hands and boots. Crisp deliberate square pixels and limited stepped shade clusters, no smooth gradients, no blur, no painterly brushwork, no vector outlines. A colorful, immediately readable action vignette designed to display at 250x110 pixels. Strong foreground silhouette; quiet dark purple architectural background; action occupies central 80% with generous breathing room at edges for safe UI crop. Light from upper left, gold armor and teal accents pop from violet shadows. A real action scene, not an isolated equipment icon, not a UI mockup. NO TEXT, no letters, no logo, no frame, no menu buttons, no watermark. Keep all essential characters/equipment within middle 80% width and upper 80% height. A magical sports lottery in the crypt: a luminous turquoise circular portal set inside a carved purple stone arch, with five distinct sports objects orbiting around it in a clear playful radial arrangement: a short wooden bat and tiny cyan orb, a cream-and-dark-panel soccer ball, a cream-gold volleyball, an angled hockey stick with black puck, and an orange dodgeball. A few gold spark pixels, violet stone floor, warm amber torches at distant edges. No characters, no dice, no text, no numbers, no icons of real brands. Readable central portal with each equipment silhouette clearly separated."
+    },
+    {
+      "id": "snowball",
+      "prompt": "A three-contestant snowball free-for-all in a fenced winter cabin yard. The Crypt Knight scoops snow, the Groundskeeper emerges from cover, and the hooded Lantern Keeper throws. Match the original Crypt Games pixel illustration."
     }
   ]
 }

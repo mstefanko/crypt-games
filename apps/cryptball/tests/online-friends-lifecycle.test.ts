@@ -180,31 +180,35 @@ it.skipIf(process.platform === "win32")(
   },
   15000,
 );
-it("uses all twelve transport seats with a full-court reconnect and releases directed departures without grace", async () => {
+it.each([["cryptball", 4], ["snowball", 8]] as const)(
+  "%s fills %i player seats and eight watcher seats with reconnect and directed departures",
+  async (sportId, capacity) => {
   await stop();
   await start();
   const host = await directory(),
-    court = await join(host),
+    court = await join(host, { sportId }),
     groupKey = host.state.groupKey;
   const players = [court];
-  for (let i = 1; i < 12; i++) {
+  const full = capacity + 8;
+  for (let i = 1; i < full; i++) {
     const member = await directory(groupKey);
-    players.push(await join(member, { courtId: court.roomId }));
+    players.push(await join(member, { courtId: court.roomId, sportId }));
   }
   const extra = await directory(groupKey);
-  expect(new Set(extra.state.members.map((m: any) => m.name)).size).toBe(13);
-  await expect(reserve(extra, { courtId: court.roomId })).rejects.toThrow();
+  expect(new Set(extra.state.members.map((m: any) => m.name)).size).toBe(full + 1);
+  await until(() => extra.state.courts.some((entry: any) => entry.courtId === court.roomId && entry.capacity === capacity && entry.participants.length === capacity && entry.spectators === 8));
+  await expect(reserve(extra, { courtId: court.roomId, sportId })).rejects.toThrow();
   const token = players[0]!.reconnectionToken;
   players[0]!.connection.close(4010, "reload");
   await pause(80);
-  await expect(reserve(extra, { courtId: court.roomId })).rejects.toThrow();
+  await expect(reserve(extra, { courtId: court.roomId, sportId })).rejects.toThrow();
   const restored = await host.client.reconnect(token);
   rooms.push(restored);
   restored.onMessage("snapshot", () => {});
   restored.onMessage("lobby", () => {});
   restored.connection.close(4001, "server-directed departure");
   await pause(80);
-  const replacement = await join(extra, { courtId: court.roomId });
+  const replacement = await join(extra, { courtId: court.roomId, sportId });
   expect(replacement.roomId).toBe(court.roomId);
   await expect(
     host.client.reconnect(restored.reconnectionToken),

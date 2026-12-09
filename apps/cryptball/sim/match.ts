@@ -1,14 +1,16 @@
 import { clearSpecials } from "./specials";
 import { COURT, ROSTER } from "./spec";
 import { length } from "./rules";
-import type { State, Team, Player } from "./contract";
+import type { State, Team, Player, SportId } from "./contract";
 import { FIXED as F, RULES } from "./rules";
 import { event, recordStat } from "./actions";
-export function makePlayer(i: number): Player {
+import { sportTeamSize } from "./sports-spec";
+export function makePlayer(i: number, sportId: SportId = "cryptball"): Player {
+  const teamSize = sportTeamSize(sportId);
   return {
     id: `player-${i}`,
-    team: i < ROSTER.teamSize ? 0 : 1,
-    role: ROSTER.roles[i % ROSTER.teamSize],
+    team: i < teamSize ? 0 : 1,
+    role: ROSTER.roles[(i % teamSize) % ROSTER.roles.length],
     slideTicks: 0,
     slideBallHit: false,
     slideHeading: 0,
@@ -20,7 +22,7 @@ export function makePlayer(i: number): Player {
     y: 0,
     vx: 0,
     vy: 0,
-    heading: i < ROSTER.teamSize ? 0 : 128,
+    heading: i < teamSize ? 0 : 128,
     action: null,
     chargeTicks: 0,
     charging: false,
@@ -64,7 +66,7 @@ export function resetCourt(s: State, team: Team | null = null) {
     ];
   });
   s.players = s.players.map((p, i) => ({
-    ...makePlayer(i),
+    ...makePlayer(s.sportId === "snowball" ? Number(p.id.slice(7)) : i, s.sportId),
     x: poses[i][0] * F,
     y: poses[i][1] * F,
     distance: p.distance,

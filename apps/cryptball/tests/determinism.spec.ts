@@ -114,7 +114,10 @@ test("new sports preserve complete match and takeover hashes across runtimes", a
       expect(result.phase, `${result.sportId} bots must finish a match`).toBe(
         "results",
       );
-      if (result.sportId !== "crypt-guardian")
+      if (result.sportId === "snowball") {
+        expect(result.winnerId).toMatch(/^player-[0-7]$/);
+        expect(result.eventCounts["snowball-hit"]).toBeGreaterThan(0);
+      } else if (result.sportId !== "crypt-guardian")
         expect(result.score[0] + result.score[1]).toBeGreaterThan(0);
     }
     if (result.sportId === "rift-volley")

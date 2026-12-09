@@ -236,13 +236,14 @@ for (const [sportId, label] of [
   ["rift-volley", "Rift Volley"],
   ["cryptcheck", "Cryptcheck · Hockey"],
   ["crypt-dodge", "Crypt Dodge"],
+  ["snowball", "Snowball Fight"],
 ] as const) {
-  test(`${label} private invitation hydrates the sport, starts with bots, and reconnects on reload`, async ({
+  test(`${label} private invitation hydrates the sport, starts a match, and reconnects on reload`, async ({
     browser,
   }) => {
     const contexts = await Promise.all([
       browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] }),
-      browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] }),
+      browser.newContext({ permissions: ["clipboard-read", "clipboard-write"], ...(sportId === "snowball" && { hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } }) }),
     ]);
     const [creator, returning] = await Promise.all(
       contexts.map((context) => context.newPage()),
@@ -262,12 +263,32 @@ for (const [sportId, label] of [
       url.searchParams.set("room", fixture.roomId);
       for (const page of [creator, returning]) {
         await page.goto(url.href);
-        await enterName(page);
+        await enterName(page, page === creator ? "Juniper" : "Frost");
+      }
+      if (sportId === "snowball") {
+        await creator.getByLabel("Character", { exact: true }).selectOption("keeper");
+        await returning.getByLabel("Character", { exact: true }).selectOption("groundskeeper");
+        await creator.getByLabel("Uniform color").selectOption("bats");
+        await returning.getByLabel("Uniform color").selectOption("gators");
+        await returning.screenshot({path: ".local-game-tests/cryptball-online-menu-regression/snowball-lobby.png"});
       }
       expect(new URL(await copyInvite(returning)).searchParams.get("sport")).toBe(sportId);
-      await creator.getByRole("button", { name: "Start with bots" }).click();
+      await creator.getByRole("button", { name: sportId === "snowball" ? "Start match" : "Start with bots", exact: true }).click();
       for (const page of [creator, returning])
         await enterOnlineCourt(page, sportId, label);
+      if (sportId === "snowball") {
+        await expect(creator.locator("#game")).toHaveAttribute("data-phase", "play");
+        await enterOnlineCourt(creator, sportId, label);
+        await creator.keyboard.down("c");
+        try {
+          await expect(creator.locator("#game")).toHaveAttribute("data-controlled-action", "duck");
+          await creator.screenshot({
+            path: ".local-game-tests/cryptball-online-menu-regression/snowball-duck.png",
+          });
+        } finally {
+          await creator.keyboard.up("c");
+        }
+      }
       if (sportId === "rift-volley")
         await expect(returning.locator("#clock")).toHaveText("FIRST TO 11");
       else await expect(returning.locator("#clock")).not.toHaveText("1:30");
@@ -294,6 +315,25 @@ for (const [sportId, label] of [
       await returning.screenshot({
         path: `.local-game-tests/cryptball-online-menu-regression/${sportId}-reconnected.png`,
       });
+      if (sportId === "snowball") {
+        for (const page of [creator, returning]) {
+          await expect(page.locator("#game")).toHaveAttribute("data-snowball-health", /^[0-3],[0-3],[0-3]$/);
+        }
+        const touch = await returning.context().newCDPSession(returning);
+        const bounds = await returning.getByRole("button", { name: "Duck", exact: true }).boundingBox();
+        expect(bounds).toBeTruthy();
+        await touch.send("Input.dispatchTouchEvent", {
+          type: "touchStart", touchPoints: [{ x: bounds!.x + bounds!.width / 2, y: bounds!.y + bounds!.height / 2 }],
+        });
+        await expect(returning.locator("#game")).toHaveAttribute("data-controlled-action", "duck");
+        await returning.screenshot({
+          path: ".local-game-tests/cryptball-online-menu-regression/snowball-touch.png",
+        });
+        await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+        await expect(returning.locator("#game")).not.toHaveAttribute("data-controlled-action", "duck");
+        await touch.detach();
+
+      }
       if (sportId === "crypt-dodge") {
         await expect(returning.locator("canvas")).toHaveAttribute("data-new-modes-atlas-ready", "true");
         await expect(returning.locator("#game")).toHaveAttribute("data-dodge-lives", /^[0-3],[0-3],[0-3],[0-3]$/);
@@ -358,5 +398,74 @@ test("a joiner hidden through Dodge kickoff gets cover and can take control", as
     });
   } finally {
     await Promise.all([host.close(), peer.close()]);
+  }
+});
+
+test("Snowball Fight shows a full eight-player match on two independent screens", async ({browser}) => {
+  const {BUILD, PROTOCOL} = await import("../protocol");
+  const client = new Client("http://127.0.0.1:2568");
+  const options = {build: BUILD, protocol: PROTOCOL, sportId: "snowball"};
+  const sockets: Room[] = [];
+  const pages = await Promise.all([browser.newPage(), browser.newPage()]);
+  try {
+    const names = ["Cedar", "Aspen", "Birch", "Pine", "Maple", "Spruce"];
+    const host = await client.create("cryptball", {...options, private: true, name: names[0]});
+    sockets.push(host);
+    host.onMessage("*", () => {});
+    host.send("ready");
+    for (const [i, page] of pages.entries()) {
+      await page.goto(`/games/cryptball/?room=${host.roomId}&sport=snowball`);
+      await enterName(page, i ? "Winter" : "Frost");
+      await expect(page.locator(".lobby-roster")).toContainText(names[0]);
+      await page.getByLabel("Character", { exact: true }).selectOption(i ? "keeper" : "groundskeeper");
+      await page.getByLabel("Uniform color").selectOption(i ? "bats" : "hornets");
+    }
+    for (const name of names.slice(1)) {
+      const socket = await client.joinById(host.roomId, {...options, name});
+      sockets.push(socket);
+      socket.onMessage("*", () => {});
+      socket.send("ready");
+    }
+    for (const page of pages) {
+      await enterOnlineCourt(page, "snowball", "Snowball Fight");
+      await expect(page.locator("#game")).toHaveAttribute("data-snowball-health", /^(?:[0-3],){7}[0-3]$/);
+    }
+    const ids = await Promise.all(pages.map(page => page.locator("#game").getAttribute("data-controlled-id")));
+    expect(new Set(ids).size).toBe(2);
+    await pages[1].keyboard.press("j");
+    await pages[1].keyboard.press("j");
+    await pages[1].screenshot({path: ".local-game-tests/cryptball-online-menu-regression/snowball-full.png"});
+  } finally {
+    await Promise.allSettled(sockets.map(socket => socket.leave()));
+    await Promise.all(pages.map(page => page.close()));
+  }
+});
+
+test("two humans start a Snowball duel without bots", async ({browser}, info) => {
+  const pages = await Promise.all([browser.newPage(), browser.newPage()]);
+  try {
+    for (const [index, page] of pages.entries()) {
+      await page.goto("/games/cryptball/?sport=snowball");
+      await chooseOnline(page, "Find a match", index === 0 ? "Juniper" : "Holly");
+      await expect(page.getByRole("checkbox", {name: "Fill empty spots with bots"})).not.toBeChecked();
+      await page.getByLabel("Character", {exact: true}).selectOption(index ? "keeper" : "groundskeeper");
+    }
+    await pages[0].getByRole("button", {name: "Start match", exact: true}).click();
+    for (const page of pages) {
+      await enterOnlineCourt(page, "snowball", "Snowball Fight");
+      await expect(page.locator("canvas")).toHaveAttribute("data-rendered-players", "2");
+      await expect(page.locator("#game")).toHaveAttribute("data-snowball-health", "3,3");
+    }
+    const actor = pages[1];
+    await expect(actor.locator("#game")).toHaveAttribute("data-phase", "play");
+    await actor.keyboard.down("j");
+    await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "charge");
+    await actor.keyboard.up("j");
+    await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "empty");
+    await actor.keyboard.press("j");
+    await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "ready");
+    await actor.screenshot({path: info.outputPath("duel.png")});
+  } finally {
+    await Promise.all(pages.map(page => page.close()));
   }
 });

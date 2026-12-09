@@ -1,5 +1,6 @@
 import {
   ROSTER,
+  sportTeamSize,
   createCryptballSession,
   supportsPassControlTransfer,
   isTeamId,
@@ -10,9 +11,12 @@ import type {
   CommandFrame,
   CryptballSession,
   SportId,
+  TeamId,
 } from "@onepage/cryptball/sim";
 import {
   BUILD,
+  isSnowballSkin,
+  type SnowballSkin,
   FRIENDS_OBSERVER_CAP,
   type Observer,
   NETWORK_LIMITS,
@@ -52,7 +56,7 @@ interface Peer extends Seat {
 export class MatchAuthority {
   session: CryptballSession;
   peers = new Map<string, Peer>();
-  observers = new Map<string, Observer>();
+  observers = new Map<string, Observer & { avatarColor?: TeamId; skin?: SnowballSkin }>();
   queue: string[] = [];
   phase: RoomPhase = "waiting";
   epoch = 1;
@@ -60,19 +64,22 @@ export class MatchAuthority {
   lobbyRevision = 0;
   tick = 0;
   private resultsAt = 0;
+  private eliminated = new Set<string>();
   private snapshotSeq = 0;
   private claimedSides = new Set<number>();
   /** Stable for a room's retries; distinct rooms select distinct encounters. */
   private readonly encounterSeed: number;
+  readonly shuffle: boolean;
   constructor(
     readonly roomId: string,
     readonly privateRoom = false,
     public sportId: SportId = "cryptball",
-    readonly shuffle = false,
+    shuffle = false,
     readonly friends = false,
     readonly watcherCapacity = friends ? FRIENDS_OBSERVER_CAP : 0,
   ) {
     resolveSportId(sportId);
+    this.shuffle = shuffle && sportId !== "snowball";
     let seed = 2166136261;
     for (const char of roomId)
       seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
@@ -89,6 +96,7 @@ export class MatchAuthority {
     });
   }
   get seatOrder() {
+    if (this.sportId === "snowball") return [0, 1, 2, 3, 4, 5, 6, 7];
     return this.sportId === "crypt-guardian" ? [0, 1] : ROSTER.seatOrder;
   }
   get capacity() {
@@ -98,6 +106,7 @@ export class MatchAuthority {
     return this.session.observe().teamIds;
   }
   selectTeam(id: string, teamId: unknown): boolean {
+    if (this.sportId === "snowball") return false;
     this.lobbyRevision++;
     const peer = this.peers.get(id);
     if (this.phase !== "waiting" || !peer?.connected || !isTeamId(teamId))
@@ -112,6 +121,35 @@ export class MatchAuthority {
     for (const p of this.peers.values()) p.ready = false;
     return true;
   }
+  fillBots = false;
+  get botFillOwner() {
+    return [...this.peers.values()].find(peer => peer.connected)?.id;
+  }
+  setBotFill(id: string, fill: unknown): boolean {
+    if (this.sportId !== "snowball" || this.phase !== "waiting" ||
+        id !== this.botFillOwner || typeof fill !== "boolean") return false;
+    if (fill !== this.fillBots) {
+      this.fillBots = fill;
+      this.lobbyRevision++;
+      for (const peer of this.peers.values()) peer.ready = false;
+    }
+    return true;
+  }
+  selectAvatar(id: string, teamId: unknown, skin?: unknown): boolean {
+    const peer = this.peers.get(id);
+    if (this.sportId !== "snowball" || this.phase !== "waiting" ||
+        !peer?.connected || (teamId === undefined && skin === undefined) ||
+        (teamId !== undefined && !isTeamId(teamId)) ||
+        (skin !== undefined && !isSnowballSkin(skin)))
+      return false;
+    if ((teamId !== undefined && peer.avatarColor !== teamId) ||
+        (skin !== undefined && peer.skin !== skin)) {
+      if (isTeamId(teamId)) peer.avatarColor = teamId;
+      if (isSnowballSkin(skin)) peer.skin = skin;
+      this.lobbyRevision++;
+    }
+    return true;
+  }
   private admitsAsObserver(intent?: string) {
     return this.friends && (intent === "watch" || intent === "queue" ||
       this.phase !== "waiting" || this.peers.size >= this.capacity);
@@ -122,20 +160,26 @@ export class MatchAuthority {
       ? this.observers.size < this.watcherCapacity
       : this.phase === "waiting" && this.peers.size < this.capacity;
   }
-  admit(id: string, name: string, preferredTeamId?: unknown, intent?: string) {
-    if (!this.friends) return this.join(id, name, preferredTeamId);
+  admit(id: string, name: string, preferredTeamId?: unknown, intent?: string, skin?: unknown) {
+    if (skin !== undefined && !isSnowballSkin(skin)) throw Error("Unknown character.");
+    if (preferredTeamId !== undefined && !isTeamId(preferredTeamId))
+      throw Error("Unknown team.");
+    if (!this.friends) return this.join(id, name, preferredTeamId, skin);
     if (!this.canJoin(intent)) throw Error("Court is full");
-    if (!this.admitsAsObserver(intent)) return this.join(id, name, preferredTeamId);
-    const observer: Observer = {
+    if (!this.admitsAsObserver(intent)) return this.join(id, name, preferredTeamId, skin);
+    const observer: Observer & { avatarColor?: TeamId; skin?: SnowballSkin } = {
+      skin: this.sportId === "snowball" && isSnowballSkin(skin) ? skin : undefined,
       id, name: name.slice(0, 24), connected: true, generation: 1, queued: false,
+      ...(this.sportId === "snowball" && isTeamId(preferredTeamId) && { avatarColor: preferredTeamId }),
     };
     this.observers.set(id, observer);
     this.lobbyRevision++;
     if (intent === "queue") this.playNext(id);
     return this.peers.get(id) ?? observer;
   }
-  join(id: string, name: string, preferredTeamId?: unknown): Peer {
+  join(id: string, name: string, preferredTeamId?: unknown, skin?: unknown): Peer {
     this.lobbyRevision++;
+    if (skin !== undefined && !isSnowballSkin(skin)) throw Error("Unknown character.");
     if (preferredTeamId !== undefined && !isTeamId(preferredTeamId))
       throw Error("Unknown team.");
     if (this.phase !== "waiting" || this.peers.size >= this.capacity)
@@ -146,6 +190,8 @@ export class MatchAuthority {
       team: 0,
       playerId: `player-${this.seatOrder.find((slot) => ![...this.peers.values()].some((p) => p.playerId === `player-${slot}`))}`,
       role: "field",
+      skin: this.sportId === "snowball" ? (isSnowballSkin(skin) ? skin : "knight") : undefined,
+      avatarColor: this.sportId === "snowball" && isTeamId(preferredTeamId) ? preferredTeamId : undefined,
       connected: true,
       ready: false,
       active: false,
@@ -180,6 +226,7 @@ export class MatchAuthority {
     };
     this.peers.set(id, peer);
     this.assign();
+    if (this.sportId === "snowball") return peer;
     if (isTeamId(preferredTeamId) && !this.claimedSides.has(peer.team)) {
       const opposingSide = peer.team === 0 ? 1 : 0;
       if (
@@ -211,8 +258,7 @@ export class MatchAuthority {
   private assign() {
     for (const p of this.peers.values()) {
       const slot = Number(p.playerId.slice(7));
-      p.team = slot < ROSTER.teamSize ? 0 : 1;
-      p.role = ROSTER.roles[slot % ROSTER.teamSize];
+      p.team = this.sportId === "snowball" || slot < sportTeamSize(this.sportId) ? 0 : 1;
     }
     this.session.setParticipants(
       [...this.peers.values()].map((p) => ({
@@ -224,7 +270,7 @@ export class MatchAuthority {
     );
   }
   ready(id: string) {
-    if (this.friends) return;
+    if (this.friends && this.sportId !== "snowball") return;
     this.lobbyRevision++;
     const p = this.peers.get(id);
     if (p) p.ready = true;
@@ -237,12 +283,9 @@ export class MatchAuthority {
   }
   start(id?: string) {
     if (id !== undefined && !this.peers.get(id)?.connected) return false;
-    if (this.friends) {
-      if (
-        !id ||
-        this.phase !== "waiting" ||
-        [...this.peers.values()].filter((p) => p.connected).length < 2
-      )
+    if (this.friends && this.sportId !== "snowball") {
+      if (this.phase !== "waiting" || id === undefined ||
+          [...this.peers.values()].filter(p => p.connected).length < 2)
         return false;
       this.lobbyRevision++;
       this.phase = "countdown";
@@ -273,7 +316,7 @@ export class MatchAuthority {
     this.suspend(id, true);
     if (
       this.phase === "countdown" &&
-      (!this.friends ||
+      (!this.friends || this.sportId === "snowball" ||
         [...this.peers.values()].filter((p) => p.connected).length < 2)
     ) {
       this.phase = "waiting";
@@ -288,7 +331,7 @@ export class MatchAuthority {
     this.peers.delete(id);
     if (
       this.phase === "countdown" &&
-      (!this.friends ||
+      (!this.friends || this.sportId === "snowball" ||
         [...this.peers.values()].filter((p) => p.connected).length < 2)
     ) {
       this.phase = "waiting";
@@ -298,6 +341,8 @@ export class MatchAuthority {
       this.assign();
       this.seatWaitingQueue();
     } else if (wasPlayer) this.session.setParticipantActive(id, false);
+    if (wasPlayer && this.sportId === "snowball" && !this.friends)
+      this.tryRematch();
   }
   reconnect(id: string) {
     this.lobbyRevision++;
@@ -344,7 +389,7 @@ export class MatchAuthority {
       return;
     this.lobbyRevision++;
     p.suspended = suspended;
-    p.active = !suspended && p.connected;
+    p.active = !suspended && p.connected && !this.eliminated.has(p.playerId);
     for (const q of p.queue) this.terminal(p, q.seq, "inactive");
     p.safetyCancel = false;
     p.queue = [];
@@ -386,8 +431,8 @@ export class MatchAuthority {
   }
   receive(id: string, value: unknown) {
     const p = this.peers.get(id),
-      v = validateInput(value);
-    if (!p || !v || !p.connected || p.suspended || this.phase !== "playing")
+      v = validateInput(value, this.sportId);
+    if (!p || !v || this.eliminated.has(p.playerId) || !p.connected || p.suspended || this.phase !== "playing")
       return false;
     if (this.tick - p.window >= 60) {
       p.window = this.tick;
@@ -408,7 +453,7 @@ export class MatchAuthority {
     for (const queued of p.queue)
       if (
         queued.revision === queuedRevision &&
-          (queued.command.switch || (supportsPassTransfer && transfer?.canSwitch && queued.command.pass)) &&
+          ((this.sportId !== "snowball" && queued.command.switch) || (supportsPassTransfer && transfer?.canSwitch && queued.command.pass)) &&
         queued.epoch === this.epoch &&
         queued.generation === p.generation
       )
@@ -497,6 +542,7 @@ export class MatchAuthority {
       if (
         v.command.strikeReleased ||
         v.command.cancel ||
+        (this.sportId === "snowball" && p.held.duckHeld === true && v.command.duckHeld !== true) ||
         (this.sportId === "crypt-guardian" && v.command.passHeld === false)
       ) {
         for (const queued of p.queue) this.terminal(p, queued.seq, "cancelled");
@@ -530,7 +576,7 @@ export class MatchAuthority {
       const observer = this.observers.get(id);
       if (!observer?.connected) continue;
       this.observers.delete(id);
-      this.join(id, observer.name);
+      this.join(id, observer.name, observer.avatarColor, observer.skin);
     }
     this.queue = this.queue.filter(id => this.observers.has(id));
   }
@@ -539,11 +585,15 @@ export class MatchAuthority {
     const p = this.peers.get(id);
     if (!p?.connected || this.phase !== "results") return;
     p.rematch = true;
-    if (this.friends) return;
+    this.tryRematch();
+  }
+  private tryRematch() {
+    if (this.friends || this.phase !== "results") return;
+    const peers = [...this.peers.values()];
+    const connected = peers.filter((peer) => peer.connected);
     if (
-      [...this.peers.values()]
-        .filter((x) => x.connected)
-        .every((x) => x.rematch)
+      connected.length > 0 &&
+      connected.every((peer) => peer.rematch)
     ) {
       for (const [key, peer] of this.peers)
         if (!peer.connected) this.peers.delete(key);
@@ -562,6 +612,7 @@ export class MatchAuthority {
           modes[(modes.indexOf(this.sportId) + stride) % modes.length]!;
       }
       this.phase = "waiting";
+      this.eliminated.clear();
       this.session = createCryptballSession({
         sportId: this.sportId,
         teamIds: this.teamIds,
@@ -601,10 +652,10 @@ export class MatchAuthority {
         .filter((p) => p.connected && p.rematch)
         .map((p) => p.id),
     ].slice(0, this.capacity);
-    const names = new Map(
+    const previous = new Map(
       [...this.observers.values(), ...this.peers.values()].map((p) => [
         p.id,
-        p.name,
+        p,
       ]),
     );
     for (const id of chosen) this.observers.delete(id);
@@ -621,6 +672,8 @@ export class MatchAuthority {
           connected: true,
           generation: peer.generation + 1,
           queued: false,
+          avatarColor: peer.avatarColor,
+          skin: peer.skin,
         });
     }
     this.peers.clear();
@@ -629,12 +682,16 @@ export class MatchAuthority {
     );
     this.epoch++;
     this.phase = "waiting";
+    this.eliminated.clear();
     this.session = createCryptballSession({
       sportId: this.sportId,
       teamIds: this.teamIds,
       seed: this.epoch,
     });
-    for (const id of chosen) this.join(id, names.get(id)!);
+    for (const id of chosen) {
+      const member = previous.get(id)!;
+      this.join(id, member.name, member.avatarColor, member.skin);
+    }
     const checkpoint = this.session.capture();
     checkpoint.state.epoch = this.epoch;
     this.session.restore(checkpoint);
@@ -645,11 +702,17 @@ export class MatchAuthority {
     this.tick++;
     if (this.phase === "countdown" && --this.countdown <= 0) {
       this.phase = "playing";
+      this.eliminated.clear();
       this.session = createCryptballSession({
         teamIds: this.teamIds,
         seed:
           this.sportId === "crypt-guardian" ? this.encounterSeed : this.epoch,
         sportId: this.sportId,
+        ...(this.sportId === "snowball" && {
+          snowballActiveIds: this.fillBots
+            ? this.seatOrder.map(slot => `player-${slot}`)
+            : [...this.peers.values()].map(peer => peer.playerId),
+        }),
       });
       this.session.setParticipants(
         [...this.peers.values()].map((p) => ({
@@ -663,7 +726,7 @@ export class MatchAuthority {
       checkpoint.state.epoch = this.epoch;
       // New modes retain their opening possession/guardian wake tells.
       if (
-        !["cryptcheck", "crypt-dodge", "crypt-guardian"].includes(this.sportId)
+        !["cryptcheck", "crypt-dodge", "crypt-guardian", "snowball"].includes(this.sportId)
       ) {
         checkpoint.state.phase = "play";
         checkpoint.state.phaseTicks = 0;
@@ -695,7 +758,7 @@ export class MatchAuthority {
     const target = this.session.getTick() + 1;
     for (const p of this.peers.values()) {
       if (
-        !p.connected ||
+        this.eliminated.has(p.playerId) || !p.connected ||
         p.suspended ||
         this.tick - p.lastInput >= NETWORK_LIMITS.botTicks
       ) {
@@ -762,6 +825,14 @@ export class MatchAuthority {
       ]),
     );
     this.session.stepParticipants(commands);
+    if (this.sportId === "snowball") {
+      const athletes = this.session.observe().snowball?.athletes;
+      for (const peer of this.peers.values()) {
+        if (athletes?.[peer.playerId]?.health !== 0 || this.eliminated.has(peer.playerId)) continue;
+        this.eliminated.add(peer.playerId);
+        this.suspend(peer.id, true);
+      }
+    }
     for (const peer of this.peers.values()) {
       if (
         revisions.get(peer.id) !== this.session.getControllerRevision(peer.id)
@@ -861,10 +932,13 @@ export class MatchAuthority {
   }
   lobby(): Lobby {
     return {
+      ...(this.sportId === "snowball" && { fillBots: this.fillBots, botFillOwner: this.botFillOwner }),
       returning: this.friends ? [...this.peers.values()].filter(p => p.connected && p.rematch).map(p => p.id) : undefined,
       resultsTicksRemaining: this.friends ? this.resultsTicksRemaining : undefined,
       friends: this.friends,
-      spectators: [...this.observers.values()].map((p) => ({ ...p })),
+      spectators: [...this.observers.values()].map(({ id, name, connected, generation, queued }) => ({
+        id, name, connected, generation, queued,
+      })),
       queue: [...this.queue],
       shuffle: this.shuffle,
       teamIds: this.teamIds,
@@ -888,6 +962,8 @@ export class MatchAuthority {
           ready,
           active,
           generation,
+          avatarColor,
+          skin,
         }) => ({
           id,
           name,
@@ -898,6 +974,8 @@ export class MatchAuthority {
           ready,
           active,
           generation,
+          ...(skin === undefined ? {} : { skin }),
+          ...(avatarColor === undefined ? {} : { avatarColor }),
         }),
       ),
     };

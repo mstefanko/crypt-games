@@ -1,0 +1,244 @@
+import { describe, expect, it } from "vitest";
+import { DeterministicRandom } from "@onepage/game-simulation/random";
+import { createCryptballSession, createInitialState, stepState } from "../sim/session";
+import type { CommandFrame, State } from "../sim/contract";
+import { coverTime, routeSnowball } from "../sim/modes/snowball/geometry";
+import {
+  SNOWBALL_DUCK_HEIGHT, SNOWBALL_FLIGHT_TICKS, SNOWBALL_GATHER_TICKS,
+  SNOWBALL_MAX_SHOTS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
+} from "../sim/modes/snowball/spec";
+import { FIXED as F } from "../sim/rules";
+
+const ids = ["player-2", "player-7"];
+const options = { mode: "practice", sportId: "snowball", snowballActiveIds: ids } as const;
+
+function fixture(activeIds = ids) {
+  const s = createInitialState("practice", {}, "snowball", undefined, 7, activeIds);
+  s.controllers = s.players.map((p) => ({
+    id: p.id, team: 0, playerId: p.id, active: true, canSwitch: false,
+    pendingSwitch: null, switchReady: 0, revision: 0,
+  }));
+  const random = new DeterministicRandom([{ owner: "cryptball", name: "ai", seed: 7 }]);
+  const tick = (commands: Record<string, CommandFrame> = {}) => stepState(s, {}, random, commands);
+  return { s, tick, snow: s.snowball!, a: s.players[0], b: s.players[1] };
+}
+
+function fire(s: State, ownerId: string, x: number, y: number, z: number, reverse = false) {
+  const snow = s.snowball!;
+  snow.shots.push({
+    ownerId, sequence: ++snow.athletes[ownerId].sequence, x: x * F, y: y * F,
+    z, vx: (reverse ? -5 : 5) * F, vy: 0,
+    spawnTick: s.tick, expiresTick: s.tick + SNOWBALL_FLIGHT_TICKS,
+  });
+}
+
+describe("Snowball free-for-all", () => {
+  it("keeps sparse seats, team zero ownership, and separate duel marks", () => {
+    const session = createCryptballSession({ ...options, snowballActiveIds: [...ids].reverse() });
+    const { state } = session.capture();
+    expect(state.players.map((p) => [p.id, p.team])).toEqual(ids.map((id) => [id, 0]));
+    expect(Math.abs(state.players[0].x - state.players[1].x)).toBe(410 * F);
+    expect(state.dodge).toBeNull();
+    session.restore(session.capture());
+    expect(() => createCryptballSession({ ...options, snowballActiveIds: [ids[0], ids[0]] })).toThrow();
+  });
+
+  it("gathers once, cancels movement on the completion tick, and requires a fresh press", () => {
+    const { tick, snow, a } = fixture();
+    const athlete = snow.athletes[a.id];
+    athlete.phase = "empty";
+    const press = () => tick({ [a.id]: { strikePressed: true, strikeHeld: true } });
+    press();
+    for (let i = 1; i < SNOWBALL_GATHER_TICKS; i++) tick();
+    tick({ [a.id]: { moveX: 0.2 } });
+    expect(athlete.phase).toBe("empty");
+    press();
+    for (let i = 0; i < SNOWBALL_GATHER_TICKS + 1; i++)
+      tick({ [a.id]: { strikeHeld: true, moveX: 0.1 } });
+    expect(athlete.phase).toBe("ready");
+    tick({ [a.id]: { strikeReleased: true } });
+    expect(athlete.phase).toBe("ready");
+    press();
+    tick({ [a.id]: { strikeReleased: true, aim: 0 } });
+    expect(athlete.phase).toBe("throw");
+    for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) tick({ [a.id]: { cancel: true } });
+    expect(snow.shots).toHaveLength(1);
+    expect(athlete.phase).toBe("empty");
+  });
+
+  it("packs again while the first volley remains airborne", () => {
+    const { tick, snow, a } = fixture();
+    a.x = -180 * F;
+    a.y = -65 * F;
+    const release = () => tick({ [a.id]: { strikePressed: true, strikeReleased: true, aim: 0 } });
+    release();
+    for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) tick();
+    tick({ [a.id]: { strikePressed: true } });
+    for (let i = 0; i < SNOWBALL_GATHER_TICKS; i++) tick();
+    release();
+    for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) tick();
+    expect(snow.shots.map((shot) => shot.sequence)).toEqual([1, 2]);
+    expect(SNOWBALL_MAX_SHOTS).toBe(16);
+  });
+
+  it("credits one damaging projectile and cancels a same-tick release", () => {
+    const { s, tick, snow, a, b } = fixture([...ids, "player-6"].sort());
+    const target = s.players[2];
+    target.x = 0;
+    target.y = -65 * F;
+    const athlete = snow.athletes[target.id];
+    Object.assign(athlete, { phase: "throw", actionEnd: 1 });
+    fire(s, a.id, -13, -65, SNOWBALL_STANDING_HEIGHT);
+    fire(s, b.id, -13, -65, SNOWBALL_STANDING_HEIGHT);
+    tick();
+    expect(athlete.health).toBe(2);
+    expect(athlete.phase).toBe("empty");
+    expect(snow.athletes[a.id].hits + snow.athletes[b.id].hits).toBe(1);
+    expect(snow.shots).toHaveLength(0);
+  });
+
+  it("settles simultaneous final hits by kickoff order and freezes the match", () => {
+    const { s, tick, snow, a, b } = fixture();
+    for (const p of [a, b]) snow.athletes[p.id].health = 1;
+    a.x = -20 * F; b.x = 20 * F;
+    a.y = b.y = -65 * F;
+    fire(s, a.id, 7, -65, SNOWBALL_STANDING_HEIGHT);
+    fire(s, b.id, -7, -65, SNOWBALL_STANDING_HEIGHT, true);
+    tick();
+    expect(s.phase).toBe("results");
+    expect(snow.winnerId).toBe(snow.tieOrder[0]);
+    expect(snow.finishReason).toBe("simultaneous");
+    expect(snow.tiebreakReason).toBe("seed");
+    expect(snow.placements.map((p) => [p.place, p.health, p.hits])).toEqual([[1, 0, 1], [2, 0, 1]]);
+    tick({ [a.id]: { strikePressed: true, moveX: 1 } });
+    expect(a.x).toBe(-20 * F);
+  });
+
+  it("ranks survivors by health at timeout", () => {
+    const { s, tick, snow, a, b } = fixture();
+    snow.clock = 1;
+    snow.athletes[a.id].health = 2;
+    tick();
+    expect(s.phase).toBe("results");
+    expect(snow.winnerId).toBe(b.id);
+    expect(snow.tiebreakReason).toBe("health");
+  });
+
+  it.each([
+    { name: "standing shot clears low cover", x: 94, y: -37, target: 131, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 1 },
+    { name: "low cover blocks a low shot before a crouched target", x: 94, y: -37, target: 131, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 0 },
+    { name: "an exposed crouched target can be hit by a low shot", x: 94, y: -65, target: 131, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 1 },
+    { name: "a high shot hits an exposed crouched target", x: 94, y: -65, target: 131, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 1 },
+    { name: "crouching behind the woodpile shelters against a high shot", x: 94, y: -37, target: 131, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 0 },
+    { name: "a trunk blocks a high flight", x: 33, y: 24, target: 66, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 0 },
+  ])("$name", ({ x, y, target, z, duckHeld, damage }) => {
+    const { s, tick, snow, a, b } = fixture();
+    a.x = -180 * F; a.y = 65 * F;
+    b.x = target * F; b.y = y * F;
+    fire(s, a.id, x, y, z);
+    for (let i = 0; i < 12; i++) tick({ [b.id]: { duckHeld } });
+    expect(snow.athletes[b.id].health).toBe(3 - damage);
+  });
+
+  it("blocks a close muzzle behind a trunk and hits an exposed body within muzzle reach", () => {
+    for (const blocked of [true, false]) {
+      const { tick, snow, a, b, s } = fixture();
+      a.x = -62 * F;
+      a.y = -24 * F;
+      b.x = -49 * F;
+      b.y = a.y;
+      if (blocked) b.x = -35 * F;
+      else a.y = b.y = -65 * F;
+      tick({ [a.id]: { strikePressed: true, strikeReleased: true, aim: 0 } });
+      for (let i = 0; i <= SNOWBALL_THROW_TICKS; i++) tick();
+      expect(snow.athletes[b.id].health).toBe(blocked ? 3 : 2);
+      expect(s.events.filter((e) => e.type === "snowball-splat")).toHaveLength(1);
+    }
+  });
+
+  it("loads v16 and v17 checkpoints for unaffected sports", () => {
+    const session = createCryptballSession();
+    const expected = session.capture();
+    for (const version of [16, 17]) {
+      const { snowball: _snowball, ...legacyState } = expected.state;
+      session.restore({ ...expected, version, state: legacyState });
+      expect(session.capture()).toEqual(expected);
+    }
+  });
+
+  it("routes around multiple obstacles using clear waypoint segments", () => {
+    let start = { x: -155 * F, y: -39 * F };
+    const goal = { x: 150 * F, y: 31 * F };
+    const visited = new Set<string>();
+    for (let i = 0; i < 8 && start !== goal; i++) {
+      const next = routeSnowball(start, goal);
+      const key = JSON.stringify(next);
+      expect(visited.has(key)).toBe(false);
+      visited.add(key);
+      expect(coverTime(start, { x: next.x - start.x, y: next.y - start.y }, 0, 7 * F)).toBe(Infinity);
+      start = next;
+    }
+    expect(start).toEqual(goal);
+  });
+
+  it("clears uncommitted input on handoff and rejects team Snowball saves", () => {
+    const session = createCryptballSession(options);
+    session.step({ strikeHeld: true, strikePressed: true });
+    expect(session.observe().snowball!.athletes[ids[0]].phase).toBe("charge");
+    session.setParticipantActive("local", false);
+    expect(session.observe().snowball!.athletes[ids[0]]).toMatchObject({ primaryHeld: false, phase: "ready" });
+    const checkpoint = session.capture();
+    expect(() => session.restore({ ...checkpoint, version: 17 })).toThrow(/team Snowball/);
+    checkpoint.state.snowball!.athletes[ids[0]].health = 4;
+    expect(() => session.restore(checkpoint)).toThrow(/Invalid Snowball checkpoint/);
+  });
+
+  it("restores every checkpoint when a dash interrupts charge", () => {
+    const live = createCryptballSession({ ...options });
+    const replica = createCryptballSession({ ...options });
+    live.step({ strikePressed: true, strikeHeld: true });
+    expect(live.observe().players.find(p => p.id === live.observe().controlledId)?.charging).toBe(true);
+    live.step({ dash: true });
+    for (let i = 0; i < 12; i++) {
+      replica.restore(live.capture());
+      expect(replica.capture()).toEqual(live.capture());
+      live.step({});
+    }
+  });
+
+  it("rearms a bot whose gather press was rejected during recovery", () => {
+    const s = createInitialState("practice", {}, "snowball", undefined, 7, ids);
+    s.controllers = [];
+    s.tick = 200;
+    const snow = s.snowball!;
+    snow.clock -= 200;
+    const a = snow.athletes[ids[0]];
+    Object.assign(a, { phase: "empty", primaryHeld: true });
+    s.players[0].staggerTicks = 3;
+    const rng = new DeterministicRandom([{ owner: "cryptball", name: "ai", seed: 7 }]);
+    for (let i = 0; i < 10 && a.phase !== "gather"; i++) stepState(s, {}, rng, {});
+    expect(a.phase).toBe("gather");
+  });
+
+  it("replays a full seeded bot fight across checkpoint restores", () => {
+    const live = createCryptballSession({ sportId: "snowball", seed: 71337 });
+    const resumed = createCryptballSession({ sportId: "snowball", seed: 7 });
+    live.setParticipants([]);
+    resumed.restore(live.capture());
+    let firstHit = 0;
+    for (let i = 0; i < 5460 && live.getPhase() !== "results"; i++) {
+      live.stepParticipants();
+      resumed.stepParticipants();
+      const events = live.drainEvents();
+      expect(resumed.drainEvents()).toEqual(events);
+      if (!firstHit && events.some((event) => event.type === "snowball-hit")) firstHit = i + 1;
+      if (i % 75 === 0 || events.some((event) => event.type === "snowball-throw"))
+        resumed.restore(resumed.capture());
+    }
+    expect(firstHit).toBeGreaterThan(60);
+    expect(live.getPhase()).toBe("results");
+    expect(live.observe().snowball!.winnerId).toBeTruthy();
+    resumed.restore(resumed.capture());
+    expect(resumed.capture()).toEqual(live.capture());
+  });
+});

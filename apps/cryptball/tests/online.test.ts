@@ -3,10 +3,14 @@ import { MatchAuthority } from "../../cryptball-server/src/model";
 import {
   encodeSnapshot,
   decodeSnapshot,
+  MAX_SNOWBALL_PACKET_BYTES,
   validateInput,
   quantizeCommand,
   resolveSportId,
+  validSnowballSeats,
 } from "../protocol";
+import { SNOWBALL_MAX_SHOTS_PER_OWNER, SNOWBALL_FLIGHT_TICKS, SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
+import { TEAM_IDS } from "../sim/team-identities";
 import {
   SPORT_IDS,
   type SportId,
@@ -101,6 +105,7 @@ describe("online authority", () => {
     expect(m.receive("p0", { ...p, revision: 99 })).toBe(false);
     expect(m.receive("p0", { ...p, generation: 99 })).toBe(false);
     expect(m.receive("p0", { ...p, tick: -1 })).toBe(false);
+    expect(m.receive("p0", { ...p, command: { switch: true, switchTarget: "player-5" } })).toBe(false);
     expect(m.receive("p0", p)).toBe(true);
     expect(m.receive("p0", p)).toBe(false);
     expect(validateInput({ ...p, command: { moveX: NaN } })).toBeNull();
@@ -263,5 +268,177 @@ describe("sport-specific online authority", () => {
     expect(() =>
       decodeSnapshot(encodeSnapshot({ ...snapshot, sportId: "rift-volley" })),
     ).toThrow("Invalid checkpoint envelope");
+  });
+
+  it("validates Snowball seats, inputs, and checkpoints through a full roster rally", () => {
+    const match = playing(8, "snowball");
+    const ids = match.lobby().seats.map((seat) => seat.id);
+    expect(match.lobby().seats.map((seat) => seat.playerId)).toEqual(
+      [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `player-${i}`),
+    );
+    expect(validSnowballSeats(match.lobby())).toBe(true);
+    const duplicate = match.lobby();
+    duplicate.seats[1].playerId = duplicate.seats[0].playerId;
+    expect(validSnowballSeats(duplicate)).toBe(false);
+    const initial = packet(match);
+    expect(validateInput({ ...initial, command: { switchTarget: "player-7" } }, "snowball")).toBeNull();
+    expect(validateInput({ ...initial, command: { switchTarget: "player-8" } }, "snowball")).toBeNull();
+    expect(validateInput({ ...initial, command: { duckHeld: 1 } }, "snowball")).toBeNull();
+    expect(validateInput({ ...initial, command: { duckHeld: true } })).toBeNull();
+    expect(() => match.join("overflow", "Overflow")).toThrow();
+
+    let peakBytes = 0;
+    let sawDuck = false;
+    for (let seq = 1; seq <= 300; seq++) {
+      for (const [i, id] of ids.entries()) {
+        if (id === "p7" && seq === 20) continue;
+        const input = {
+          ...packet(match, id, seq, match.session.getTick() + 5),
+          command: {
+            moveX: i % 2 ? -1 : 1,
+            moveY: Math.floor(seq / 30) % 2 ? -1 : 1,
+            aim: i % 2 ? 128 : 0,
+            strikePressed: seq % 45 === 0,
+            strikeHeld: seq % 45 < 15,
+            strikeReleased: seq % 45 === 15,
+            duckHeld: i > 5 && seq % 60 < 30,
+          },
+        };
+        expect(match.receive(id, input)).toBe(true);
+        if (seq % 6 === 0) expect(match.receive(id, input)).toBe(false);
+      }
+      match.advance();
+      const events = match.session.drainEvents();
+      if (seq % 3 !== 0) continue;
+      const snapshot = match.snapshot("p7", events);
+      const bytes = encodeSnapshot(snapshot);
+      peakBytes = Math.max(peakBytes, bytes.byteLength);
+      const decoded = decodeSnapshot(bytes);
+      expect(decoded.checkpoint.state.controllers.map((c) => c.playerId)).toEqual(
+        ids.map((id) => match.peers.get(id)!.playerId),
+      );
+      expect(decoded.remote.p7.duckHeld).toBe(snapshot.remote.p7.duckHeld);
+      sawDuck ||= decoded.checkpoint.state.snowball?.athletes["player-7"].ducking === true;
+    }
+    expect(peakBytes).toBeLessThan(MAX_SNOWBALL_PACKET_BYTES);
+    expect(sawDuck).toBe(true);
+    expect(match.peers.get("p7")!.feedback.rejectionReasons["sequence-gap"]).toBe(1);
+    expect(match.receive("p7", packet(match, "p7", 424, match.session.getTick() + 5))).toBe(true);
+    const fullLedger = match.snapshot("p7", []);
+    expect(fullLedger.dispositions).toHaveLength(128);
+    const snow = fullLedger.checkpoint.state.snowball!;
+    snow.shots = snow.activeIds.flatMap(ownerId => {
+      snow.athletes[ownerId].sequence = SNOWBALL_MAX_SHOTS_PER_OWNER;
+      return Array.from({ length: SNOWBALL_MAX_SHOTS_PER_OWNER }, (_, i) => ({
+        ownerId, sequence: i + 1, spawnTick: fullLedger.tick, expiresTick: fullLedger.tick + SNOWBALL_FLIGHT_TICKS,
+        x: 0, y: 0, z: SNOWBALL_STANDING_HEIGHT, vx: 256, vy: 0,
+      }));
+    });
+    const fullLedgerBytes = encodeSnapshot(fullLedger);
+    expect(fullLedgerBytes.byteLength).toBeLessThan(MAX_SNOWBALL_PACKET_BYTES);
+    expect(decodeSnapshot(fullLedgerBytes)).toEqual(fullLedger);
+    snow.shots.push(snow.shots[0]);
+    expect(() => decodeSnapshot(encodeSnapshot(fullLedger))).toThrow("Invalid Snowball roster or projectiles");
+    for (let i = 0; i < 11; i++) match.advance();
+    expect(match.snapshot("p7", []).remote.p7).toEqual({ cancel: true });
+    const snapshot = match.snapshot("p7", []);
+    expect(() => decodeSnapshot(encodeSnapshot({
+      ...snapshot,
+      remote: { foreign: { duckHeld: true } },
+    }))).toThrow("Invalid Snowball remote input");
+  });
+
+  it.each([false, true])("preserves Snowball colors over reconnect and rematch (friends=%s)", (friends) => {
+    const match = new MatchAuthority("winter", true, "snowball", true, friends);
+    match.join("a", "A", TEAM_IDS[0]);
+    match.join("b", "B", TEAM_IDS[0]);
+    expect(match.lobby().shuffle).toBe(false);
+    const teams = [...match.teamIds];
+    expect(match.selectTeam("a", TEAM_IDS[1])).toBe(false);
+    expect(match.selectAvatar("a", "wrong")).toBe(false);
+    expect(match.selectAvatar("a", TEAM_IDS[1])).toBe(true);
+    expect(match.teamIds).toEqual(teams);
+    match.drop("a");
+    expect(match.selectAvatar("a", TEAM_IDS[2])).toBe(false);
+    match.reconnect("a");
+    match.suspend("a", false);
+    match.ready("a");
+    match.ready("b");
+    expect(match.start("a")).toBe(true);
+    for (let i = 0; i < 180; i++) match.advance();
+    expect(match.selectAvatar("a", TEAM_IDS[2])).toBe(false);
+    if (friends) {
+      match.admit("c", "C", "gators", "watch");
+      expect(match.observers.has("c")).toBe(true);
+      expect(match.selectAvatar("c", TEAM_IDS[2])).toBe(false);
+      expect(match.playNext("c")).toBe(true);
+      expect(match.peers.has("c")).toBe(false);
+    }
+    match.phase = "results";
+    match.rematch("a");
+    match.rematch("b");
+    if (friends) for (let i = 0; i < 600; i++) match.advance();
+    expect(match.lobby().phase).toBe("waiting");
+    expect(match.lobby().seats.find((seat) => seat.id === "a")?.avatarColor).toBe(TEAM_IDS[1]);
+    expect(match.lobby().seats.find((seat) => seat.id === "b")?.avatarColor).toBe(TEAM_IDS[0]);
+    if (friends) expect(match.lobby().seats.find(seat => seat.id === "c")?.avatarColor).toBe("gators");
+  });
+
+  it("keeps eliminated Snowball seats inert through reconnect", () => {
+    const match = playing(3, "snowball");
+    for (let i = 0; i < 90; i++) match.advance();
+    const checkpoint = match.session.capture();
+    const playerId = match.peers.get("p1")!.playerId;
+    const athlete = checkpoint.state.snowball!.athletes[playerId];
+    athlete.health = 0;
+    athlete.phase = "empty";
+    athlete.eliminatedTick = checkpoint.state.tick;
+    athlete.actionStart = athlete.actionEnd = checkpoint.state.tick;
+    athlete.ducking = false;
+    checkpoint.state.snowball!.athletes["player-0"].hits = 3;
+    const player = checkpoint.state.players.find(player => player.id === playerId)!;
+    player.vx = player.vy = player.dashTicks = 0;
+    match.session.restore(checkpoint);
+    match.advance();
+    expect(match.phase).toBe("playing");
+    expect(match.receive("p1", packet(match, "p1"))).toBe(false);
+    match.drop("p1");
+    match.reconnect("p1");
+    match.suspend("p1", false);
+    expect(match.lobby().seats.find(seat => seat.id === "p1")).toMatchObject({ playerId, active: false, connected: true });
+    expect(match.receive("p1", packet(match, "p1"))).toBe(false);
+    expect(match.session.observe().snowball!.athletes[playerId].health).toBe(0);
+  });
+
+  it("returns connected Snowball players to a new lobby after a departure", () => {
+    const match = playing(2, "snowball");
+    match.phase = "results";
+    match.drop("p1");
+    match.rematch("p0");
+    expect(match.phase).toBe("waiting");
+    expect(match.lobby().seats.map(seat => seat.id)).toEqual(["p0"]);
+  });
+
+  it.each([false, true])("freezes sparse Snowball kickoff seats with bot fill %s", fill => {
+    const match = new MatchAuthority("snowball-roster", true, "snowball", false, true);
+    match.join("a", "A");
+    match.join("b", "B");
+    match.join("c", "C", "gators", "keeper");
+    match.remove("b");
+    expect(match.lobby().fillBots).toBe(false);
+    expect(match.setBotFill("c", true)).toBe(false);
+    expect(match.setBotFill("a", fill)).toBe(true);
+    match.ready("a");
+    expect(match.start("a")).toBe(false);
+    match.ready("c");
+    expect(match.start("a")).toBe(true);
+    expect(match.setBotFill("a", !fill)).toBe(false);
+    for (let i = 0; i < 180; i++) match.advance();
+    expect(match.session.observe().players.map(player => player.id).sort()).toEqual(
+      fill ? Array.from({length: 8}, (_, i) => `player-${i}`) : ["player-0", "player-2"]
+    );
+    expect(match.lobby().seats.find(seat => seat.id === "c")).toMatchObject({ playerId: "player-2", skin: "keeper", avatarColor: "gators", team: 0 });
+    const state = match.session.capture().state;
+    expect(state.snowball?.activeIds).toEqual(expect.arrayContaining(["player-0", "player-2"]));
   });
 });

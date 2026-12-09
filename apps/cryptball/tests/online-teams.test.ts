@@ -28,7 +28,7 @@ describe("authoritative club choice", () => {
     m.join("d", "d", "hornets");
     expect(m.teamIds).toEqual(["bats", "rams"]);
   });
-  it.each(SPORT_IDS)("validates %s waiting selections and persists teams into snapshots and rematches", (sportId) => {
+  it.each(SPORT_IDS.filter((sportId) => sportId !== "snowball"))("validates %s waiting selections and persists teams into snapshots and rematches", (sportId) => {
     const m = new MatchAuthority("teams", false, sportId);
     const cp = m.session.capture(); cp.state.teamIds = ["rams", "foxes"]; m.session.restore(cp);
     m.join("a", "a"); m.join("b", "b");

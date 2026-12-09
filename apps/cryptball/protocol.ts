@@ -1,4 +1,4 @@
-import { validateTeamSelection } from "./sim/team-identities";
+import { isTeamId, validateTeamSelection, type TeamId } from "./sim/team-identities";
 import { pack, unpack } from "msgpackr";
 import type {
   CommandFrame,
@@ -7,16 +7,17 @@ import type {
   SportId,
 } from "./sim/contract";
 import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
-import { isSportId } from "./sim/sports-spec";
+import { isSportId, sportPlayerCount } from "./sim/sports-spec";
+import { isSnowballId, SNOWBALL_MAX_SHOTS } from "./sim/modes/snowball/spec";
 export { isSportId };
-// v18 carries Dodge fire-return state in v17 simulation checkpoints.
-export const PROTOCOL = 18;
+// v20 carries the individual Snowball match and lobby contracts.
+export const PROTOCOL = 20;
 export const FRIENDS_OBSERVER_CAP = 8;
 export function resolveSportId(value: unknown): SportId {
   if (value === undefined) return "cryptball";
   if (!isSportId(value))
     throw Error(
-      "Unknown sport. Choose Cryptball, Cryptkick, Rift Volley, Cryptcheck · Hockey, Crypt Dodge, or Crypt Guardian.",
+      "Unknown sport. Choose Cryptball, Cryptkick, Rift Volley, Cryptcheck · Hockey, Crypt Dodge, Crypt Guardian, or Snowball.",
     );
   return value;
 }
@@ -24,6 +25,11 @@ import { BUILD } from "./build-identity";
 export { BUILD };
 export const TICK_MS = 1000 / 60;
 export const MAX_PACKET_BYTES = 16384;
+// A full roster adds controller state, held inputs, and concurrent events.
+// Leave room above measured rally sizes for the bounded receipt ledger.
+export const MAX_SNOWBALL_PACKET_BYTES = 24576;
+const snapshotBudget = (sportId: unknown) =>
+  sportId === "snowball" ? MAX_SNOWBALL_PACKET_BYTES : MAX_PACKET_BYTES;
 export const HISTORY_LIMIT = 128;
 export const NETWORK_LIMITS = Object.freeze({
   unsentEdges: 8,
@@ -127,6 +133,10 @@ export type RoomPhase =
   | "playing"
   | "results"
   | "closing";
+export const SNOWBALL_SKINS = ["knight", "keeper", "groundskeeper"] as const;
+export type SnowballSkin = (typeof SNOWBALL_SKINS)[number];
+export const isSnowballSkin = (value: unknown): value is SnowballSkin =>
+  SNOWBALL_SKINS.some(skin => skin === value);
 export interface Seat {
   id: string;
   name: string;
@@ -137,6 +147,8 @@ export interface Seat {
   ready: boolean;
   active: boolean;
   generation: number;
+  avatarColor?: TeamId;
+  skin?: SnowballSkin;
 }
 export interface Observer {
   id: string;
@@ -146,6 +158,8 @@ export interface Observer {
   queued: boolean;
 }
 export interface Lobby {
+  fillBots?: boolean;
+  botFillOwner?: string;
   returning?: string[];
   resultsTicksRemaining?: number;
   friends?: boolean;
@@ -172,6 +186,33 @@ export interface InputPacket {
   revision: number;
   command: CommandFrame;
 }
+const isRosterPlayer = (value: unknown, sportId: SportId): value is string =>
+  typeof value === "string" &&
+  /^player-(0|[1-9][0-9]*)$/.test(value) &&
+  Number(value.slice(7)) < sportPlayerCount(sportId);
+
+export function validSnowballSeats(lobby: Lobby): boolean {
+  if (lobby.sportId !== "snowball") return true;
+  const seats = lobby.seats;
+  return !lobby.shuffle && typeof lobby.fillBots === "boolean" &&
+    lobby.capacity === sportPlayerCount(lobby.sportId) &&
+    Array.isArray(seats) &&
+    seats.length <= lobby.capacity &&
+    seats.every((seat) =>
+      !!seat &&
+      typeof seat.id === "string" && seat.id.length > 0 &&
+      typeof seat.name === "string" && seat.name.length <= 24 &&
+      seat.role === "field" &&
+      [seat.connected, seat.ready, seat.active].every((flag) => typeof flag === "boolean") &&
+      Number.isSafeInteger(seat.generation) && seat.generation >= 1 &&
+      isRosterPlayer(seat.playerId, lobby.sportId) &&
+      seat.team === 0 &&
+      (seat.avatarColor === undefined || isTeamId(seat.avatarColor)) && isSnowballSkin(seat.skin),
+    ) &&
+    (lobby.botFillOwner === undefined || seats.some(seat => seat.id === lobby.botFillOwner && seat.connected)) &&
+    new Set(seats.map((seat) => seat.id)).size === seats.length &&
+    new Set(seats.map((seat) => seat.playerId)).size === seats.length;
+}
 export interface Snapshot {
   observer?: boolean;
   snapshotSeq: number;
@@ -197,14 +238,16 @@ export interface Snapshot {
 }
 export function encodeSnapshot(snapshot: Snapshot): Uint8Array {
   const bytes = pack(snapshot);
-  if (bytes.byteLength > MAX_PACKET_BYTES)
+  if (bytes.byteLength > snapshotBudget(snapshot.sportId))
     throw Error("Checkpoint exceeds wire budget");
   return bytes;
 }
 export function decodeSnapshot(bytes: Uint8Array): Snapshot {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_PACKET_BYTES)
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_SNOWBALL_PACKET_BYTES)
     throw Error("Invalid checkpoint size");
   const s = unpack(bytes) as Snapshot;
+  if (bytes.byteLength > snapshotBudget(s?.sportId))
+    throw Error("Invalid checkpoint size");
   if (
     !s ||
     (s.observer !== undefined && typeof s.observer !== "boolean") ||
@@ -286,7 +329,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
     !Array.isArray(s.events) ||
     s.events.some(
       (e) =>
-        e.origin !== undefined &&
+        !e || e.origin !== undefined &&
         (!e.origin ||
           ![
             e.origin.epoch,
@@ -302,6 +345,27 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
   )
     throw Error("Invalid checkpoint envelope");
   validateTeamSelection(s.checkpoint.state.teamIds);
+  if (s.sportId === "snowball") {
+    const { controllers, snowball } = s.checkpoint.state;
+    if (!snowball || !Array.isArray(snowball.activeIds) || snowball.activeIds.length < 2 ||
+        snowball.activeIds.length > sportPlayerCount(s.sportId) || !snowball.activeIds.every(isSnowballId) ||
+        new Set(snowball.activeIds).size !== snowball.activeIds.length ||
+        !Array.isArray(snowball.shots) || snowball.shots.length > SNOWBALL_MAX_SHOTS ||
+        snowball.shots.some(shot => !shot || !snowball.activeIds.includes(shot.ownerId)))
+      throw Error("Invalid Snowball roster or projectiles");
+    if (
+      !Array.isArray(controllers) ||
+      controllers.length > sportPlayerCount(s.sportId) ||
+      !s.remote || typeof s.remote !== "object" || Array.isArray(s.remote) ||
+      Object.entries(s.remote).some(([id, command]) =>
+        !controllers.some((controller) => controller?.id === id) ||
+        !validCommand(command, s.sportId) ||
+        Object.keys(command).some((key) => ![
+          "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "duckHeld", "cancel",
+        ].includes(key)),
+      )
+    ) throw Error("Invalid Snowball remote input");
+  }
   return s;
 }
 const FLAGS = [
@@ -317,25 +381,35 @@ const FLAGS = [
   "cancel",
   "slide",
   "check",
+  "duckHeld",
 ] as const;
-export function validateInput(value: unknown): InputPacket | null {
+export function validateInput(value: unknown, sportId: SportId = "cryptball"): InputPacket | null {
   if (!value || typeof value !== "object") return null;
   const p = value as InputPacket;
   if (
     ![p.epoch, p.generation, p.seq, p.tick, p.revision].every(
       (n) => Number.isSafeInteger(n) && n >= 0,
-    ) ||
-    !p.command ||
-    typeof p.command !== "object"
+    ) || !validCommand(p.command, sportId)
   )
     return null;
-  const c = p.command;
+  return {
+    epoch: p.epoch,
+    generation: p.generation,
+    seq: p.seq,
+    tick: p.tick,
+    revision: p.revision,
+    command: { ...p.command },
+  };
+}
+function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const c = value as CommandFrame;
   if (
-    c.switchTarget !== undefined &&
-    (typeof c.switchTarget !== "string" ||
-      !/^player-[0-5]$/.test(c.switchTarget))
+    (sportId === "snowball" && [c.switchTarget, c.switch, c.pass, c.passHeld, c.slide, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
+    (c.duckHeld !== undefined && sportId !== "snowball") ||
+    (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )
-    return null;
+    return false;
   if (
     (c.moveX !== undefined &&
       (!Number.isFinite(c.moveX) ||
@@ -348,23 +422,12 @@ export function validateInput(value: unknown): InputPacket | null {
     (c.aim !== undefined &&
       (!Number.isInteger(c.aim) || c.aim < 0 || c.aim > 255))
   )
-    return null;
+    return false;
   for (const k of FLAGS)
-    if (c[k] !== undefined && typeof c[k] !== "boolean") return null;
-  if (
-    Object.keys(c).some(
-      (k) => !["moveX", "moveY", "aim", "switchTarget", ...FLAGS].includes(k),
-    )
-  )
-    return null;
-  return {
-    epoch: p.epoch,
-    generation: p.generation,
-    seq: p.seq,
-    tick: p.tick,
-    revision: p.revision,
-    command: { ...c },
-  };
+    if (c[k] !== undefined && typeof c[k] !== "boolean") return false;
+  return Object.keys(c).every(
+    (k) => ["moveX", "moveY", "aim", "switchTarget", ...FLAGS].includes(k),
+  );
 }
 export function heldCommand(
   c: CommandFrame,
@@ -379,7 +442,8 @@ export function heldCommand(
     ...(sportId === "crypt-guardian" && c.passHeld !== undefined
       ? { passHeld: c.passHeld }
       : {}),
-    ...(!["cryptcheck", "crypt-dodge", "crypt-guardian"].includes(sportId) && c.slide !== undefined
+    ...(sportId === "snowball" && c.duckHeld !== undefined ? { duckHeld: c.duckHeld } : {}),
+    ...(!["cryptcheck", "crypt-dodge", "crypt-guardian", "snowball"].includes(sportId) && c.slide !== undefined
       ? { slide: c.slide }
       : {}),
   };

@@ -11,6 +11,10 @@ export function ballVisual(sport: SportId, travel: number, tick: number, contact
     groundLift: 0, locatorRadius: radius + 2, trailRadius: 1,
     shadowScale: radius / 7,
   };
+  if (profile.ball === "snowball") return {
+    radius, frame: reducedMotion || Math.floor(travel / 4) % 2 === 0 ? "winter.snowball" : "winter.snowball-2",
+    groundLift: 0, locatorRadius: radius + 1, trailRadius: 2, shadowScale: radius / 7,
+  };
   if (profile.ball === "dodge") {
     const age = contact ? tick - contact.tick : 99;
     return { radius, frame: `new.object.${!reducedMotion && age >= 0 && age < 8 ? age < 3 ? "ball-squash" : "ball-stretch" : reducedMotion || Math.floor(travel / 4) % 2 === 0 ? "ball-a" : "ball-b"}`, groundLift: 0, locatorRadius: radius + 1, trailRadius: 1.5, shadowScale: radius / 7 };

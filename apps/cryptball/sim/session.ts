@@ -7,7 +7,7 @@ import {
   type TeamSelection,
 } from "./team-identities";
 export { COURT, ROSTER, TUNING, SPEC_VERSION } from "./spec";
-import { ROSTER, matchConfig, type MatchConfig } from "./spec";
+import { matchConfig, type MatchConfig } from "./spec";
 import { CHECKPOINT_VERSION } from "./contract";
 import { validateCheckpoint } from "./checkpoint";
 import { DeterministicRandom } from "@onepage/game-simulation/random";
@@ -41,11 +41,17 @@ import { aiCommands } from "./team-ai";
 import { resetSport, stepSport, advanceSportPhase } from "./sports";
 import { configureGuardianPractice } from "./modes/crypt-guardian/index";
 import type { GuardianWeapon } from "./modes/crypt-guardian/types";
-import { isSportId, isCooperativeSport, sportHasSpecials, supportsPassControlTransfer } from "./sports-spec";
+import { isSportId, isCooperativeSport, sportHasSpecials, sportPlayerCount, supportsPassControlTransfer, usesDodgeRules } from "./sports-spec";
+import { clearSnowballInput, isSnowballId } from "./modes/snowball";
+export * from "./modes/snowball/spec";
+export type * from "./modes/snowball/types";
 import type { SportId } from "./contract";
 export {
   SPORTS,
   SPORT_IDS,
+  sportPlayerCount,
+  sportTeamSize,
+  usesDodgeRules,
   VOLLEY_RULES,
   isSportId,
   isCooperativeSport,
@@ -55,7 +61,8 @@ export {
 } from "./sports-spec";
 export type * from "./contract";
 function eligibleAthlete(s: State, id: string): boolean {
-  if (s.sportId === "crypt-dodge") return !!s.dodge?.athletes[id]?.lives;
+  if (s.sportId === "snowball") return !!s.snowball?.athletes[id]?.health;
+  if (usesDodgeRules(s.sportId)) return !!s.dodge?.athletes[id]?.lives;
   if (s.sportId === "crypt-guardian")
     return s.guardian?.athletes[id]?.status === "active";
   return true;
@@ -66,9 +73,17 @@ export function createInitialState(
   sportId: SportId = "cryptball",
   teamIds: TeamSelection = DEFAULT_TEAM_IDS,
   seed?: number,
+  snowballActiveIds?: string[],
 ): State {
   if (!isSportId(sportId)) throw Error("Invalid sport");
   validateTeamSelection(teamIds);
+  if (snowballActiveIds !== undefined && (sportId !== "snowball" ||
+    !Array.isArray(snowballActiveIds) || snowballActiveIds.length < 2 ||
+    snowballActiveIds.length > 8 || !Array.from(snowballActiveIds).every(isSnowballId) ||
+    new Set(snowballActiveIds).size !== snowballActiveIds.length))
+    throw Error("Invalid Snowball roster");
+  const roster = snowballActiveIds ? [...snowballActiveIds].sort() :
+    Array.from({ length: sportPlayerCount(sportId) }, (_, i) => `player-${i}`);
   const s: State = {
     specials: [
       { cooldownTicks: 720, rechargeTicks: 720, active: null },
@@ -81,6 +96,7 @@ export function createInitialState(
     volley: null,
     hockey: null,
     dodge: null,
+    snowball: null,
     guardian: null,
     config: matchConfig(config),
     tick: 0,
@@ -90,9 +106,9 @@ export function createInitialState(
       {
         id: "local",
         team: 0,
-        playerId: "player-0",
+        playerId: roster[0],
         active: true,
-        canSwitch: true,
+        canSwitch: sportId !== "snowball",
         pendingSwitch: null,
         switchReady: 0,
         revision: 0,
@@ -109,10 +125,8 @@ export function createInitialState(
     remainingTicks: RULES.regulationTicks,
     overtime: false,
     score: [0, 0],
-    controlledId: "player-0",
-    players: Array.from({ length: sportId === "crypt-guardian" ? 2 : ROSTER.playerCount }, (_, i) =>
-      makePlayer(i),
-    ),
+    controlledId: roster[0],
+    players: roster.map((id) => makePlayer(Number(id.slice(7)), sportId)),
     ball: {
       z: 0,
       vz: 0,
@@ -149,9 +163,10 @@ export function createInitialState(
   if (sportId !== "cryptball") resetSport(s, null, seed);
   if (
     mode === "practice" &&
+    sportId !== "snowball" &&
     sportId !== "rift-volley" &&
     sportId !== "cryptcheck" &&
-    sportId !== "crypt-dodge" &&
+    !usesDodgeRules(sportId) &&
     sportId !== "crypt-guardian"
   ) {
     s.players[0].x = -24 * 256;
@@ -193,19 +208,21 @@ export function stepState(
     "slide",
     "guard",
     "check",
+    "duckHeld",
   ];
   for (const frame of Object.values(frames)) {
     if (
       !frame ||
       typeof frame !== "object" ||
       Array.isArray(frame) ||
+      (frame.duckHeld !== undefined && s.sportId !== "snowball") ||
       Object.keys(frame).some((key) => !allowed.includes(key))
     )
       throw Error("Invalid command");
     if (
       frame.switchTarget !== undefined &&
       (typeof frame.switchTarget !== "string" ||
-        !/^player-[0-5]$/.test(frame.switchTarget))
+        !s.players.some((p) => p.id === frame.switchTarget))
     )
       throw Error("Invalid switch target");
     if (
@@ -267,9 +284,9 @@ export function stepState(
         s.hockey!.skaters[old.id].check || s.hockey!.skaters[old.id].downTicks
       );
     const committedDodge =
-      s.sportId === "crypt-dodge" && !!(old.slideTicks || old.slideRecovery);
+      usesDodgeRules(s.sportId) && !!(old.slideTicks || old.slideRecovery);
     if (frame.cancel) {
-      if (!committedHockey && !committedDodge) {
+      if (!committedHockey && !committedDodge && s.sportId !== "snowball") {
         old.charging = false;
         old.chargeTicks = 0;
         old.buffer = null;
@@ -327,7 +344,7 @@ export function stepState(
     }
     humanCommands.set(controller.playerId, frame);
   }
-  s.controlledId = s.controllers[0]?.playerId ?? "player-0";
+  s.controlledId = s.controllers[0]?.playerId ?? s.players[0].id;
   if (s.phase !== "play") {
     if (s.sportId === "cryptball") advancePhase(s);
     else advanceSportPhase(s, rng);
@@ -411,6 +428,7 @@ export function createCryptballSession(
     mode?: "match" | "practice";
     seed?: number;
     config?: Partial<Omit<MatchConfig, "version">>;
+    snowballActiveIds?: string[];
     guardianPractice?: { weapon?: GuardianWeapon; immortal?: boolean };
   } = {},
 ): CryptballSession {
@@ -420,6 +438,7 @@ export function createCryptballSession(
     options.sportId,
     options.teamIds,
     options.seed,
+    options.snowballActiveIds,
   );
   if (options.guardianPractice)
     configureGuardianPractice(state, options.guardianPractice);
@@ -453,10 +472,18 @@ export function createCryptballSession(
           !state.players.some((q) => q.id === p.playerId && q.team === p.team)
         )
           throw Error("Invalid participant ownership");
+      if (state.sportId === "snowball") {
+        for (const player of state.players) {
+          const previous = state.controllers.find((c) => c.playerId === player.id && c.active)?.id;
+          const incoming = participants.find((c) => c.playerId === player.id && c.active !== false)?.id;
+          if (previous !== incoming) clearSnowballInput(state, player);
+        }
+      }
       state.controllers = participants.map((p) => ({
         ...p,
         active: p.active ?? true,
         canSwitch:
+          state.sportId !== "snowball" &&
           state.players.find((q) => q.id === p.playerId)?.role !== "keeper" &&
           (isCooperativeSport(state.sportId) ||
             participants.filter((q) => q.team === p.team).length === 1),
@@ -467,7 +494,7 @@ export function createCryptballSession(
       state.participantStats = Object.fromEntries(
         participants.map((p) => [p.id, { shots: 0, goals: 0, passes: 0 }]),
       );
-      state.controlledId = participants[0]?.playerId ?? "player-0";
+      state.controlledId = participants[0]?.playerId ?? state.players[0].id;
     },
     setParticipantActive(id, active) {
       const controller = state.controllers.find((p) => p.id === id);
@@ -480,9 +507,13 @@ export function createCryptballSession(
         p.charging = false;
         p.chargeTicks = 0;
         p.buffer = null;
-        if (state.sportId !== "cryptcheck" || p.slideTicks)
-          p.slideRecovery = state.sportId === "cryptcheck" ? 12 : 15;
-        p.slideTicks = 0;
+        if (state.sportId === "snowball") {
+          clearSnowballInput(state, p);
+        } else {
+          if (state.sportId !== "cryptcheck" || p.slideTicks)
+            p.slideRecovery = state.sportId === "cryptcheck" ? 12 : 15;
+          p.slideTicks = 0;
+        }
       }
     },
     sampleBallPose() {

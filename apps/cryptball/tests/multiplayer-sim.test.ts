@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   createCryptballSession,
   SPORT_IDS,
+  sportTeamSize,
+  type SportId,
   createInitialState,
   stepState,
 } from "../sim/session";
@@ -20,6 +22,11 @@ const participants = [
   { id: "a", team: 0 as const, playerId: "player-0" },
   { id: "b", team: 1 as const, playerId: "player-2" },
 ];
+function participantsForSport(sportId: SportId) {
+  if (sportId === "snowball") return [participants[0], { id: "b", team: 0 as const, playerId: "player-7" }];
+  if (sportId === "crypt-guardian") return [participants[0], { id: "b", team: 0 as const, playerId: "player-1" }];
+  return [participants[0], { ...participants[1], playerId: `player-${sportTeamSize(sportId)}` }];
+}
 const random = () =>
   new DeterministicRandom([{ owner: "cryptball", name: "ai", seed: 42 }]);
 function fixture() {
@@ -88,7 +95,7 @@ describe("multiplayer simulation", () => {
   });
   it.each(SPORT_IDS)("%s restores active charge, buffers, AI and RNG for identical continuation", (sportId) => {
     const session = createCryptballSession({ sportId, seed: 42 });
-    session.setParticipants(sportId === "crypt-guardian" ? [participants[0], {id:"b",team:0,playerId:"player-1"}] : participants);
+    session.setParticipants(participantsForSport(sportId));
     for (let t = 0; t < 78; t++)
       session.stepParticipants({
         a: { strikePressed: t === 65, strikeHeld: t >= 65, moveX: 1 },
@@ -112,7 +119,7 @@ describe("multiplayer simulation", () => {
   it.each(SPORT_IDS)("%s adopts an authoritative seed and continues identical RNG draws", (sportId) => {
     const authority = createCryptballSession({ sportId, seed: 7 }),
       replica = createCryptballSession({ seed: 99 });
-    authority.setParticipants(sportId === "crypt-guardian" ? [participants[0], {id:"b",team:0,playerId:"player-1"}] : participants);
+    authority.setParticipants(participantsForSport(sportId));
     for (let tick = 0; tick < 140; tick++)
       authority.stepParticipants({ a: { moveX: 1 }, b: { moveY: -1 } });
     replica.restore(authority.capture());

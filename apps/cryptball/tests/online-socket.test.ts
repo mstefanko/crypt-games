@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { Client, type Room } from "@colyseus/sdk";
 import { SPORT_IDS } from "../sim/session";
 import type { Lobby, Snapshot } from "../protocol";
+import { TEAM_IDS } from "../sim/team-identities";
 let BUILD: string,
   PROTOCOL: number,
   decodeSnapshot: (typeof import("../protocol"))["decodeSnapshot"];
@@ -325,24 +326,51 @@ describe("real Colyseus sockets", () => {
       ).status,
     ).toBe(403);
   });
-  it("fills four private field seats and reconnects without changing ownership", async () => {
+  it.each([["cryptball", 4], ["snowball", 8]] as const)("fills the %s private room with %i real players and reconnects without changing ownership", async (sportId, capacity) => {
     const options = { build: BUILD, protocol: PROTOCOL };
     const first = track(
       await new Client(endpoint).create("cryptball", {
         ...options,
-        private: true,
+        private: true, sportId,
       }),
     );
     const peers = [first];
-    for (let i = 1; i < 4; i++)
+    for (let i = 1; i < capacity; i++)
       peers.push(
         track(await new Client(endpoint).joinById(first.room.roomId, options)),
       );
+    const returning = peers[capacity - 1];
+    if (sportId === "snowball") {
+      returning.room.send("avatar", { teamId: TEAM_IDS[0] });
+      await until(() => first.lobby?.seats.find(seat =>
+        seat.id === returning.room.sessionId)?.avatarColor === TEAM_IDS[0]);
+    }
     for (const peer of peers) peer.room.send("ready");
     await until(() => first.lobby?.phase === "playing", 10000);
-    expect(first.lobby!.capacity).toBe(4);
-    expect(first.snapshot!.checkpoint.state.players).toHaveLength(4);
-    const returning = peers[2];
+    expect(first.lobby!.capacity).toBe(capacity);
+    expect(first.snapshot!.checkpoint.state.players).toHaveLength(capacity);
+    await until(() => peers.every(peer => peer.snapshot?.phase === "playing"));
+    const ids = first.lobby!.seats.map(seat => seat.playerId);
+    expect(new Set(ids).size).toBe(capacity);
+    expect(first.lobby!.seats.filter(seat => seat.team === 0)).toHaveLength(sportId === "snowball" ? capacity : capacity / 2);
+    await expect(new Client(endpoint).joinById(first.room.roomId, options)).rejects.toThrow();
+    if (sportId === "snowball") {
+      for (const [index, peer] of peers.entries()) {
+        const snapshot = peer.snapshot!;
+        const controller = snapshot.checkpoint.state.controllers.find(c => c.id === peer.room.sessionId)!;
+        peer.room.send("input", {
+          epoch: snapshot.epoch,
+          generation: snapshot.generation,
+          revision: controller.revision,
+          seq: 1,
+          tick: snapshot.tick + 12,
+          command: { duckHeld: true, aim: index * 16 },
+        });
+      }
+      await until(() => peers.every(peer => peer.snapshot?.terminalSeq === 1));
+      expect(peers.every(peer => peer.snapshot!.feedback.rejections === 0)).toBe(true);
+    }
+    const originalPlayer = first.lobby!.seats.find(seat => seat.id === returning.room.sessionId)!.playerId;
     expect(
       first.lobby!.seats.find((s) => s.id === returning.room.sessionId)?.role,
     ).toBe("field");
@@ -354,11 +382,13 @@ describe("real Colyseus sockets", () => {
       returning.snapshot!.checkpoint.state.controllers.find(
         (c) => c.id === returning.room.sessionId,
       )?.playerId,
-    ).toBe("player-1");
+    ).toBe(originalPlayer);
     expect(
       returning.lobby!.seats.find((s) => s.id === returning.room.sessionId)
         ?.role,
     ).toBe("field");
+    if (sportId === "snowball")
+      expect(returning.lobby!.seats.find(s => s.id === returning.room.sessionId)?.avatarColor).toBe(TEAM_IDS[0]);
     returning.room.send("resume");
   }, 18000);
   it.skipIf(globalThis.process.env.CRYPTBALL_FULL_SOCKET !== "1")(

@@ -12,7 +12,7 @@ for(const [mode,label] of [['crypt-dodge','Crypt Dodge'],['crypt-guardian','Cryp
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`/games/cryptball/?sport=${mode}`);
   await expect(page.getByRole('heading',{name:'CRYPT GAMES',level:1,exact:true})).toBeVisible();
-  await expect(page.locator('.sport-selector button')).toHaveCount(7);
+  await expect(page.locator('.sport-selector button')).toHaveCount(8);
   await expect(page.locator('.title-menu > p')).toHaveCount(0);
   if(mode==='crypt-guardian')await expect(page.locator('#opponent-team')).toHaveCount(0);
   await page.getByRole('button',{name:'Single player',exact:true}).click();await active(page);
@@ -80,4 +80,25 @@ for(const mode of ['crypt-dodge','crypt-guardian'] as const)test(`${mode} moveme
   expect(Number(await canvas.getAttribute('data-controlled-run-phase'))).toBeGreaterThan(before);
   await expect(canvas).toHaveAttribute('data-rendered-balls','2');
   await page.waitForTimeout(2500);await screenshot(page,`${mode}-midcombat`);
+});
+
+test('Snowball contestants gather a fresh ball and throw it with a second press', async ({ page }, info) => {
+  await page.goto('/games/cryptball/?sport=snowball');
+  await page.getByRole('button', { name: 'Single player', exact: true }).click();
+  await page.getByLabel('Character', { exact: true }).selectOption('groundskeeper');
+  await page.getByRole('button', { name: 'Begin', exact: true }).click();
+  await active(page);
+  const game = page.locator('#game');
+  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-players', '8');
+  await page.keyboard.down('j');
+  await expect(game).toHaveAttribute('data-controlled-action', 'charge');
+  await page.keyboard.up('j');
+  await expect(game).toHaveAttribute('data-controlled-action', 'empty');
+  await page.keyboard.down('j');
+  await expect(game).toHaveAttribute('data-controlled-action', 'gather');
+  await page.screenshot({ path: info.outputPath('gather.png') });
+  await expect(game).toHaveAttribute('data-controlled-action', 'ready');
+  await page.keyboard.up('j');
+  await expect(game).toHaveAttribute('data-controlled-action', 'ready');
+  await page.screenshot({ path: info.outputPath('yard.png') });
 });

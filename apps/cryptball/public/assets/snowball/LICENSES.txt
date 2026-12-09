@@ -1,0 +1,9 @@
+The cabin, pine trees, hills, ground, fence, drift, fort, woodpile, compact snowballs and splats come from the winter-yard artwork in MotionMD, prototype/winter-cabin-yard-clean at 409c6c40c2bd6618bce1fe1577802182cca7c20d. The prop rectangles are from that revision's winter_yard/atlas.json. The runtime contains only selected frames.
+
+Duck, windup and release sheets and menu-v2/snowball.png were generated for this sport using OpenAI ImageGen. The duck and windup sheets use the Crypt Dodge athlete.SE.carry frame as character reference. scripts/game-assets/import-snowball.py extracts eight directions and applies the six existing Crypt material palettes. Held snowballs attach to the sampled hand. The release sheet uses the windup sheet as its reference. These sheets also document the original team-mode artwork.
+
+The eight-row keeper-actions, groundskeeper-actions and knight-actions sheets were generated with OpenAI ImageGen using art-src/athlete-sample-3x.png for the Crypt Games perspective, scale and palette. North-actions was generated from those three sheets for the straight rear views. Their action rows are idle, two strides, scoop, rise, windup, release and down. Left facings reflect the right-facing source. The atlas reuses these frames across actions and material variants.
+
+The low shrub was generated from the prototype pine and fence sprite references. The free-for-all menu illustration was generated from the original Snowball menu art and the two new character sheets.
+
+The three defense sheets were generated from the corresponding action sheets for dedicated duck, flinch, throw follow-through and carry poses in five directions. Three mirrored directions complete the set.

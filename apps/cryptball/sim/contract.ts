@@ -6,6 +6,7 @@ export type SportId =
   | "rift-volley"
   | "cryptcheck"
   | "crypt-dodge"
+  | "snowball"
   | "crypt-guardian";
 export interface HockeySkaterState {
   carryHeading: number;
@@ -85,6 +86,7 @@ export interface CommandFrame {
   switchTarget?: string;
   cancel?: boolean;
   slide?: boolean;
+  duckHeld?: boolean;
   guard?: boolean; // Legacy input alias.
   check?: boolean;
 }
@@ -200,6 +202,7 @@ export interface Observation {
   possessionId: string | null;
   volley: VolleyState | null;
   hockey: HockeyState | null;
+  snowball: import("./modes/snowball/types").SnowballState | null;
   dodge: import("./modes/crypt-dodge/index").CryptDodgeState | null;
   guardian: import("./modes/crypt-guardian/index").CryptGuardianState | null;
   tick: number;
@@ -230,7 +233,7 @@ export interface Controller extends Participant {
   switchReady: number;
   revision: number;
 }
-export const CHECKPOINT_VERSION = 17;
+export const CHECKPOINT_VERSION = 18;
 export interface Checkpoint {
   version: typeof CHECKPOINT_VERSION;
   state: State;

@@ -1,20 +1,22 @@
-import type { Player, Observation, CryptballEvent } from "./contract";
+import type { Player, Observation, CryptballEvent, SportId } from "./contract";
 import { TUNING } from "../sim/spec";
 import { projectCourt } from "./projection";
 import { HOCKEY } from "../sim/modes/cryptcheck/spec";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 const headings = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"];
 /** Source camera directions are selected from screen facing, never raw world axes. */
-export function spriteHeading(heading: number): string {
+export function spriteHeading(heading: number, sport?: SportId): string {
   const a = (heading * Math.PI) / 128,
-    p = projectCourt(Math.cos(a), Math.sin(a)),
-    o = projectCourt(0, 0);
+    p = projectCourt(Math.cos(a), Math.sin(a), sport),
+    o = projectCourt(0, 0, sport);
   return headings[
     (Math.round((Math.atan2(p.y - o.y, p.x - o.x) * 4) / Math.PI) + 8) % 8
   ];
 }
 /** The rendered stick follows the physical carry pocket and committed contacts. */
 export function athleteHeading(p: Player, s: Observation): number {
+  const winter = s.snowball?.athletes[p.id];
+  if (winter && winter.phase === "throw") return winter.heading;
   const dodger = s.sportId === "crypt-dodge" ? s.dodge?.athletes[p.id] : undefined;
   if (dodger?.lives && dodger.downUntil > s.tick) return dodger.downHeading;
   const prepared = s.dodge?.athletes[p.id]?.pendingThrow;
@@ -39,6 +41,7 @@ export function athleteAnimation(
   contact?: CryptballEvent,
 ): { clip: string; phase: number; instance: string; lift?: number } {
   switch (s.sportId) {
+    case "snowball": return snowballAnimation(p, s, contact);
     case "crypt-dodge": return dodgeAnimation(p, s, contact);
     case "crypt-guardian": return dodgeAnimation(p, s, contact);
     case "cryptcheck": return hockeyAnimation(p, s, contact);
@@ -239,4 +242,27 @@ function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
   else if (s.dodge?.balls.some(ball => !ball.retired && ball.mode.holderId === p.id) || s.guardian?.orbs.some(orb=>orb.possessionId===p.id)) { clip = "carry"; instance = "dodge:carry"; }
   else if (p.dashTicks || Math.hypot(p.vx, p.vy) > 256) { clip = "run"; phase = p.distance / (256 * 48) % 1; instance = "dodge:run"; }
   return { clip, phase, instance, lift: 0 };
+}
+
+function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
+  const a = s.snowball?.athletes[p.id];
+  const pose = (clip: string, phase = 0, start = 0) => ({ clip, phase, instance: `snowball:${clip}:${start}` });
+  if (!a) return pose("idle");
+  if (a.eliminatedTick !== null) {
+    const age = s.tick - a.eliminatedTick;
+    return age < 6 ? pose("knockdown-fall", age / 6, a.eliminatedTick) : pose("knockdown");
+  }
+  if (p.staggerTicks > 0) return pose("hit-recoil");
+  if (a.phase === "throw") return pose("throw-windup", 0, a.actionStart);
+  const release = contact?.type === "snowball-throw" ? Number(contact.presentationTick ?? contact.tick) : -Infinity;
+  const sinceRelease = s.tick - release;
+  if (sinceRelease >= 0 && sinceRelease < 10 && a.phase === "empty")
+    return sinceRelease < 3 ? pose("throw-release", 0, release) : pose("throw-follow", (sinceRelease - 3) / 7, release);
+  if (a.phase === "gather") return pose("gather", Math.min(1, (s.tick - a.actionStart) / Math.max(1, a.actionEnd - a.actionStart)), a.actionStart);
+  if (a.ducking) return pose("duck", 1);
+  if (a.phase === "charge") return pose("throw-windup", 0, a.actionStart);
+  if (p.dashTicks > 0) return pose("dash", p.distance / 8192 % 1);
+  const moving = Math.hypot(p.vx, p.vy) > 256;
+  return pose(moving ? a.phase === "ready" ? "carry-run" : "run" : a.phase === "ready" ? "carry" : "idle",
+    moving ? p.distance / (256 * 48) % 1 : 0);
 }

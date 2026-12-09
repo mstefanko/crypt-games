@@ -1,0 +1,61 @@
+import type { CommandFrame, Player, State } from "../../contract";
+import { aimHeading, FIXED as F, length, normalized } from "../../rules";
+import { coverTime, routeSnowball } from "./geometry";
+import { SNOWBALL_CLOCK_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOW_HALF_WIDTH, SNOW_COVER } from "./spec";
+
+export function snowballBot(s: State, p: Player): CommandFrame {
+  const snow = s.snowball!;
+  const a = snow.athletes[p.id];
+  const rank = snow.tieOrder.indexOf(p.id);
+  let target = s.players.find((q) => q.id === a.targetId && snow.athletes[q.id].health);
+  if (!target || s.tick >= a.retargetTick) {
+    const candidates = s.players.filter((q) => q !== p && snow.athletes[q.id].health);
+    const cost = (q: Player) => length(q.x - p.x, q.y - p.y) +
+      ((snow.tieOrder.indexOf(q.id) * (rank * 2 + 1) + rank * 3) % 9) * 14 * F;
+    target = candidates.sort((q, r) => cost(q) - cost(r))[0];
+    a.targetId = target?.id ?? null;
+    a.retargetTick = s.tick + 95 + rank * 7;
+  }
+  if (!target) return {};
+  if (a.phase === "gather" || a.phase === "throw") return {};
+  if (a.phase !== "charge" && a.primaryHeld) return { strikeReleased: true };
+  const delta = { x: target.x - p.x, y: target.y - p.y };
+  const distance = length(delta.x, delta.y);
+  const duckHeld = snow.athletes[target.id].ducking;
+  const height = duckHeld ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
+  const open = coverTime(p, delta, height) === Infinity;
+  const aim = aimHeading(delta.x, delta.y);
+  if (a.phase === "charge") {
+    if (!open || distance > 225 * F) return { cancel: true };
+    return s.tick - a.actionStart >= 4 + (rank % 4) * 4
+      ? { aim, duckHeld, strikeReleased: true }
+      : { aim, duckHeld, strikeHeld: true };
+  }
+  const elapsed = SNOWBALL_CLOCK_TICKS - snow.clock;
+  // Spread the opening volley and reposition while empty. In an eight-seat
+  // yard immediate perfect returns let several bots eliminate a new player
+  // before they can learn the gather gesture.
+  if (elapsed < 100 + rank * 5 || (a.phase === "empty" && s.tick - a.actionStart < 28 + rank * 3)) {
+    const nearest = SNOW_COVER.reduce((best, prop) =>
+      length(p.x - prop.x * F, p.y - prop.y * F) < length(p.x - best.x * F, p.y - best.y * F) ? prop : best);
+    const away = normalized(nearest.x * F - target.x, nearest.y * F - target.y);
+    const goal = {
+      x: Math.round((nearest.x + away.x * 29) * F),
+      y: Math.round(Math.max(9 - SNOW_HALF_WIDTH, Math.min(SNOW_HALF_WIDTH - 9, nearest.y + away.y * 29)) * F),
+    };
+    const waypoint = routeSnowball(p, goal);
+    const move = normalized(waypoint.x - p.x, waypoint.y - p.y);
+    return { moveX: move.x, moveY: move.y };
+  }
+  if (a.phase === "empty") {
+    if (distance > 32 * F || !open || s.tick > a.actionStart + 60)
+      return { strikePressed: true };
+    const away = normalized(-delta.x, -delta.y);
+    return { moveX: away.x, moveY: away.y, dash: distance < 21 * F };
+  }
+  if (open && distance < (132 + rank * 7) * F)
+    return { aim, duckHeld, strikePressed: true, strikeHeld: true };
+  const waypoint = routeSnowball(p, target);
+  const move = normalized(waypoint.x - p.x, waypoint.y - p.y);
+  return { moveX: move.x, moveY: move.y };
+}

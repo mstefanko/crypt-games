@@ -7,10 +7,12 @@ export const SPORT_ART_PROFILES = {
   "rift-volley": { athletes: "sports", floor: "sports.floor.volley", ball: "volley" },
   "crypt-dodge": { athletes: "dodge", floor: null, ball: "dodge" },
   "crypt-guardian": { athletes: "dodge", floor: null, ball: "orb" },
+  snowball: { athletes: "winter", floor: "winter.ground", ball: "snowball" },
   cryptcheck: { athletes: "hockey", floor: "hockey.floor", ball: "puck" },
-} as const satisfies Record<SportId, { athletes: "legacy" | "sports" | "hockey" | "dodge"; floor: string | null; ball: string }>;
+} as const satisfies Record<SportId, { athletes: "legacy" | "sports" | "hockey" | "dodge" | "winter"; floor: string | null; ball: string }>;
 
-export function athleteClipId(sport: SportId, team: string, archetype: string, clip: string, heading: string) {
+export function athleteClipId(sport: SportId, team: string, archetype: string, clip: string, heading: string, skin = "knight") {
+  if (sport === "snowball") return `winter.${skin}.${team}.${clip}.${heading}`;
   // Temporary victim poses share the authored body scale, palettes and pivot.
   // Both modes use the weapon-free poses while recovering.
   if (sport === "cryptcheck" || sport === "crypt-dodge") {

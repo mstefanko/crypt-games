@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { createCryptballSession, SPORT_IDS } from "../sim/session";
-import { MAX_PACKET_BYTES, encodeSnapshot, decodeSnapshot } from "../protocol";
+import { createCryptballSession, SPORT_IDS, usesDodgeRules } from "../sim/session";
+import { MAX_PACKET_BYTES, MAX_SNOWBALL_PACKET_BYTES, encodeSnapshot, decodeSnapshot } from "../protocol";
 import type { CommandFrame } from "../sim/contract";
 import { aimHeading } from "../sim/rules";
 
 describe("full regulation multiplayer authority", () => {
   for (const sportId of SPORT_IDS) {
-    for (const humans of (sportId === "crypt-guardian" ? [1, 2] : [2, 3, 4])) {
+    const humanCounts = sportId === "snowball" ? [2, 5, 8] : sportId === "crypt-guardian" ? [1, 2] : [2, 3, 4];
+    for (const humans of humanCounts) {
       it(`${sportId}: ${humans} humans play a complete seeded match with coherent replicas and bot ownership`, () => {
         const authority = new MatchAuthority(
           `full-${sportId}-${humans}`,
@@ -28,7 +29,7 @@ describe("full regulation multiplayer authority", () => {
           maximumBytes = 0;
         for (
           let tick = 0;
-          tick < (sportId === "rift-volley" || sportId === "crypt-dodge" ? 40000 : 11000) &&
+          tick < (sportId === "rift-volley" || usesDodgeRules(sportId) ? 40000 : 11000) &&
           authority.phase === "playing";
           tick++
         ) {
@@ -40,10 +41,25 @@ describe("full regulation multiplayer authority", () => {
             )!;
             const cycle = tick % 90;
             const athlete = checkpoint.state.players.find(p => p.id === controller.playerId)!;
-            const opponent = checkpoint.state.players.find(p => p.team !== athlete.team &&
-              (!checkpoint.state.dodge || checkpoint.state.dodge.athletes[p.id].lives > 0));
+            const snow = checkpoint.state.snowball;
+            if (snow && !snow.athletes[athlete.id].health) continue;
+            const opponents = checkpoint.state.players.filter(p => snow
+              ? p.id !== athlete.id && snow.athletes[p.id].health > 0
+              : p.team !== athlete.team && (!checkpoint.state.dodge || checkpoint.state.dodge.athletes[p.id].lives > 0));
+            const opponent = opponents[0];
             let dodgeCommand: CommandFrame = {};
-            if (sportId === "crypt-dodge") {
+            if (snow && opponent) {
+              const phase = snow.athletes[athlete.id].phase;
+              const dx = opponent.x - athlete.x, dy = opponent.y - athlete.y;
+              const approach = phase === "ready" && Math.hypot(dx, dy) > 100 * 256;
+              dodgeCommand = {
+                moveX: approach ? Math.sign(dx) : 0, moveY: approach ? Math.sign(dy) : 0,
+                aim: aimHeading(dx,dy),
+                strikePressed: !approach && (phase === "ready" || phase === "empty"),
+                strikeReleased: phase === "charge",
+              };
+            }
+            if (usesDodgeRules(sportId)) {
               const d = checkpoint.state.dodge!;
               const held = d.balls.find(b => !b.retired && b.mode.holderId === athlete.id);
               const reachable = d.balls.filter(b => !b.retired && !b.mode.holderId &&
@@ -73,7 +89,7 @@ describe("full regulation multiplayer authority", () => {
                 revision: controller.revision,
                 // Empty Dodge players retrieve a legal free ball before aiming
                 // at opponents; possession drives charge/release decisions.
-                command: sportId === "crypt-dodge" ? dodgeCommand : {
+                command: snow || usesDodgeRules(sportId) ? dodgeCommand : {
                   moveX: Math.floor(tick / 90 + i) % 2 ? -1 : 1,
                   moveY: Math.floor(tick / 120 + i) % 2 ? 1 : -1,
                   aim: (tick * 3 + i * 64) % 256,
@@ -109,13 +125,13 @@ describe("full regulation multiplayer authority", () => {
             ).toBe(humans);
             expect(
               decoded.checkpoint.state.controllers.filter((c) => c.active),
-            ).toHaveLength(humans);
+            ).toHaveLength(decoded.checkpoint.state.snowball ? Object.values(decoded.checkpoint.state.snowball.athletes).filter(a => a.health > 0).length : humans);
             samples++;
           }
         }
         expect(authority.phase).toBe("results");
-        expect(samples).toBeGreaterThan(["rift-volley", "crypt-dodge", "crypt-guardian"].includes(sportId) ? 2 : 40);
-        expect(maximumBytes).toBeLessThanOrEqual(MAX_PACKET_BYTES);
+        expect(samples).toBeGreaterThan(sportId === "snowball" ? 0 : sportId === "rift-volley" || sportId === "crypt-guardian" || usesDodgeRules(sportId) ? 2 : 40);
+        expect(maximumBytes).toBeLessThanOrEqual(sportId === "snowball" ? MAX_SNOWBALL_PACKET_BYTES : MAX_PACKET_BYTES);
         const final = authority.session.observe();
         if (sportId === "rift-volley") {
           const winning = Math.max(...final.score),
@@ -123,7 +139,11 @@ describe("full regulation multiplayer authority", () => {
           expect(
             winning >= 11 && (winning - losing >= 2 || winning === 15),
           ).toBe(true);
-        } else if (sportId === "crypt-dodge") {
+        } else if (sportId === "snowball") {
+          expect(final.players).toHaveLength(humans);
+          expect(final.snowball?.placements).toHaveLength(humans);
+          expect(final.snowball?.winnerId).toBe(final.snowball?.placements[0]?.playerId);
+        } else if (usesDodgeRules(sportId)) {
           expect(Math.max(...final.score)).toBe(2);
         } else if (sportId === "crypt-guardian") {
           expect(final.guardian).not.toBeNull();

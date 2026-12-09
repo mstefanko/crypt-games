@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createInitialState } from '../sim/session';
-import { createCryptballSession } from '../sim/session';
+import { createCryptballSession, createInitialState } from '../sim/session';
 import { musicIntent, musicObservation, transitionSting } from '../src/audio-music-policy';
 describe('confirmed music policy', () => {
   it('makes timed pressure depend on both time and close score', () => {
@@ -35,4 +34,22 @@ describe('confirmed music policy', () => {
     expect(transitionSting(before, musicObservation(ordinary), ordinary, null)).toBe(null);
     expect(transitionSting(before, musicObservation(ordinary), ordinary, 1)).toBe('defeat');
   });
+});
+
+it("warns about the Snowball clock and scores results by individual winner", () => {
+  const s = createCryptballSession({ sportId: 'snowball' }).observe();
+  s.phase = 'play';
+  const before = musicObservation(s);
+  s.tick++;
+  s.snowball!.clock = 600;
+  const warning = musicObservation(s);
+  expect(warning.intent.alert).toBe(true);
+  expect(transitionSting(before, warning, s, 0)).toBe('match-point');
+  s.tick++;
+  s.phase = 'results';
+  s.snowball!.winnerId = s.controlledId;
+  expect(transitionSting(warning, musicObservation(s), s, 0)).toBe('victory');
+  s.snowball!.winnerId = s.players.find(p => p.id !== s.controlledId)!.id;
+  expect(transitionSting(warning, musicObservation(s), s, 0)).toBe('defeat');
+  expect(transitionSting(warning, musicObservation(s), s, null)).toBeNull();
 });

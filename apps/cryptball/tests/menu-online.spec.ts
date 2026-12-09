@@ -42,7 +42,7 @@ test("a shared friends link admits named players, starts Dodge and lets a third 
       .getByRole("button", { name: "Play with friends", exact: true })
       .click();
     await identify(host, "Mike");
-    await expect(host.locator("#overlay .friends-sport")).toHaveCount(5);
+    await expect(host.locator("#overlay .friends-sport")).toHaveCount(6);
     await host
       .getByRole("button", { name: /Copy (group invite|lobby link)/i })
       .click();

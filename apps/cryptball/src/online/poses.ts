@@ -23,6 +23,9 @@ export type PoseFrame = {
   key: string;
   entities: Map<string, EntityPose>;
 };
+const snowballPoseId = (shot: { ownerId: string; sequence: number }) =>
+  `snowball:${shot.ownerId}:${shot.sequence}`;
+
 export const sceneKey = (s: Observation) =>
   JSON.stringify([
     s.sportId,
@@ -34,6 +37,8 @@ export const sceneKey = (s: Observation) =>
     s.dodge?.subphase,
     s.guardian?.stage,
     s.guardian?.outcome,
+    s.snowball?.activeIds,
+    s.snowball?.winnerId,
   ]);
 /** Stable transport IDs, plus lifecycle/contact markers. No simulation objects are retained. */
 export function extractPoses(s: Observation): PoseFrame {
@@ -67,6 +72,7 @@ export function extractPoses(s: Observation): PoseFrame {
       s.dodge?.athletes[p.id]?.lives === 0,
       (s.dodge?.athletes[p.id]?.downUntil ?? 0) > s.tick,
       s.guardian?.athletes[p.id]?.status,
+      s.snowball?.athletes[p.id]?.eliminatedTick,
     ]);
   const ball = (
     id: string,
@@ -88,7 +94,10 @@ export function extractPoses(s: Observation): PoseFrame {
       ],
       owner,
     );
-  if (s.dodge)
+  if (s.snowball) {
+    for (const shot of s.snowball.shots)
+      add(snowballPoseId(shot), { ...shot, vx: shot.vx * 60, vy: shot.vy * 60 }, [shot.spawnTick]);
+  } else if (s.dodge)
     for (const b of s.dodge.balls)
       ball(
         `ball:${b.id}`,
@@ -186,5 +195,14 @@ export function applyPoses(
     dodge?.balls[0]?.physical ??
     guardian?.orbs.find((o) => o.id === guardian.activeOrbId)?.ball ??
     physical("ball:primary", s.ball);
-  return { ...s, players, ball, dodge, guardian };
+  const snowball = s.snowball && {
+    ...s.snowball,
+    shots: s.snowball.shots.map((shot) => {
+      const pose = poses.get(snowballPoseId(shot));
+      return pose && pose.generation[0] === shot.spawnTick
+        ? { ...shot, x: pose.x, y: pose.y, z: pose.z }
+        : shot;
+    }),
+  };
+  return { ...s, players, ball, dodge, guardian, snowball };
 }

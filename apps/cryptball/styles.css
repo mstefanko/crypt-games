@@ -504,8 +504,8 @@ kbd {
   min-height:0;
   margin:0;
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
-  grid-template-rows:repeat(2,minmax(0,1fr)) 84px;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  grid-template-rows:repeat(2,minmax(0,1fr));
   gap:9px;
 }
 .title-menu .sport-selector button {
@@ -564,7 +564,6 @@ kbd {
 .title-menu .sport-selector button[data-sport=cryptkick] .activity-art { object-position:50% 62%; }
 .title-menu .sport-selector button[data-sport=rift-volley] .activity-art { object-position:50% 35%; }
 .title-menu .sport-selector button[data-sport=cryptcheck] .activity-art { object-position:50% 65%; }
-.title-menu .sport-selector button[data-sport=shuffle] { grid-column:1/-1; }
 .title-menu .sport-selector button[data-sport=shuffle] .activity-art { object-position:50% 45%; }
 .title-menu .menu-actions { width:min(740px,100%); gap:9px; }
 .title-menu .menu-actions button { padding:9px 10px; font-size:13px; }
@@ -573,7 +572,7 @@ kbd {
 @media(max-height:600px) {
   #overlay.title-menu { gap:5px; padding:8px 18px 38px; }
   .title-menu h1 { width:162px; height:54px; }
-  #overlay.title-menu .sport-selector { gap:6px; grid-template-rows:repeat(2,minmax(0,1fr)) 64px; }
+  #overlay.title-menu .sport-selector { gap:6px; grid-template-rows:repeat(2,minmax(0,1fr)); }
   .title-menu .sport-selector button { grid-template-rows:minmax(0,1fr) 36px; }
   .title-menu .activity-nameplate { padding:4px 2px 3px; gap:2px; }
   .title-menu .activity-name { font-size:12px; }
@@ -584,7 +583,7 @@ kbd {
 @media(max-width:600px) and (orientation:portrait) {
   #overlay.title-menu { padding:14px 13px 48px; gap:8px; }
   .title-menu h1 { width:234px; max-width:88%; height:78px; }
-  #overlay.title-menu .sport-selector { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(3,minmax(0,1fr)) 78px; gap:8px; }
+  #overlay.title-menu .sport-selector { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(4,minmax(0,1fr)); gap:8px; }
   .title-menu .sport-selector button { grid-template-rows:minmax(0,1fr) 48px; }
   .title-menu .activity-name { font-size:12px; }
   .title-menu .activity-nameplate { padding:3px 2px; }
@@ -597,12 +596,12 @@ kbd {
 @media(max-height:430px) and (orientation:landscape) {
   #overlay.title-menu { overflow-y:auto; align-content:start; grid-template-rows:repeat(4,max-content); }
   .title-menu h1 { height:48px; width:144px; }
-  #overlay.title-menu .sport-selector { min-height:332px; grid-template-rows:repeat(2,128px) 64px; }
+  #overlay.title-menu .sport-selector { min-height:332px; grid-template-rows:repeat(2,128px); }
 }
 @media(max-width:600px) and (max-height:700px) and (orientation:portrait) {
   #overlay.title-menu { overflow-y:auto; align-content:start; grid-template-rows:repeat(4,max-content); }
   .title-menu h1 { height:64px; width:192px; }
-  #overlay.title-menu .sport-selector { min-height:522px; grid-template-rows:repeat(3,140px) 78px; }
+  #overlay.title-menu .sport-selector { min-height:522px; grid-template-rows:repeat(4,120px); }
 }
 
 .friends-directory .friends-courts {
@@ -775,3 +774,55 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 }
 .settings summary { cursor: pointer; }
 .settings details p { padding-top: 6px; }
+
+#snow-duck {
+  position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px;
+  z-index: 3; min-width: 70px; min-height: 44px; touch-action: none;
+  color: #eff9ff; background: #23334a; border: 2px solid #b7d4df;
+}
+#snow-duck[aria-pressed=true] { background: #466781; }
+.mode-roster[hidden] { display: none; }
+.snow-avatar { display: inline-flex; align-items: center; gap: .5em; }
+.snow-avatar select { font: inherit; color: #fff3da; background: #262237; padding: .4em; }
+#game[data-sport=snowball] #prompt {
+  color: #242138; text-shadow: none; font-weight: bold;
+}
+#game[data-sport=snowball][data-input=touch] #prompt {
+  left: 12px; right: 94px; bottom: 5px;
+}
+@media (max-height: 560px), (max-width: 600px) {
+  #game[data-sport=snowball] .mode-roster { display: none; }
+  #game[data-sport=snowball] #mode-hud { bottom: 28px; left: 8px; right: 86px; }
+  #game[data-sport=snowball] #prompt { bottom: 12px; font-size: 10px; }
+  #game[data-sport=snowball][data-menu=play] #notice { bottom: -13px; font-size: 9px; }
+}
+#overlay.snowball-lobby {
+  background: linear-gradient(#171622d9, #191a27ee), var(--snowball-lobby-art) center / cover;
+}
+#overlay.snowball-lobby {
+  grid-template-rows: none;
+  grid-auto-rows: max-content;
+  align-content: safe center;
+  overflow-y: auto;
+}
+.snowball-lobby .fine { position: static; }
+.snow-lobby-choices { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; font-size: 12px; }
+.snowball-lobby .lobby-roster { display: block; }
+.snowball-lobby .lobby-roster > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 6px; }
+.snowball-lobby .lobby-roster strong { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+  .snowball-lobby .lobby-roster > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+#mode-hud[data-mode="snowball"] { font-size: clamp(11px, 1.2vw, 14px); }
+.snow-placements {
+  width: min(440px, 100%); margin: 8px 0; padding: 5px 10px;
+  list-style: none; font-size: clamp(11px, 1.6vh, 15px); background: #171c2ce8;
+}
+.snow-placements li {
+  display: grid; grid-template-columns: 3ch minmax(0, 1fr) 5ch 8ch;
+  gap: 6px; align-items: center; text-align: left; padding: 2px 4px;
+}
+.snow-placements li span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snow-placements li span:nth-child(n+3) { text-align: right; }
+.snow-placements li[data-local=true] { color: #ffe6a9; background: #343040; }

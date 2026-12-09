@@ -396,7 +396,7 @@ describe("Cryptcheck faceoffs and authority", () => {
   it("restores future-affecting hockey state atomically and rejects invalid ownership or receipts", () => {
     const session = createCryptballSession({ sportId: "cryptcheck" });
     const cp = session.capture();
-    expect(cp.version).toBe(17);
+    expect(cp.version).toBe(18);
     session.restore(cp);
     for (const mutate of [
       (s: State) => {

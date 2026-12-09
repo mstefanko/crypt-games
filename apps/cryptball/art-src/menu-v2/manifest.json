@@ -73,6 +73,15 @@
       "runtime_sha256": "e26e5e37131b35dac611aab7f630c6f4b70349373f10560ccd3d5e6fc654924a",
       "source_bytes": 1850262,
       "runtime_bytes": 247974
+    },
+    {
+      "id": "snowball",
+      "source": "snowball-ffa.png",
+      "source_sha256": "496dc2859c9782fce589b220371d67a4599be1daf06046c15df31ff1af795ed3",
+      "source_bytes": 3005315,
+      "runtime": "snowball.webp",
+      "runtime_sha256": "4ab4d45199665551b690b088229985dd05fab6bbfd865d3f9e2fd8b817be3f73",
+      "runtime_bytes": 680190
     }
   ]
 }

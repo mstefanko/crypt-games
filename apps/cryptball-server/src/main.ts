@@ -130,12 +130,14 @@ const extractFilters = matches.getFilterOptions.bind(matches);
 matches.getFilterOptions = (options: {
   sportId?: unknown;
   shuffle?: boolean;
-}) =>
-  extractFilters({
+}) => {
+  const sportId = resolveSportId(options.sportId);
+  return extractFilters({
     ...options,
-    shuffle: options.shuffle === true,
-    sportId: resolveSportId(options.sportId),
+    shuffle: sportId !== "snowball" && options.shuffle === true,
+    sportId,
   });
+};
 await server.listen(
   Number(process.env.PORT ?? 2567),
   process.env.HOST ?? "127.0.0.1",

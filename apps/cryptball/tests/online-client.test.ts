@@ -52,6 +52,7 @@ import { FrameInterpolation } from "../src/online/frame-interpolation";
 import { MatchAuthority } from "../../cryptball-server/src/model";
 import { encodeSnapshot, PROTOCOL } from "../protocol";
 import { createCryptballSession, SPORT_IDS } from "../sim/session";
+import { TEAM_IDS } from "../sim/team-identities";
 let now = 0;
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
@@ -283,6 +284,92 @@ it.each(SPORT_IDS)(
     expect(client.observe().sportId).toBe(sportId);
   },
 );
+
+it("replays a pending Snowball duck and clears it on input release", async () => {
+  const authority = new MatchAuthority("room", true, "snowball");
+  authority.join("p0", "Guest");
+  authority.join("p1", "Guest");
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball", shuffle: true });
+  await client.connect("quick");
+  expect(fake.joins.at(-1)?.shuffle).toBe(false);
+  fake.messages.get("lobby")!(authority.lobby());
+  client.selectAvatar(TEAM_IDS[0]);
+  expect(fake.sent.at(-1)).toEqual(["avatar", { teamId: TEAM_IDS[0] }]);
+  authority.ready("p0");
+  authority.ready("p1");
+  authority.start();
+  for (let tick = 0; tick < 245; tick++) authority.advance();
+  authority.suspend("p0", false);
+  fake.messages.get("lobby")!(authority.lobby());
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
+  client.step();
+  now += 1000 / 60;
+  client.step({ duckHeld: true });
+  const playerId = authority.peers.get("p0")!.playerId;
+  const ducking = () => client.rawObserve().snowball!.athletes[playerId].ducking;
+  expect(ducking()).toBe(true);
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
+  expect(client.diagnostics.replayedTicks).toBeGreaterThan(0);
+  expect(ducking()).toBe(true);
+  client.releaseInput();
+  now += 1000 / 60;
+  client.step({ duckHeld: true });
+  expect(ducking()).toBe(false);
+  expect(fake.sent.at(-1)?.[1]).toMatchObject({ command: { cancel: true } });
+});
+
+it("replays a Snowball gather edge once across a duplicate correction", async () => {
+  const authority = new MatchAuthority("room", true, "snowball");
+  for (const id of ["p0", "p1"]) {
+    authority.join(id, "Guest");
+    authority.ready(id);
+  }
+  authority.start();
+  for (let tick = 0; tick < 245; tick++) authority.advance();
+  authority.suspend("p0", false);
+  const checkpoint = authority.session.capture();
+  const playerId = authority.peers.get("p0")!.playerId;
+  const athlete = checkpoint.state.snowball!.athletes[playerId];
+  athlete.phase = "empty";
+  athlete.actionStart = athlete.actionEnd = checkpoint.state.tick;
+  authority.session.restore(checkpoint);
+
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball" });
+  await client.connect("quick");
+  fake.messages.get("lobby")!(authority.lobby());
+  const snapshot = () => encodeSnapshot(authority.snapshot("p0", []));
+  const deliver = fake.messages.get("snapshot")!;
+  deliver(snapshot());
+  client.step();
+  now += 1000 / 60;
+  client.step({ strikePressed: true, strikeHeld: true });
+  const predicted = () => client.rawObserve().snowball!.athletes[playerId];
+  expect(predicted().phase).toBe("gather");
+  const gatherStart = predicted().actionStart;
+  const correction = snapshot();
+  deliver(correction);
+  deliver(correction);
+  expect(predicted()).toMatchObject({ phase: "gather", actionStart: gatherStart });
+  expect(client.diagnostics.replayedTicks).toBeGreaterThan(0);
+});
+
+it("sends the preferred Snowball palette once a waiting player claims a friends seat", async () => {
+  const authority = new MatchAuthority("room", true, "snowball", false, true);
+  authority.admit("p0", "Guest", undefined, "watch");
+  const client = createOnlineSession({
+    endpoint: "ws://test",
+    sportId: "snowball",
+    autoReady: false,
+    preferredTeamId: TEAM_IDS[0],
+  });
+  await client.connectReservation({} as Parameters<typeof client.connectReservation>[0]);
+  fake.messages.get("lobby")!(authority.lobby());
+  expect(fake.sent).toHaveLength(0);
+  authority.playNext("p0");
+  fake.messages.get("lobby")!(authority.lobby());
+  fake.messages.get("lobby")!(authority.lobby());
+  expect(fake.sent).toEqual([["avatar", { teamId: TEAM_IDS[0] }]]);
+});
 
 it("waits for authoritative rally confirmation before displaying a predicted point or serve", async () => {
   const authority = new MatchAuthority("room", true, "rift-volley");

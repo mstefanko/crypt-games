@@ -8,7 +8,7 @@ type Contact = Point & {
   maximum: number;
 };
 type Action = Contact & {
-  phase: "pending" | "shoot" | "flick" | "cancelled" | "catch" | "revive";
+  phase: "pending" | "primary" | "shoot" | "flick" | "cancelled" | "catch" | "revive";
   target?: string;
   contextual: CommandFrame;
 };
@@ -31,15 +31,18 @@ export class CourtTouchControls {
     catch: boolean;
     revive: boolean;
     preparedThrow?: boolean;
+    primary?: boolean;
   } = { catch: false, revive: false };
   setContext(context: {
     catch: boolean;
     revive: boolean;
     preparedThrow?: boolean;
+    primary?: boolean;
   }) {
     if (
       this.context.catch !== context.catch ||
-      this.context.revive !== context.revive
+      this.context.revive !== context.revive ||
+      !!this.context.primary !== !!context.primary
     )
       this.disarmAction();
     this.context = context;
@@ -123,7 +126,10 @@ export class CourtTouchControls {
         contextual: this.resolveAction("contextual"),
       };
       this.aim = undefined;
-      if (!target && this.context.catch) {
+      if (!target && this.context.primary) {
+        this.action.phase = "primary";
+        Object.assign(this.edges, this.action.contextual);
+      } else if (!target && this.context.catch) {
         this.action.phase = "catch";
         this.edges.strikePressed = true;
       } else if (!target && this.context.revive) this.action.phase = "revive";
@@ -185,7 +191,7 @@ export class CourtTouchControls {
         this.edgeAim = { x: x - a.start.x, y: y - a.start.y };
       }
       this.advance(now);
-      if (a.phase === "shoot" && distance(a, a.start) >= TOUCH.deadzone)
+      if ((a.phase === "shoot" || a.phase === "primary") && distance(a, a.start) >= TOUCH.deadzone)
         this.aim = { x: x - a.start.x, y: y - a.start.y };
     }
   }
@@ -230,6 +236,9 @@ export class CourtTouchControls {
           this.edges.switch = true;
           this.edges.switchTarget = a.target;
         } else Object.assign(this.edges, a.contextual);
+      } else if (a.phase === "primary") {
+        this.edges.strikeReleased = true;
+        this.edgeAim = this.aim;
       } else if (a.phase === "shoot") {
         if (now - this.lastMovementLift <= TOUCH.allLiftGraceMs) this.edges = { cancel: true };
         else if (this.movement) {
@@ -247,6 +256,7 @@ export class CourtTouchControls {
     const wasShooting =
       this.releaseAt !== undefined ||
       this.context.preparedThrow ||
+      this.action?.phase === "primary" ||
       this.action?.phase === "shoot" ||
       this.edges.strikePressed ||
       this.edges.strikeReleased;
@@ -285,7 +295,7 @@ export class CourtTouchControls {
         (!!this.action && this.action.phase !== "cancelled") || !!this.edgeAim,
       passHeld: this.action?.phase === "revive",
       strikeHeld:
-        this.action?.phase === "shoot" || this.releaseAt !== undefined,
+        this.action?.phase === "primary" || this.action?.phase === "shoot" || this.releaseAt !== undefined,
     };
     this.edges = {};
     this.edgeAim = undefined;

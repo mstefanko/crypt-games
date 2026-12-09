@@ -109,7 +109,7 @@ describe("shared court action policy", () => {
   it("keeps concrete online commands ordered, including a short level slide while allocation is blocked", () => {
     for (const sport of Object.keys(COURT_ACTIONS) as SportId[]) {
       const s = stateFor(sport),
-        action = resolveCourtAction(s, "commit"),
+        action = resolveCourtAction(s, sport === "snowball" ? "contextual" : "commit"),
         scheduler = new InputScheduler();
       const edge = !COURT_ACTIONS[sport].level;
       scheduler.capture(action.press, 0, edge, sport);

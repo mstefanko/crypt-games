@@ -1,8 +1,8 @@
 import { TEAM_IDS } from "../../sim/team-identities";
-import { createCryptballSession } from "../../sim/session";
+import { createCryptballSession, sportTeamSize } from "../../sim/session";
 
 const legacySports = ["cryptkick", "rift-volley", "cryptcheck"] as const;
-const sports = [...legacySports, "crypt-dodge", "crypt-guardian"] as const;
+const sports = [...legacySports, "crypt-dodge", "crypt-guardian", "snowball"] as const;
 function hash(value: unknown) {
   const text = JSON.stringify(value);
   let a = 2166136261,
@@ -42,7 +42,7 @@ export function runSportsDeterminism() {
         humans
           ? [
               { id: "a", team: 0, playerId: "player-0" },
-              { id: "b", team: sportId === "crypt-guardian" ? 0 : 1, playerId: sportId === "crypt-guardian" ? "player-1" : "player-2" },
+              { id: "b", team: sportId === "crypt-guardian" || sportId === "snowball" ? 0 : 1, playerId: sportId === "snowball" ? "player-7" : sportId === "crypt-guardian" ? "player-1" : `player-${sportTeamSize(sportId)}` },
             ]
           : [],
       );
@@ -53,7 +53,10 @@ export function runSportsDeterminism() {
         if (humans && tick === 700) session.setParticipantActive("a", false);
         if (humans && tick === 850) session.setParticipantActive("a", true);
         session.stepParticipants(
-          humans ? { a: command(tick), b: command(tick, 41) } : {},
+          humans ? {
+            a: { ...command(tick), ...(sportId === "snowball" ? { duckHeld: tick % 71 < 18 } : {}) },
+            b: command(tick, 41),
+          } : {},
         );
         const events = session.drainEvents();
         for (const event of events) {
@@ -63,7 +66,7 @@ export function runSportsDeterminism() {
           eventCounts[key] = (eventCounts[key] ?? 0) + 1;
         }
         const checkpoint = session.capture();
-        maximumHeight = Math.max(maximumHeight, checkpoint.state.ball.z);
+        maximumHeight = Math.max(maximumHeight, checkpoint.state.ball.z, ...(checkpoint.state.snowball?.shots.map((shot) => shot.z) ?? []));
         // Restore real mid-rally/mid-possession states, not just initial fixtures.
         if (tick === 333 || tick === 1100) session.restore(checkpoint);
         hashes.push(hash({ checkpoint, events }));
@@ -78,6 +81,7 @@ export function runSportsDeterminism() {
         maximumHeight,
         phase: final.phase,
         score: final.score,
+        winnerId: final.snowball?.winnerId ?? null,
       });
     }
   }
@@ -122,7 +126,7 @@ export function runSportsDeterminism() {
           eventCounts[key] = (eventCounts[key] ?? 0) + 1;
         }
         const checkpoint = session.capture();
-        maximumHeight = Math.max(maximumHeight, checkpoint.state.ball.z);
+        maximumHeight = Math.max(maximumHeight, checkpoint.state.ball.z, ...(checkpoint.state.snowball?.shots.map((shot) => shot.z) ?? []));
         if (tick === 8 || tick === 25 || tick === 90)
           session.restore(checkpoint);
         hashes.push(hash({ checkpoint, events }));
@@ -136,6 +140,7 @@ export function runSportsDeterminism() {
         maximumHeight,
         phase: final.phase,
         score: final.score,
+        winnerId: final.snowball?.winnerId ?? null,
       });
     }
   return scenarios;
@@ -152,7 +157,7 @@ export function runSportsReplayProfile() {
       if (
         tick > 300 &&
         s.phase === "play" &&
-        (s.ball.vx || s.ball.vy) &&
+        (s.snowball ? s.snowball.shots.length : s.ball.vx || s.ball.vy) &&
         (sportId !== "rift-volley" || s.ball.z > 0)
       )
         break;
@@ -160,7 +165,7 @@ export function runSportsReplayProfile() {
     const checkpoint = session.capture();
     if (
       checkpoint.state.phase !== "play" ||
-      (!checkpoint.state.ball.vx && !checkpoint.state.ball.vy)
+      (checkpoint.state.snowball ? !checkpoint.state.snowball.shots.length : !checkpoint.state.ball.vx && !checkpoint.state.ball.vy)
     )
       throw Error(`No active moving-ball replay fixture for ${sportId}`);
     const elapsed: number[] = [];

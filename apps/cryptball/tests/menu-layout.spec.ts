@@ -29,35 +29,33 @@ async function expectFittedMenu(page: Page) {
 
 async function expectActivities(page: Page) {
   const picker=page.getByRole("group",{name:"Choose a sport",exact:true});
-  await expect(picker.getByRole("button")).toHaveCount(7);
+  await expect(picker.getByRole("button")).toHaveCount(8);
   await expect(page.getByRole("group",{name:"Your team",exact:true})).toHaveCount(0);
   await expect(page.getByRole("heading", {name:"CRYPT GAMES",level:1,exact:true})).toBeVisible();
   await expect.poll(() => page.locator(".crypt-games-logo").evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-  await expect.poll(() => picker.locator(".activity-art").evaluateAll((images: HTMLImageElement[]) => images.length === 7 && images.every(img => img.complete && img.naturalWidth > 0))).toBe(true);
-  expect(await picker.locator(".activity-art").evaluateAll((images: HTMLImageElement[]) => new Set(images.map(img => img.currentSrc)).size)).toBe(7);
+  await expect.poll(() => picker.locator(".activity-art").evaluateAll((images: HTMLImageElement[]) => images.length === 8 && images.every(img => img.complete && img.naturalWidth > 0))).toBe(true);
+  expect(await picker.locator(".activity-art").evaluateAll((images: HTMLImageElement[]) => new Set(images.map(img => img.currentSrc)).size)).toBe(8);
   const nameplates = picker.locator(".activity-nameplate");
-  await expect(nameplates).toHaveCount(7);
+  await expect(nameplates).toHaveCount(8);
   await expect(nameplates).toHaveText([
     "CryptballArena ball", "CryptkickSoccer", "Rift VolleyVolleyball",
-    "Cryptcheck · HockeyHockey", "Crypt DodgeDodgeball", "Crypt GuardianSolo boss battle",
+    "Cryptcheck · HockeyHockey", "Crypt DodgeDodgeball", "Snowball FightWinter yard · Free-for-all", "Crypt GuardianSolo boss battle",
     "Crypt ShuffleFive sports · changes after each match",
   ]);
   await expect(page.locator('.title-menu > p')).toHaveCount(0);
   await expect(page.locator('.title-menu > .menu-actions > button')).toHaveText(['Single player', 'Play online']);
   const geometry = await picker.evaluate(el => {
-    const cards = [...el.querySelectorAll<HTMLButtonElement>('button:not([data-sport="shuffle"])')].map(card => card.getBoundingClientRect());
+    const cards = [...el.querySelectorAll<HTMLButtonElement>('button')].map(card => card.getBoundingClientRect());
     const nameplates = [...el.querySelectorAll<HTMLElement>('.activity-nameplate')].map(plate => plate.getBoundingClientRect().height);
-    const shuffle = el.querySelector('[data-sport="shuffle"]')!.getBoundingClientRect();
     const images = [...el.querySelectorAll<HTMLElement>('.activity-art')];
     return {
       equalCards: cards.every(card => Math.abs(card.width - cards[0]!.width) < 1 && Math.abs(card.height - cards[0]!.height) < 1),
       equalNameplates: nameplates.every(height => Math.abs(height - nameplates[0]!) < 1),
-      shuffleBelow: shuffle.top >= Math.max(...cards.map(card => card.bottom)) && Math.abs(shuffle.width - el.getBoundingClientRect().width) < 1,
       fillsArt: images.every(img => getComputedStyle(img).objectFit === 'cover'),
     };
   });
-  expect(geometry).toEqual({equalCards:true,equalNameplates:true,shuffleBelow:true,fillsArt:true});
-  const artworkHeights = await picker.locator('button:not([data-sport="shuffle"]) .activity-art').evaluateAll(images => images.map(img => img.getBoundingClientRect().height));
+  expect(geometry).toEqual({equalCards:true,equalNameplates:true,fillsArt:true});
+  const artworkHeights = await picker.locator('button .activity-art').evaluateAll(images => images.map(img => img.getBoundingClientRect().height));
   expect(Math.min(...artworkHeights)).toBeGreaterThanOrEqual(40);
 }
 

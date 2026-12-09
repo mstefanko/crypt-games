@@ -72,6 +72,7 @@ export class InputScheduler {
       this.edges.shift();
       this.expired++;
       this.held = { ...this.held, strikeHeld: false, passHeld: false };
+      delete this.held.duckHeld;
       this.safetyCancel = true;
     }
   }
@@ -143,6 +144,8 @@ export class InputScheduler {
     }
     const edge = this.edges.shift();
     const command = edge?.command ?? { ...this.held };
+    if (this.held.duckHeld === undefined) delete command.duckHeld;
+    else command.duckHeld = this.held.duckHeld;
     delete this.held.cancel;
     return { tick, command };
   }

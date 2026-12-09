@@ -1,5 +1,6 @@
 import type { SportId } from "./sim/contract";
-import type { RoomPhase } from "./protocol";
+import type { TeamId } from "./sim/team-identities";
+import type { RoomPhase, SnowballSkin } from "./protocol";
 export type CourtIntent = "play" | "watch" | "queue";
 export interface CourtMember {
   memberId: string;
@@ -28,6 +29,7 @@ export interface FriendsCourtRequest {
   courtId?: string;
   intent: CourtIntent;
   newCourt?: boolean;
+  avatar?: { skin: SnowballSkin; color: TeamId };
 }
 export interface FriendsDirectoryError {
   requestId?: string;

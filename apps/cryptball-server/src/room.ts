@@ -102,7 +102,7 @@ export class CryptballRoom extends Room {
     service.rooms.add(this);
     await this.setPrivate(options.private === true);
     await this.setMetadata({
-      shuffle: options.shuffle === true,
+      shuffle: this.authority.shuffle,
       sportId,
       build: BUILD,
       protocol: PROTOCOL,
@@ -153,6 +153,14 @@ export class CryptballRoom extends Room {
           "Choose an available team while the lobby is waiting.",
         );
       this.sendLobby();
+    });
+    this.onMessage("avatar", (c, value) => {
+      const teamId = value && typeof value === "object" ? value.teamId : undefined;
+      if (this.authority.selectAvatar(c.sessionId, teamId, value?.skin)) this.sendLobby();
+      else c.send("avatar-error", "Choose a personal color while the lobby is waiting.");
+    });
+    this.onMessage("bot-fill", (c, value) => {
+      if (this.authority.setBotFill(c.sessionId, value?.fill)) this.sendLobby();
     });
     this.onMessage("ready", (c) => this.authority.ready(c.sessionId));
     this.onMessage("start", (c) => this.authority.start(c.sessionId));
@@ -210,6 +218,7 @@ export class CryptballRoom extends Room {
     options: {
       name?: unknown;
       preferredTeamId?: unknown;
+      skin?: unknown;
       intent?: CourtIntent;
     },
   ) {
@@ -222,6 +231,7 @@ export class CryptballRoom extends Room {
         (typeof options.name === "string" ? options.name : "Guest"),
       options.preferredTeamId,
       ticket?.intent ?? options.intent,
+      options.skin,
     );
     // Commit the transfer only after destination admission succeeds.
     if (ticket) {

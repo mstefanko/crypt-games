@@ -1,3 +1,4 @@
+import { SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
 import { describe, expect, it } from "vitest";
 import { COURT } from "../sim/spec";
 import { projectCourt, unprojectCourt, screenVectorToWorld } from "../src/projection";
@@ -25,4 +26,22 @@ describe("registered frontal court camera", () => {
     expect(Math.abs(south.x)).toBeLessThan(0.01);
     expect(south.y).toBeGreaterThan(0.99);
   });
+});
+
+it("fits both snowball backlines in frame and inverts the long-yard pointer", () => {
+  for (const [x, screenX] of [[-SNOW_HALF_LENGTH, 122], [SNOW_HALF_LENGTH, 518]]) {
+    const p = projectCourt(x, -SNOW_HALF_WIDTH, "snowball");
+    expect(p).toEqual({ x: screenX, y: 132 });
+    expect(unprojectCourt(p.x, p.y, "snowball")).toEqual({ x, y: -SNOW_HALF_WIDTH });
+  }
+  for (const [x, y] of [[205, 62], [-104, -34], [0, 0]]) {
+    const p = projectCourt(x, y, "snowball");
+    const world = unprojectCourt(p.x, p.y, "snowball");
+    expect(world.x).toBeCloseTo(x, 9);
+    expect(world.y).toBeCloseTo(y, 9);
+  }
+  const o = projectCourt(0, 0, "snowball"), p = projectCourt(24, 24, "snowball");
+  const heading = screenVectorToWorld(p.x - o.x, p.y - o.y, "snowball");
+  expect(heading.x).toBeCloseTo(Math.SQRT1_2, 9);
+  expect(heading.y).toBeCloseTo(Math.SQRT1_2, 9);
 });

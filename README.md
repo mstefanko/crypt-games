@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:4223/games/cryptball/. The command starts both the browser game and multiplayer service. Choose **Play online → Play with friends**, enter your name and copy the lobby link. Group members can start any of five sports with two players, open another court, watch, or queue for the next match. Guardian is solo only.
+Open http://127.0.0.1:4223/games/cryptball/. The command starts both the browser game and multiplayer service. Choose **Play online → Play with friends**, enter your name and copy the lobby link. Group members can start any of six sports with two players, open another court, watch, or queue for the next match. Guardian is solo only.
 
 ```sh
 npm run build
@@ -27,6 +27,8 @@ Browser tests require `npx playwright install chromium` and free test ports. Exi
 On a laptop, use WASD or the arrows to move and hold and release J or left-click for the primary action. Right-click passes in Cryptkick possession and tackles when defending. K still passes and Shift still defends. Each sport lists its actions under **Settings → Controls**.
 
 On a touchscreen, drag on the left half to move. Tap, hold, or flick on the right half to act, even while standing still. Swap sides in Settings. In hockey, a quick tap passes with the puck or pokes without it. A directional flick now body-checks. In Dodge, touching down empty-handed starts a catch immediately.
+
+In **Snowball Fight**, two to eight friends can start a free-for-all. Online rooms default to human players, with an option to fill empty spots with bots. Pick a character and uniform accent before kickoff. Everyone starts with one snowball and three lives. Click, press J, tap the primary touch area or press A on a standard controller to gather when empty. With a ball ready, hold and release to throw. Cross the whole cabin yard, use tree trunks for cover, and hold C, Duck or LB to crouch behind a low fort or woodpile. The last survivor wins. At 90 seconds, surviving contestants rank by health, then hits, with kickoff order settling an exact tie.
 
 Tap or click the scoreboard to pause and reach Settings. Escape also opens the menu. Phones offer a closer landscape frame and a **Continue in portrait** option. In an online match the computer covers your player until you return.
 

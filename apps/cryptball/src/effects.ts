@@ -1,5 +1,5 @@
 import { Graphics } from "@onepage/game-runtime/pixi";
-import type { CryptballEvent } from "./contract";
+import type { CryptballEvent, SportId } from "./contract";
 import { projectCourt } from "./projection";
 type Particle = {
   x: number;
@@ -16,12 +16,16 @@ type Particle = {
 export class CryptballEffects {
   readonly graphics = new Graphics();
   private particles: Particle[] = [];
+  private sport?: SportId;
+  private project = (x: number, y: number) => projectCourt(x, y, this.sport);
   private cues: CryptballEvent[] = [];
   emit(
     events: readonly CryptballEvent[],
     reduced: boolean,
     colors: readonly number[] = [0xb1f4ed, 0xff917a],
+    sport?: SportId,
   ) {
+    this.sport = sport;
     for (const e of events) {
       if (
         ![
@@ -55,7 +59,7 @@ export class CryptballEffects {
         continue;
       this.cues.push(e);
       if (this.cues.length > 32) this.cues.shift();
-      const p = projectCourt((e.x ?? 0) / 256, (e.y ?? 0) / 256),
+      const p = this.project((e.x ?? 0) / 256, (e.y ?? 0) / 256),
         goal = e.type === "goal" || e.type === "rally-point";
       const n = reduced
         ? 2
@@ -100,7 +104,7 @@ export class CryptballEffects {
       if (e.type === "special-success" || e.type === "special-release") {
         const age = tick - e.tick;
         if (age >= 12) continue;
-        const p = projectCourt((e.x ?? 0) / 256, (e.y ?? 0) / 256);
+        const p = this.project((e.x ?? 0) / 256, (e.y ?? 0) / 256);
         const alpha = 1 - age / 12;
         if (e.type === "special-success") {
           // An actual interception/reception gets a compact ground ring. The
@@ -111,7 +115,7 @@ export class CryptballEffects {
         } else {
           const angle = (Number(e.heading ?? 0) * Math.PI) / 128;
           const reach = reduced ? 13 : 10 + age * 0.6;
-          const q = projectCourt(
+          const q = this.project(
             (e.x ?? 0) / 256 + Math.cos(angle) * reach,
             (e.y ?? 0) / 256 + Math.sin(angle) * reach,
           );
@@ -124,9 +128,9 @@ export class CryptballEffects {
       }
       if (e.type === "ice-stop") {
         const age = tick - e.tick,
-          p = projectCourt((e.x ?? 0) / 256, (e.y ?? 0) / 256);
+          p = this.project((e.x ?? 0) / 256, (e.y ?? 0) / 256);
         const angle = (Number(e.heading ?? 0) * Math.PI) / 128;
-        const q = projectCourt(
+        const q = this.project(
           (e.x ?? 0) / 256 - Math.cos(angle) * 7,
           (e.y ?? 0) / 256 - Math.sin(angle) * 7,
         );
@@ -141,7 +145,7 @@ export class CryptballEffects {
       }
       if (e.type === "puck-contact") {
         const age = tick - e.tick,
-          p = projectCourt((e.x ?? 0) / 256, (e.y ?? 0) / 256);
+          p = this.project((e.x ?? 0) / 256, (e.y ?? 0) / 256);
         if (age < 7)
           this.graphics
             .ellipse(
@@ -154,7 +158,7 @@ export class CryptballEffects {
         continue;
       }
       const age = tick - e.tick,
-        ground = projectCourt((e.x ?? 0) / 256, (e.y ?? 0) / 256),
+        ground = this.project((e.x ?? 0) / 256, (e.y ?? 0) / 256),
         p = {
           x: ground.x,
           y:

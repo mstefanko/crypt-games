@@ -6,13 +6,19 @@ export interface MusicStamp { matchId: string; epoch: number; generation: number
 export interface MusicIntent { scene: CryptScoreId; pressure: number; alert: boolean; attackTell: boolean }
 /** Presentation only. All inputs must be confirmed observations, never prediction. */
 export function musicIntent(s: Observation): MusicIntent {
-  const base = { scene: s.phase === 'results' ? 'results' as const : s.sportId, pressure: 0, alert: false, attackTell: false };
-  if (s.phase === 'results' || s.mode === 'practice') return base;
+  const base = { scene: s.phase === 'results' ? 'results' as const : s.sportId === 'snowball' ? 'crypt-dodge' as const : s.sportId, pressure: 0, alert: false, attackTell: false };
+  if (s.phase === 'results') return base;
+  if (s.snowball) {
+    const survivors = s.snowball.activeIds.filter(id => s.snowball!.athletes[id].health > 0).length;
+    const alert = s.phase === 'play' && s.snowball.clock <= 10 * 60;
+    return { ...base, pressure: s.phase === 'play' && (survivors <= 2 || alert) ? 1 : 0, alert };
+  }
+  if (s.mode === 'practice') return base;
   if (s.sportId === 'rift-volley') {
     const point = s.score.some((n, i) => (n + 1 >= 11 && n + 1 - s.score[1 - i]! >= 2) || n + 1 >= 15);
     return { ...base, pressure: point ? 1 : 0, alert: point };
   }
-  if (s.sportId === 'crypt-dodge' && s.dodge) {
+  if (s.dodge) {
     const lives = [0, 0];
     for (const p of s.players) lives[p.team]! += s.dodge.athletes[p.id]?.lives ?? 0;
     const decisive = s.score.some(n => n >= 1) || lives.some(n => n > 0 && n <= 2) || s.dodge.subphase === 'sudden-death';
@@ -41,6 +47,8 @@ export function transitionSting(before: MusicObservation, next: MusicObservation
   if (!continuousMusic(before, next)) return null;
   if (next.phase === 'results' && before.phase !== 'results') {
     if (next.guardianOutcome) return next.guardianOutcome;
+    if (state.snowball?.winnerId)
+      return controlledTeam === null ? null : state.snowball.winnerId === state.controlledId ? 'victory' : 'defeat';
     if (controlledTeam === null || state.winner === null || state.winner === 'draw') return null;
     return state.winner === controlledTeam ? 'victory' : 'defeat';
   }

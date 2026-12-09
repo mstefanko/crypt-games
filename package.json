@@ -17,7 +17,7 @@
     "build:cryptball": "node apps/cryptball-server/identity.mjs && vite build --config vite.cryptball.config.ts",
     "test:cryptball": "vitest run --config vitest.cryptball.config.ts",
     "test:cryptball:browser": "playwright test --config playwright.cryptball.config.ts",
-    "assets:cryptball": "node scripts/game-assets/import-cryptball-team-icons.mjs && node scripts/game-assets/import-cryptball-banners.mjs && .venv-assets/bin/python scripts/game-assets/import-cryptball-polished.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-sports.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-balls.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-hockey.py",
+    "assets:cryptball": "node scripts/game-assets/import-cryptball-team-icons.mjs && node scripts/game-assets/import-cryptball-banners.mjs && .venv-assets/bin/python scripts/game-assets/import-cryptball-polished.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-sports.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-balls.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-hockey.py && .venv-assets/bin/python scripts/game-assets/import-snowball.py",
     "test:cryptball:network-benchmark": "CRYPTBALL_BENCHMARK=1 vitest run --config vitest.cryptball-network.config.ts apps/cryptball/tests/online-benchmark.test.ts",
     "test:cryptball:network-capacity": "CRYPTBALL_CAPACITY=1 vitest run --config vitest.cryptball-network.config.ts apps/cryptball/tests/online-socket.test.ts -t 'measures 1 then 25'",
     "test:cryptball:network": "node apps/cryptball-server/identity.mjs && vitest run --config vitest.cryptball-network.config.ts",

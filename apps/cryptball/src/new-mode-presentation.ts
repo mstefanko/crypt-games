@@ -1,6 +1,6 @@
 import type { Observation } from './contract';
 
-export const isNewMode = (sport: string) => sport === 'crypt-dodge' || sport === 'crypt-guardian';
+export const isNewMode = (sport: string) => sport === 'crypt-dodge' || sport === 'crypt-guardian' || sport === 'snowball';
 export function guardianPose(s: Observation): string {
   const g = s.guardian;
   if (!g) return 'idle-a';
@@ -16,6 +16,20 @@ export function guardianPose(s: Observation): string {
   return ranged ? 'ranged-recoil' : a.kind === 'hook' || a.kind === 'sweep' ? 'sweep' : 'slam';
 }
 export function modeStatus(s: Observation, touch = false) {
+  if (s.snowball) {
+    const mine = s.snowball.athletes[s.controlledId];
+    if (!mine) return "";
+    if (!mine.health) return "OUT · SPECTATING";
+    if (s.phase === "ready") return `THROWS IN ${Math.max(1, Math.ceil(s.phaseTicks / 60))}`;
+    if (mine.phase === "gather") {
+      const progress = (s.tick - mine.actionStart) / Math.max(1, mine.actionEnd - mine.actionStart);
+      return `PACKING ${Math.floor(Math.max(0, Math.min(1, progress)) * 100)}%`;
+    }
+    if (mine.phase === "charge") return "RELEASE TO THROW";
+    if (mine.phase === "throw") return "THROWING";
+    if (mine.phase === "ready") return touch ? "HOLD / RELEASE TO THROW" : "HOLD J / RELEASE TO THROW";
+    return touch ? "TAP TO GATHER" : "PRESS J TO GATHER";
+  }
   if (s.dodge) {
     const d = s.dodge, mine = d.athletes[s.controlledId];
     if (!mine?.lives) return touch ? 'OUT · TAP AN ALLY RING TO SWITCH' : 'OUT · Q switches to an eligible surviving ally';
@@ -23,8 +37,10 @@ export function modeStatus(s: Observation, touch = false) {
     if (d.subphase === 'round-end') return d.roundWinner === 'draw' ? 'DRAWN ROUND · REPLAYING' : `ROUND ${d.round} WON · ${d.roundWinner === 0 ? 'LEFT' : 'RIGHT'} SIDE`;
     if (d.subphase === 'settling') return 'TIME · LAST LIVE THROW';
     if (d.subphase === 'sudden-death') return `SUDDEN DEATH · NEXT DING WINS · ${Math.ceil(d.suddenDeathTicks / 60)}s`;
-    const possession = d.possessionDeadline > s.tick ? ` · POSSESSION ${Math.ceil((d.possessionDeadline - s.tick) / 60)}s` : '';
-    return `${d.balls.some(ball => !ball.retired && ball.mode.state === 'held' && ball.mode.holderId === s.controlledId) ? touch ? 'HOLD / RELEASE TO THROW · TAP TO PASS' : 'HOLD J / RELEASE TO THROW · K PASSES' : touch ? 'TAP TO CATCH · FLICK TO DIVE' : 'J CATCHES · SHIFT DIVES'}${possession}`;
+    const heldBall = d.balls.find(ball => !ball.retired && ball.mode.state === "held" && ball.mode.holderId === s.controlledId);
+    const deadline = d.possessionDeadline;
+    const possession = deadline > s.tick ? ` · POSSESSION ${Math.ceil((deadline - s.tick) / 60)}s` : "";
+    return `${heldBall ? touch ? 'HOLD / RELEASE TO THROW · TAP TO PASS' : 'HOLD J / RELEASE TO THROW · K PASSES' : touch ? 'TAP TO CATCH · FLICK TO DIVE' : 'J CATCHES · SHIFT DIVES'}${possession}`;
   }
   if (s.guardian) {
     const g = s.guardian, mine = g.athletes[s.controlledId];
