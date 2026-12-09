@@ -213,6 +213,7 @@ export class CryptballAudio {
   tick(state: Observation, events: readonly CryptballEvent[], authoritative = false, snowballListenerId: string | null = state.controlledId) {
     const previous = this.previous;
     const restored = previous !== null && state.tick < previous.tick;
+    if (restored && state.sportId === "snowball") this.snowballEffects.reset();
     const snowballEvents: SnowballEffectEvent[] = [];
     for (const [index,event] of events.entries()) {
       // Online intake already excludes reconnect history. Predicted display ticks

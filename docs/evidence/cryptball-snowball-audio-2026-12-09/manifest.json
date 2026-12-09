@@ -44,12 +44,12 @@
     },
     "after": {
       "file": "snowball-after.m4a",
-      "acceptedEffectVoices": 58,
+      "acceptedEffectVoices": 60,
       "capacityDrops": 0,
-      "peak": 0.1488390564918518,
-      "rms": 0.0198190596804154,
+      "peak": 0.14486995339393616,
+      "rms": 0.019891817453718423,
       "clippedSamples": 0,
-      "maxActiveVoices": 8
+      "maxActiveVoices": 9
     }
   },
   "standaloneMusic": {

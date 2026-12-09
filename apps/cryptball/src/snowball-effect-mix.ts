@@ -80,7 +80,11 @@ function redundantContacts(events: readonly SnowballEffectEvent[]) {
 export class SnowballEffectMix {
   private lastRemoteTick = -Infinity;
 
-  reset() { this.lastRemoteTick = -Infinity; }
+  private lastRemoteKnockout = -Infinity;
+
+  reset() {
+    this.lastRemoteTick = this.lastRemoteKnockout = -Infinity;
+  }
 
   select(state: Observation, events: readonly SnowballEffectEvent[], listenerId: string | null): MixedSnowballEffect[] {
     if (!events.length) return [];
@@ -102,17 +106,21 @@ export class SnowballEffectMix {
         if (local.length < 2 && !local.some(cue => cue.event.type === event.type && cue.perspective === perspective))
           local.push({ ...entry, perspective, gain: 1, panX: contact && !self || event.type === "snowball-splat" ? source.x - ear.x : 0 });
       } else if (contact || event.type === "snowball-throw" || event.type === "snowball-splat") {
-        if (event.tick - this.lastRemoteTick < remoteGapTicks) continue;
+        const lastTick = event.type === "snowball-eliminated" ? this.lastRemoteKnockout : this.lastRemoteTick;
+        if (event.tick < this.lastRemoteTick || event.tick - lastTick < remoteGapTicks) continue;
         const proximity = 1 - Math.min(1, distance(source, ear) / (SNOW_HALF_LENGTH * FIXED));
         remote.push({ ...entry, perspective: "remote", gain: .2 + .19 * proximity, panX: source.x - ear.x });
       }
     }
-    // A nearby impact or launch should remain legible when an online packet
-    // delivers several simulation ticks together.
-    if (local.length) return local;
     const background = remote[0];
-    if (!background) return [];
+    if (!background) return local;
+    const knockout = background.event.type === "snowball-eliminated";
+    // Keep the local throw or hit in front. A remote knockout can share the
+    // second slot with a quiet local action such as packing or readiness.
+    const foreground = local[0];
+    if (foreground && (!knockout || priorities[foreground.event.type]! >= priorities["snowball-throw"]!)) return local;
     this.lastRemoteTick = background.event.tick;
-    return [background];
+    if (knockout) this.lastRemoteKnockout = background.event.tick;
+    return foreground ? [foreground, background] : [background];
   }
 }

@@ -80,6 +80,15 @@ describe("snowball listening perspective", () => {
     expect(select(new SnowballEffectMix(), events).map(cue => cue.event.type)).toEqual(["snowball-throw"]);
   });
 
+  it("admits a remote knockout through recent arena noise and a local ready cue", () => {
+    const mix = new SnowballEffectMix();
+    select(mix, [event("snowball-throw", 10, 4, { playerId: rival })]);
+    const ready = event("snowball-ready", 11, 5, { playerId: local });
+    expect(select(mix, [ready, ...collision(rival, other, true, 11)]).map(cue => cue.event.type))
+      .toEqual(["snowball-ready", "snowball-eliminated"]);
+    expect(select(mix, collision(other, rival, true, 12))).toEqual([]);
+  });
+
   it("limits remote bursts across deliveries and clears the budget between matches", () => {
     const mix = new SnowballEffectMix();
     const throwAt = (tick: number, x: number) => event("snowball-throw", tick, tick, { playerId: rival, ownerId: rival, x });
@@ -124,6 +133,16 @@ describe("snowball game audio", () => {
     audio.resetMatch();
     audio.tick(state, events, true);
     expect(device.renders).toHaveLength(4);
+  });
+
+  it("accepts remote activity after an authoritative tick rewind", async () => {
+    const audio = await start();
+    const state = fixture();
+    for (const tick of [100, 10]) {
+      state.tick = tick;
+      audio.tick(state, [event("snowball-throw", tick, tick, { playerId: rival })], true);
+    }
+    expect(device.renders.map(render => render.patch)).toEqual(["snow-whoosh", "snow-whoosh"]);
   });
 
   it("uses arena perspective for a spectator even with a populated controlledId", async () => {
