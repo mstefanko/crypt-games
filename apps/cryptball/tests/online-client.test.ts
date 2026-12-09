@@ -8,6 +8,7 @@ const fake = vi.hoisted(() => ({
   rejectReservation: false,
   reconnectFailures: 0,
   leaves: 0,
+  onLeave: undefined as ((code: number) => void) | undefined,
 }));
 vi.mock("@colyseus/sdk", () => {
   const room = {
@@ -19,7 +20,7 @@ vi.mock("@colyseus/sdk", () => {
       fake.messages.set(type, cb),
     onDrop: (cb: () => void) => fake.signals.set("drop", cb),
     onReconnect: (cb: () => void) => fake.signals.set("reconnect", cb),
-    onLeave: () => {},
+    onLeave: (cb: (code: number) => void) => { fake.onLeave = cb; },
     onError: () => {},
     send: (type: string, data: unknown) => fake.sent.push([type, data]),
     leave: async () => { fake.leaves++; },
@@ -50,7 +51,7 @@ vi.mock("@colyseus/sdk", () => {
 import { createOnlineSession } from "../src/online/session";
 import { FrameInterpolation } from "../src/online/frame-interpolation";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { encodeSnapshot, PROTOCOL } from "../protocol";
+import { encodeSnapshot, PROTOCOL, REMATCH_EXPIRED } from "../protocol";
 import { createCryptballSession, SPORT_IDS } from "../sim/session";
 import { TEAM_IDS } from "../sim/team-identities";
 let now = 0;
@@ -66,6 +67,7 @@ beforeEach(() => {
   fake.rejectReservation = false;
   fake.reconnectFailures = 0;
   fake.leaves = 0;
+  fake.onLeave = undefined;
   const storage = new Map<string, string>();
   vi.stubGlobal("sessionStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -913,6 +915,110 @@ it('adopts the authoritative next shuffle activity across a new match epoch',asy
  fake.messages.get('snapshot')!(encodeSnapshot(authority.snapshot('p0',[])));
  expect(client.rawObserve().sportId).toBe(authority.sportId);
  expect(client.rawObserve().sportId).not.toBe('cryptball');
+});
+
+it("uses a single affirmative result request and waits for a playing checkpoint from the new epoch", async () => {
+  const authority = new MatchAuthority("room", true);
+  authority.join("p0", "Ada");
+  authority.join("p1", "Bea");
+  const client = createOnlineSession({ endpoint: "ws://test" });
+  await client.connect("quick");
+  fake.messages.get("lobby")!(authority.lobby());
+  expect(fake.sent.filter(([type]) => type === "ready")).toHaveLength(1);
+  authority.phase = "results";
+  const checkpoint = authority.session.capture();
+  checkpoint.state.phase = "results";
+  checkpoint.state.score = [3, 1];
+  checkpoint.state.winner = 0;
+  authority.session.restore(checkpoint);
+  const resultLobby = {
+    ...authority.lobby(),
+    resultsTicksRemaining: 600,
+    result: {
+      epoch: authority.epoch,
+      sportId: authority.sportId,
+      teamIds: authority.lobby().teamIds,
+      roster: [],
+    },
+  };
+  fake.messages.get("lobby")!(resultLobby);
+  expect(client.finalObservation).toBeNull();
+  const completed = encodeSnapshot(authority.snapshot("p0", []));
+  fake.messages.get("snapshot")!(completed);
+  expect(client.finalObservation?.score).toEqual([3, 1]);
+  client.requestNextMatch();
+  client.requestNextMatch();
+  expect(client.nextMatchRequested).toBe(true);
+  expect(fake.sent.filter(([type]) => type === "rematch")).toHaveLength(1);
+
+  // The first request was lost in transit. A reconnected client may vote again.
+  fake.signals.get("drop")!();
+  fake.signals.get("reconnect")!();
+  fake.messages.get("lobby")!(resultLobby);
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
+  client.requestNextMatch();
+  expect(fake.sent.filter(([type]) => type === "rematch")).toHaveLength(2);
+
+  authority.rematch("p0");
+  authority.rematch("p1");
+  fake.messages.get("lobby")!(authority.lobby());
+  expect(fake.sent.filter(([type]) => type === "ready")).toHaveLength(1);
+  authority.phase = "playing";
+  fake.messages.get("lobby")!(authority.lobby());
+  expect(client.hasPlayingCheckpoint).toBe(false);
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
+  expect(client.hasPlayingCheckpoint).toBe(true);
+  fake.messages.get("snapshot")!(completed);
+  expect(client.hasPlayingCheckpoint).toBe(true);
+  expect(client.rawObserve().score).toEqual([0, 0]);
+});
+
+it("readies a new public player when their first waiting lobby is a later epoch", async () => {
+  const authority = new MatchAuthority("room");
+  authority.join("p0", "Recruit");
+  const client = createOnlineSession({ endpoint: "ws://test" });
+  await client.connect("quick");
+  const lobby = { ...authority.lobby(), epoch: 2 };
+  fake.messages.get("lobby")!(lobby);
+  fake.messages.get("lobby")!(lobby);
+  expect(fake.sent.filter(([type]) => type === "ready")).toHaveLength(1);
+});
+
+it("uses the spectator queue for a single affirmative result request", async () => {
+  const authority = new MatchAuthority("room", true, "cryptball", false, true);
+  authority.join("a", "Ada");
+  authority.join("b", "Bea");
+  authority.start("a");
+  authority.admit("p0", "Viewer", undefined, "watch");
+  authority.phase = "results";
+  const client = createOnlineSession({ endpoint: "ws://test" });
+  await client.connect("quick");
+  fake.messages.get("lobby")!({ ...authority.lobby(), resultsTicksRemaining: 600 });
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.observerSnapshot([])));
+  client.requestNextMatch();
+  client.playNext();
+  expect(fake.sent).toEqual([["play-next", undefined]]);
+});
+
+it("clears reconnect credentials on an intentional results expiry", async () => {
+  const authority = new MatchAuthority("room", true);
+  authority.join("p0", "Ada");
+  const onCourtLeave = vi.fn();
+  const onError = vi.fn();
+  const client = createOnlineSession({ endpoint: "ws://test", onCourtLeave, onError });
+  await client.connect("quick");
+  fake.messages.get("lobby")!(authority.lobby());
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
+  expect(sessionStorage.getItem(`cryptball-reconnect:v${PROTOCOL}:${authority.lobby().build}:ws://test:room:room`))
+    .toBe("room:secret");
+  fake.onLeave!(REMATCH_EXPIRED);
+  expect(client.status).toBe("left");
+  expect(onCourtLeave).toHaveBeenCalledWith(REMATCH_EXPIRED);
+  expect(onError).not.toHaveBeenCalled();
+
+  await createOnlineSession({ endpoint: "ws://test" }).connect("quick");
+  await createOnlineSession({ endpoint: "ws://test" }).connect("join", "room");
+  expect(fake.reconnects).toEqual([]);
 });
 
 it("preserves intermediate prediction when host consumes an absent correction first", async () => {

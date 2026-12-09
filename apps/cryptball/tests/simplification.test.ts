@@ -27,7 +27,7 @@ it('shuffle changes only at a completed match and visits every competitive mode'
   room.rematch('a');expect(room.sportId).toBe('cryptball');
   for(let i=0;i<4;i++){
     room.phase='results';room.rematch('a');const before=room.sportId;
-    room.rematch('b');expect(room.sportId).not.toBe(before);expect(room.phase).toBe('waiting');modes.add(room.sportId);
+    room.rematch('b');expect(room.sportId).not.toBe(before);expect(room.phase).toBe('countdown');modes.add(room.sportId);
     expect(room.session.observe().sportId).toBe(room.sportId);
   }
   expect(modes.size).toBe(5);expect(modes.has('crypt-guardian')).toBe(false);

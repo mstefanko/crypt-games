@@ -1,17 +1,20 @@
-import { isTeamId, validateTeamSelection, type TeamId } from "./sim/team-identities";
+import { isTeamId, validateTeamSelection, type TeamId, type TeamSelection } from "./sim/team-identities";
 import { pack, unpack } from "msgpackr";
 import type {
   CommandFrame,
   CryptballEvent,
   Team,
   SportId,
+  Stats,
 } from "./sim/contract";
 import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
 import { isSportId, sportPlayerCount } from "./sim/sports-spec";
 import { isSnowballId, SNOWBALL_MAX_SHOTS } from "./sim/modes/snowball/spec";
 export { isSportId };
-// v20 carries the individual Snowball match and lobby contracts.
-export const PROTOCOL = 20;
+// v22 carries the finished roster and the room-wide rematch lifecycle.
+export const PROTOCOL = 22;
+export const REMATCH_TICKS = 1800;
+export const REMATCH_EXPIRED = 4003;
 export const FRIENDS_OBSERVER_CAP = 8;
 export function resolveSportId(value: unknown): SportId {
   if (value === undefined) return "cryptball";
@@ -157,7 +160,24 @@ export interface Observer {
   generation: number;
   queued: boolean;
 }
+export interface MatchResultEntry {
+  playerId: string;
+  team: Team;
+  kind: "human" | "bot";
+  participantId?: string;
+  name?: string;
+  skin?: SnowballSkin;
+  avatarColor?: TeamId;
+  stats?: Stats;
+}
+export interface MatchResult {
+  epoch: number;
+  sportId: SportId;
+  teamIds: TeamSelection;
+  roster: MatchResultEntry[];
+}
 export interface Lobby {
+  result?: MatchResult;
   fillBots?: boolean;
   botFillOwner?: string;
   returning?: string[];
@@ -166,7 +186,7 @@ export interface Lobby {
   spectators?: Observer[];
   queue?: string[];
   shuffle?: boolean;
-  teamIds: import("./sim/team-identities").TeamSelection;
+  teamIds: TeamSelection;
   sportId: SportId;
   protocol: number;
   build: string;

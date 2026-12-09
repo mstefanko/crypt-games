@@ -4,12 +4,14 @@ import {
   encodeSnapshot,
   decodeSnapshot,
   MAX_SNOWBALL_PACKET_BYTES,
+  REMATCH_TICKS,
   validateInput,
   quantizeCommand,
   resolveSportId,
   validSnowballSeats,
 } from "../protocol";
 import { SNOWBALL_MAX_SHOTS_PER_OWNER, SNOWBALL_FLIGHT_TICKS, SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
+import { rankSnowball } from "../sim/modes/snowball/results";
 import { TEAM_IDS } from "../sim/team-identities";
 import {
   SPORT_IDS,
@@ -173,11 +175,108 @@ describe("online authority", () => {
     m.rematch("p0");
     expect(m.phase).toBe("results");
     m.rematch("p1");
-    expect(m.phase).toBe("waiting");
+    expect(m.phase).toBe("countdown");
+    expect(m.countdown).toBe(180);
     expect(m.epoch).toBe(old + 1);
     expect(m.snapshot("p0", []).checkpoint.state.epoch).toBe(m.epoch);
     expect(m.peers.get("p0")!.queue).toEqual([]);
-    expect(m.peers.get("p0")!.ready).toBe(false);
+    expect(m.peers.get("p0")!.ready).toBe(true);
+  });
+});
+
+describe("multiplayer result and rematch", () => {
+  it.each([false, true])("freezes Snowball kickoff identities after a departure with bot fill %s", fill => {
+    const match = new MatchAuthority("frozen", false, "snowball");
+    match.join("a", "Ada", "gators", "keeper");
+    match.join("b", "Bea", "rams", "groundskeeper");
+    match.setBotFill("a", fill);
+    match.ready("a");
+    match.ready("b");
+    match.start("a");
+    for (let i = 0; i < 180; i++) match.advance();
+    match.remove("b");
+    const checkpoint = match.session.capture();
+    checkpoint.state.phase = "results";
+    checkpoint.state.phaseTicks = 0;
+    checkpoint.state.remainingTicks = checkpoint.state.snowball!.clock = 0;
+    Object.assign(checkpoint.state.snowball!, rankSnowball(checkpoint.state.snowball!));
+    match.session.restore(checkpoint);
+    match.advance();
+
+    const lobby = match.lobby();
+    expect(lobby.seats.map(seat => seat.id)).toEqual(["a"]);
+    expect(lobby.result).toMatchObject({
+      epoch: 1, sportId: "snowball", teamIds: lobby.teamIds,
+      roster: expect.arrayContaining([
+        { playerId: "player-0", team: 0, kind: "human", participantId: "a", name: "Ada", avatarColor: "gators", skin: "keeper" },
+        { playerId: "player-1", team: 0, kind: "human", participantId: "b", name: "Bea", avatarColor: "rams", skin: "groundskeeper" },
+      ]),
+    });
+    expect(lobby.result?.roster).toHaveLength(fill ? 8 : 2);
+    if (fill) expect(lobby.result?.roster[2]).toEqual(
+      { playerId: "player-2", team: 0, kind: "bot", avatarColor: TEAM_IDS[2], skin: "groundskeeper" },
+    );
+    expect(lobby.resultsTicksRemaining).toBe(REMATCH_TICKS);
+  });
+  it("attaches finished participant statistics to the frozen competitive roster", () => {
+    const match = playing();
+    const checkpoint = match.session.capture();
+    checkpoint.state.phase = "results";
+    checkpoint.state.participantStats.p0 = { shots: 3, goals: 1, passes: 2 };
+    match.session.restore(checkpoint);
+    match.advance();
+    match.remove("p0");
+    expect(match.lobby().result?.roster).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        kind: "human", participantId: "p0", name: "Guest 0",
+        stats: { shots: 3, goals: 1, passes: 2 },
+      }),
+      expect.objectContaining({ kind: "bot" }),
+    ]));
+  });
+  it("expires all idle seats and starts only consenting players at the deadline", () => {
+    const match = playing(4);
+    match.phase = "results";
+    for (const id of ["p0", "p1", "p1"]) match.rematch(id);
+    expect(match.lobby().returning).toEqual(["p0", "p1"]);
+    while (match.resultsTicksRemaining > 1) match.advance();
+    expect(match.phase).toBe("results");
+    match.advance();
+    expect(match.lobby()).toMatchObject({ phase: "countdown", countdown: 180, epoch: 2, returning: [] });
+    expect([...match.peers.keys()]).toEqual(["p0", "p1"]);
+    expect(() => match.reconnect("p2")).toThrow("Seat expired");
+  });
+  it("holds an acknowledged vote through reconnect grace before the deadline", () => {
+    const match = playing(3);
+    match.phase = "results";
+    match.rematch("p0");
+    match.drop("p0");
+    match.rematch("p1");
+    match.rematch("p2");
+    expect(match.phase).toBe("results");
+    match.reconnect("p0");
+    expect(match.phase).toBe("countdown");
+    expect([...match.peers.keys()]).toEqual(["p0", "p1", "p2"]);
+  });
+  it("closes at the deadline with zero votes", () => {
+    const match = playing();
+    match.phase = "results";
+    while (match.phase === "results") match.advance();
+    expect(match.lobby().phase).toBe("closing");
+    expect(match.lobby().seats).toEqual([]);
+  });
+  it.each(["drop", "remove"] as const)("reconsiders unanimous consent after a %s", action => {
+    const match = playing(3);
+    match.phase = "results";
+    match.rematch("p0");
+    match.rematch("p1");
+    match[action]("p2");
+    expect(match.lobby().phase).toBe("countdown");
+    expect([...match.peers.keys()]).toEqual(["p0", "p1"]);
+    match.drop("p1");
+    expect(match.lobby().phase).toBe("waiting");
+    match.reconnect("p1");
+    expect(match.lobby()).toMatchObject({ phase: "countdown", countdown: 180, epoch: 2 });
   });
 });
 
@@ -377,8 +476,7 @@ describe("sport-specific online authority", () => {
     match.phase = "results";
     match.rematch("a");
     match.rematch("b");
-    if (friends) for (let i = 0; i < 600; i++) match.advance();
-    expect(match.lobby().phase).toBe("waiting");
+    expect(match.lobby().phase).toBe("countdown");
     expect(match.lobby().seats.find((seat) => seat.id === "a")?.avatarColor).toBe(TEAM_IDS[1]);
     expect(match.lobby().seats.find((seat) => seat.id === "b")?.avatarColor).toBe(TEAM_IDS[0]);
     if (friends) expect(match.lobby().seats.find(seat => seat.id === "c")?.avatarColor).toBe("gators");
@@ -415,8 +513,14 @@ describe("sport-specific online authority", () => {
     match.phase = "results";
     match.drop("p1");
     match.rematch("p0");
+    expect(match.phase).toBe("results");
+    while (match.phase === "results") match.advance();
     expect(match.phase).toBe("waiting");
-    expect(match.lobby().seats.map(seat => seat.id)).toEqual(["p0"]);
+    expect(match.lobby().seats).toEqual([expect.objectContaining({ id: "p0", ready: true })]);
+    match.join("new", "New");
+    expect(match.start("p0")).toBe(false);
+    match.ready("new");
+    expect(match.start("p0")).toBe(true);
   });
 
   it.each([false, true])("freezes sparse Snowball kickoff seats with bot fill %s", fill => {

@@ -5,7 +5,7 @@ import { COURT_ACTIONS, resolveCourtAction, type CourtAction } from "./court-int
 import { FrameInterpolation } from "./online/frame-interpolation";
 import { installPerformanceDiagnostics } from "./online/performance-diagnostics";
 import type { FriendsDirectory, FriendsSession } from "./online/friends";
-import { BUILD, PROTOCOL, isSnowballSkin, type SnowballSkin } from "../protocol";
+import { BUILD, PROTOCOL, REMATCH_EXPIRED, isSnowballSkin, type SnowballSkin } from "../protocol";
 import type { CourtIntent } from "../friends-protocol";
 import { PixiStage } from "@onepage/game-runtime/pixi";
 import { BrowserLifecycle } from "@onepage/game-runtime/browser/lifecycle";
@@ -35,6 +35,7 @@ import { CryptballAudio } from "./audio";
 import type { CommandFrame, CryptballEvent } from "./contract";
 import type { OnlineSession } from "./online/session";
 import type { Lobby } from "../protocol";
+import { renderVictoryPanel } from "./victory-panel";
 export async function mountCryptball() {
   const game = document.querySelector<HTMLElement>("#game")!,
     root = document.querySelector<HTMLElement>("#stage")!,
@@ -327,7 +328,8 @@ export async function mountCryptball() {
       // Authority snapshots keep arriving even when a local frame-debt pause
       // stops input ticks. Keep the visible court/HUD current while bots cover.
       if (online && lifecycle.paused) {
-        observation = online.observe();
+        if (online.lobby) renderLobby(online.lobby);
+        observation = screen === "results" && onlineVictory ? onlineVictory.snapshot : online.observe();
         observeMusic();
         pendingEvents.push(...online.drainEvents());
         updateHud();
@@ -852,11 +854,11 @@ export async function mountCryptball() {
         notice.textContent = url.href;
       });
   }
-  function renderFriendsPanel() {
+  function renderFriendsPanel(collapse = false) {
     const focus = rememberFocus(friendsPanel);
     const summaryFocused =
       document.activeElement === friendsPanel.querySelector("summary");
-    const wasOpen = friendsPanel.querySelector("details")?.open ?? false;
+    const wasOpen = !collapse && (friendsPanel.querySelector("details")?.open ?? false);
     friendsPanel.replaceChildren();
     friendsPanel.hidden = !friendsSession || !online;
     if (friendsPanel.hidden) return;
@@ -900,7 +902,7 @@ export async function mountCryptball() {
       activity.textContent = `${SPORTS[elsewhere.sportId].label} · ${names.join(", ")}`;
       summary.append(activity);
     }
-    if (online?.spectator)
+    if (online?.spectator && screen !== "results")
       details.append(
         button(
           online.lobby?.spectators?.find(
@@ -995,9 +997,6 @@ export async function mountCryptball() {
           if (code === 4000 && transferringCourt === online) return;
           const retryCourt = online?.lobby?.roomId;
           const wasWatching = online?.spectator;
-          const wasReturning = online?.lobby?.returning?.includes(
-            online.participantId,
-          );
           online = null;
           lifecycle.pause();
           friendsPanel.hidden = true;
@@ -1013,16 +1012,13 @@ export async function mountCryptball() {
             rememberCourt();
             notice.textContent =
               code === 4002
-                ? wasReturning
-                  ? "The next lineup filled. You have returned to your friends lobby."
-                  : "The 10-second return window ended without Play again. You have returned to your friends lobby."
+                ? "The match ended. You’re back in your friends lobby."
                 : "Back in your friends lobby. Choose a court to reconnect.";
           }
         },
         onLobby: (value) => {
           if (online === next && generation === onlineJoinGeneration) {
             renderLobby(value);
-            if (screen === "results" && value.phase === "results") showResults();
             renderFriendsPanel();
             rememberCourt(value);
           }
@@ -1087,7 +1083,7 @@ export async function mountCryptball() {
       }
       if (next.lobby) renderLobby(next.lobby);
       renderFriendsPanel();
-      if (restore && intent === "play" && next.spectator) {
+      if (restore && intent === "play" && next.spectator && next.lobby?.phase !== "results") {
         notice.textContent = "Your player seat could not be restored. You are watching. Choose Play next to join the next-match queue.";
         const details = friendsPanel.querySelector("details");
         if (details) details.open = true;
@@ -1129,8 +1125,75 @@ export async function mountCryptball() {
     onlineLobbyKey = "";
   }
   let paintedLobby: Lobby | null = null;
+  let onlineVictory: {
+    session: OnlineSession;
+    result: NonNullable<Lobby["result"]>;
+    snapshot: typeof observation;
+  } | null = null;
+  let onlinePlay: { session: OnlineSession; epoch: number } | null = null;
+  let paintedVictory: { result: NonNullable<Lobby["result"]>; lobby: Lobby; locked: boolean; reconnecting: boolean } | null = null;
+  function showOnlineVictory(lobby: Lobby) {
+    const current = online;
+    if (!current || !onlineVictory || onlineVictory.session !== current) return;
+    const { result, snapshot } = onlineVictory;
+    const participantId = current.participantId;
+    const locked = current.nextMatchRequested;
+    const reconnecting = current.status !== "joined";
+    const mounted = screen === "results" && paintedVictory?.result === result;
+    if (mounted && paintedVictory?.lobby === lobby &&
+        paintedVictory.locked === locked && paintedVictory.reconnecting === reconnecting) return;
+    paintedVictory = { result, lobby, locked, reconnecting };
+    const panel = renderVictoryPanel({ lobby: { ...lobby, result }, snapshot, participantId, locked, reconnecting });
+    if (mounted) {
+      for (const selector of [".victory-final", ".victory-live", ".victory-next-heading", ".victory-next-status", "[data-result-action=rematch]"]) {
+        const oldNode = overlay.querySelector<HTMLElement>(selector);
+        const newNode = panel.querySelector<HTMLElement>(selector);
+        if (!oldNode || !newNode) continue;
+        if (!oldNode.isEqualNode(newNode)) oldNode.replaceChildren(...newNode.childNodes);
+        const disabled = newNode.getAttribute("aria-disabled");
+        if (disabled === null) oldNode.removeAttribute("aria-disabled");
+        else if (oldNode.getAttribute("aria-disabled") !== disabled) oldNode.setAttribute("aria-disabled", disabled);
+      }
+      return;
+    }
+    cancel();
+    observation = snapshot;
+    screen = "results";
+    notice.textContent = "";
+    game.dataset.menu = "setup";
+    overlay.className = "victory-mode";
+    overlay.setAttribute("aria-label", "Match results");
+    overlay.replaceChildren(panel);
+    overlay.hidden = false;
+    document.querySelector<HTMLElement>("#hud")!.hidden = true;
+    duckButton.hidden = true;
+    touchCues.hidden = true;
+    modeHud.hidden = true;
+    resize();
+    renderFriendsPanel(true);
+    overlay.querySelector<HTMLButtonElement>("[data-result-action=rematch]")?.focus({ preventScroll: true });
+  }
+  overlay.addEventListener("click", (event) => {
+    if (screen !== "results" || !online || !(event.target instanceof Element)) return;
+    const action = event.target.closest<HTMLButtonElement>("[data-result-action]");
+    if (!action || action.getAttribute("aria-disabled") === "true") return;
+    void audio.engine.unlock();
+    if (action.dataset.resultAction === "leave") {
+      if (friendsSession) leaveFriendsCourt();
+      else title();
+    } else if (online.lobby?.phase === "results") {
+      requestLandscape();
+      online.requestNextMatch();
+      showOnlineVictory(online.lobby);
+    }
+  }, { signal });
   function renderLobby(lobby: Lobby) {
     if (!online || screen === "online-error") return;
+    if (onlineVictory?.session !== online) onlineVictory = null;
+    if (onlineVictory && lobby.phase === "waiting" && lobby.epoch > onlineVictory.result.epoch)
+      onlineVictory = null;
+    if (lobby.result && online.finalObservation && onlineVictory?.result.epoch !== lobby.result.epoch)
+      onlineVictory = { session: online, result: lobby.result, snapshot: online.finalObservation };
     sportId = lobby.sportId;
     if (sportId === "snowball" && paintedLobby !== lobby) {
       presenter.setAvatarColors(new Map(lobby.seats.flatMap(s => s.avatarColor ? [[s.playerId, s.avatarColor] as const] : [])));
@@ -1141,12 +1204,16 @@ export async function mountCryptball() {
     shuffle = lobby.shuffle === true;
     canvas.setAttribute("aria-label", `${sport().label} court`);
     if (lobby.phase === "playing") {
-      if (screen === "online-lobby" || screen === "online-connecting") {
+      if (online.hasPlayingCheckpoint && (onlinePlay?.session !== online || onlinePlay.epoch !== lobby.epoch)) {
         void beginOnlinePlay(lobby);
       }
       return;
     }
-    if (lobby.phase === "results" || lobby.phase === "closing") return;
+    if (lobby.phase === "results" || (lobby.phase === "countdown" && onlineVictory)) {
+      if (onlineVictory) showOnlineVictory(lobby);
+      return;
+    }
+    if (lobby.phase === "closing") return;
     const wasLobby = screen === "online-lobby";
     const active = document.activeElement;
     const focusKey = active instanceof HTMLElement && overlay.contains(active) ? active.dataset.focusKey : undefined;
@@ -1299,11 +1366,16 @@ export async function mountCryptball() {
   }
   async function beginOnlinePlay(lobby: Lobby) {
     const generation = onlineJoinGeneration;
+    const current = online;
+    if (!current) return;
+    onlinePlay = { session: current, epoch: lobby.epoch };
+    onlineVictory = null;
     screen = "online-starting";
     menu("Get ready", "Opening the stadium…", []);
     try {
       await presenter.prewarm(createCryptballSession({ sportId: lobby.sportId }).observe());
-      if (generation !== onlineJoinGeneration || disposed || !online || screen !== "online-starting") return;
+      if (generation !== onlineJoinGeneration || disposed || online !== current ||
+          current.lobby?.epoch !== lobby.epoch || current.lobby.phase !== "playing" || screen !== "online-starting") return;
       observation = online.observe();
       screen = "play";
       announcePauseShortcut();
@@ -1318,6 +1390,7 @@ export async function mountCryptball() {
       } else {
         online.resume();
       }
+      renderFriendsPanel();
       lifecycle.resume();
       updateHud();
     } catch (error) {
@@ -1380,6 +1453,15 @@ export async function mountCryptball() {
             notice.textContent =
               "Reconnecting — computer covering your player…";
           else if (status === "joined") notice.textContent = "";
+        },
+        onCourtLeave: (code) => {
+          if (generation !== onlineJoinGeneration) return;
+          if (code === REMATCH_EXPIRED) {
+            title();
+            notice.textContent = "The replay window ended. You can join another match.";
+          } else if (screen !== "online-error") {
+            onlineFailure("Match interrupted. Please join again or play Solo.");
+          }
         },
         onError: (message) => {
           if (generation === onlineJoinGeneration) onlineFailure(message);
@@ -1724,11 +1806,10 @@ export async function mountCryptball() {
     frameSteps++;
     if (online) {
       online.update();
-      observation = online.observe();
       if (online.lobby) renderLobby(online.lobby);
+      observation = screen === "results" && onlineVictory ? onlineVictory.snapshot : online.observe();
       observeMusic();
       if (screen !== "play") {
-        if (observation.phase === "results" && screen !== "results" && online.lobby?.phase === "results") showResults();
         pendingEvents.push(...online.drainEvents());
         updateHud();
         return;
@@ -1810,8 +1891,8 @@ export async function mountCryptball() {
         ? "Space / L commits a skate burst. Release movement to coast; move opposite to brake. Escape opens the menu."
         : "Space / L dashes. Escape opens the menu when you are ready to play.";
     updateHud();
-    if (observation.phase === "results") {
-      if (!online) lifecycle.stopClock();
+    if (!online && observation.phase === "results") {
+      lifecycle.stopClock();
       if (observation.guardian?.outcome === "victory") { screen="finishing";finishingElapsed=0;prompt.textContent="GUARDIAN DEFEATED"; }
       else showResults();
     }
@@ -1820,19 +1901,12 @@ export async function mountCryptball() {
     const focus = rememberFocus(overlay);
     screen = "results";
     const s = observation;
-    const queued = !!online?.lobby?.spectators?.find(
-      (viewer) => viewer.id === online?.participantId,
-    )?.queued;
-    const returning = !!online?.lobby?.returning?.includes(online.participantId);
-    if ((queued || returning) && notice.textContent?.includes("Requesting"))
-      notice.textContent = queued
-        ? "Your next-match queue request is confirmed."
-        : "Your return request is confirmed.";
     const snow = s.snowball;
-    const contestantName = (playerId: string) => online?.lobby?.seats.find(seat => seat.playerId === playerId)?.name
-      ?? (playerId === s.controlledId ? "You" : `Contestant ${Number(playerId.slice(7)) + 1}`);
+    const contestantName = (playerId: string) => playerId === s.controlledId
+      ? "You"
+      : `Contestant ${Number(playerId.slice(7)) + 1}`;
     menu(
-      snow?.winnerId ? !online?.spectator && snow.winnerId === s.controlledId ? "You win" : `${contestantName(snow.winnerId)} wins` : s.guardian
+      snow?.winnerId ? snow.winnerId === s.controlledId ? "You win" : `${contestantName(snow.winnerId)} wins` : s.guardian
         ? s.guardian.outcome === "victory"
           ? "Guardian defeated"
           : "The crypt claims the party"
@@ -1844,45 +1918,21 @@ export async function mountCryptball() {
         : `${s.score[0]} — ${s.score[1]}${s.dodge ? " rounds" : ""}`,
       [
         [
-          online?.spectator
-            ? queued
-              ? "Queued for next match"
-              : "Play next"
-            : friendsSession
-              ? returning
-                ? "Returning next match"
-                : "Play again"
-              : s.guardian
-                ? "Retry Guardian"
-                : shuffle
-                  ? "Next activity"
-                  : "Rematch",
+          s.guardian ? "Retry Guardian" : shuffle ? "Next activity" : "Rematch",
           () => {
-            if (online) {
-              onlineLobbyKey = "";
-              if (!friendsSession) screen = "online-lobby";
-              if (online.spectator) online.playNext();
-              else online.rematch();
-              if (friendsSession)
-                notice.textContent = "Requesting a place in the next match…";
-            } else {
-              if (shuffle) {
-                const modes: SportId[] = SPORT_IDS.filter(
-                  (id) => id !== "crypt-guardian" && id !== "snowball",
-                );
-                sportId = modes[(modes.indexOf(sportId) + 1) % modes.length]!;
-              }
-              void start(s.guardian ? s.mode : "match");
+            if (shuffle) {
+              const modes: SportId[] = SPORT_IDS.filter(
+                (id) => id !== "crypt-guardian" && id !== "snowball",
+              );
+              sportId = modes[(modes.indexOf(sportId) + 1) % modes.length]!;
             }
+            void start(s.guardian ? s.mode : "match");
           },
         ],
-        ...(s.guardian && !online
+        ...(s.guardian
           ? [["New Guardian", () => start(s.mode, true)] as [string, () => void]]
           : []),
-        [
-          friendsSession ? "Leave court" : "Title",
-          friendsSession ? leaveFriendsCourt : title,
-        ],
+        ["Title", title],
       ],
       s.mode === "practice" && isNewMode(sportId)
         ? "PRACTICE COMPLETE · UNSCORED"
@@ -1891,28 +1941,13 @@ export async function mountCryptball() {
           ? "MATCH COMPLETE"
           : "FULL TIME",
     );
-    if (friendsSession) {
-      const window = document.createElement("p");
-      window.className = "results-return-window";
-      const seconds = Math.ceil(
-        (online?.lobby?.resultsTicksRemaining ?? 600) / 60,
-      );
-      window.textContent = `${seconds}s remaining in the 10-second return window. ${online?.spectator ? (queued ? "Your next-match place is queued." : "Play next joins the queue for the next match.") : returning ? "Your return request is confirmed. Queued watchers take priority." : "Choose Play again to request another match; otherwise you return to the friends lobby."}`;
-      overlay.append(window);
-      const action = overlay.querySelector<HTMLButtonElement>(
-        ".menu-actions button",
-      );
-      if (action && (queued || returning)) action.disabled = true;
-    }
     const stats = document.createElement("p");
     stats.className = "fine";
     const teamName =
       TEAMS[
         s.teamIds[s.players.find((p) => p.id === s.controlledId)?.team ?? 0]
       ].name.toUpperCase();
-    stats.textContent = online?.spectator
-      ? `${TEAMS[s.teamIds[0]].name} versus ${TEAMS[s.teamIds[1]].name} · Match watched`
-      : s.guardian
+    stats.textContent = s.guardian
         ? `${s.stats.shots} orb strikes · ${s.stats.passes} ally passes · Seed ${s.guardian.descriptor.seed}`
         : s.dodge
           ? `${s.stats.shots} throws · ${s.stats.passes} passes · Best of three rounds`
@@ -2146,12 +2181,13 @@ export async function mountCryptball() {
     const scale = frame.height === VIEW.height
       ? fitCryptballScale(width, height)
       : Math.max(0.1, Math.min(width / frame.width, height / frame.height));
-    game.style.width = `${frame.width * scale}px`;
     const courtHeight = frame.height * scale;
     const setupHeight = viewportWidth <= 600 && viewportHeight > viewportWidth
       ? Math.min(viewportHeight - safeY - 24, 760)
       : Math.max(courtHeight, Math.min(height, 640));
-    game.style.height = `${game.dataset.menu === "setup" ? setupHeight : courtHeight}px`;
+    const victory = screen === "results" && overlay.classList.contains("victory-mode");
+    game.style.width = `${victory ? Math.min(width, 1180) : frame.width * scale}px`;
+    game.style.height = `${victory ? Math.min(viewportHeight - safeY - 24, 760) : game.dataset.menu === "setup" ? setupHeight : courtHeight}px`;
     game.dataset.frameHeight = String(frame.height);
     resizeCryptball(stage, root, frame.height, frame.y);
     // Player names are drawn in game coordinates; the score strip is sized in CSS pixels.

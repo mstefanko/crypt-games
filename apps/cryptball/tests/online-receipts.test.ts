@@ -142,6 +142,35 @@ describe("bounded stream safety", () => {
 });
 
 describe("room catch-up efficiency", () => {
+  it("closes an expired match seat and accepts Quick Play into a waiting Shuffle court", async () => {
+    const { CryptballRoom } = await import("../../cryptball-server/src/room");
+    const { BUILD, PROTOCOL, REMATCH_EXPIRED, REMATCH_TICKS } = await import("../protocol");
+    const m = new MatchAuthority("shuffle-quick", false, "cryptball", true);
+    m.join("a", "A");
+    m.join("b", "B");
+    m.phase = "results";
+    m.rematch("a");
+    m.tick = REMATCH_TICKS - 1;
+    const leaves: unknown[][] = [];
+    const room = Object.create(CryptballRoom.prototype) as any;
+    Object.assign(room, {
+      authority: m,
+      last: performance.now() - 18,
+      debt: 0,
+      stableSince: 0,
+      clients: [{ sessionId: "b", leave: (...args: unknown[]) => leaves.push(args) }],
+      emptyAt: null,
+      sendLobby: () => {},
+      sendSnapshot: () => {},
+    });
+    Object.defineProperty(room, "locked", { value: false });
+    room.pump();
+    expect(leaves).toEqual([[REMATCH_EXPIRED, "Your rematch seat expired"]]);
+    expect(m.lobby()).toMatchObject({ phase: "waiting", epoch: 2 });
+    expect(m.sportId).not.toBe("cryptball");
+    expect(room.onAuth({}, { build: BUILD, protocol: PROTOCOL, sportId: "cryptball", shuffle: true })).toBe(true);
+    expect(() => room.onAuth({}, { build: BUILD, protocol: PROTOCOL, sportId: "cryptball" })).toThrow("different sport");
+  });
   it("broadcasts one latest checkpoint while preserving all catch-up events", async () => {
     const { CryptballRoom } = await import("../../cryptball-server/src/room");
     const m = fixture();
@@ -153,7 +182,7 @@ describe("room catch-up efficiency", () => {
       debt: 0,
       stableSince: 0,
 
-      clients: [{}, {}],
+      clients: [{ sessionId: "a" }, { sessionId: "b" }],
       emptyAt: null,
     });
     Object.defineProperty(room, "locked", { value: true });

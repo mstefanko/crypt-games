@@ -25,6 +25,9 @@ import {
   type InputFeedback,
   type Heartbeat,
   PROTOCOL,
+  REMATCH_TICKS,
+  SNOWBALL_SKINS,
+  type MatchResult,
   heldCommand,
   resolveSportId,
   validateInput,
@@ -64,12 +67,15 @@ export class MatchAuthority {
   lobbyRevision = 0;
   tick = 0;
   private resultsAt = 0;
+  private result?: MatchResult;
+  private replayCountdown = false;
   private eliminated = new Set<string>();
   private snapshotSeq = 0;
   private claimedSides = new Set<number>();
   /** Stable for a room's retries; distinct rooms select distinct encounters. */
   private readonly encounterSeed: number;
   readonly shuffle: boolean;
+  readonly matchmakingSportId: SportId;
   constructor(
     readonly roomId: string,
     readonly privateRoom = false,
@@ -79,6 +85,7 @@ export class MatchAuthority {
     readonly watcherCapacity = friends ? FRIENDS_OBSERVER_CAP : 0,
   ) {
     resolveSportId(sportId);
+    this.matchmakingSportId = sportId;
     this.shuffle = shuffle && sportId !== "snowball";
     let seed = 2166136261;
     for (const char of roomId)
@@ -288,61 +295,71 @@ export class MatchAuthority {
           [...this.peers.values()].filter(p => p.connected).length < 2)
         return false;
       this.lobbyRevision++;
-      this.phase = "countdown";
-      this.countdown = 180;
+      this.beginCountdown();
       return true;
     }
     this.lobbyRevision++;
     if (
       this.phase !== "waiting" ||
-      this.readyCount < (this.sportId === "crypt-guardian" ? 1 : 2) ||
+      this.readyCount < this.minimumPlayers ||
       this.readyCount !== this.peers.size
     )
       return false;
+    this.beginCountdown();
+    return true;
+  }
+  private get minimumPlayers() {
+    return this.sportId === "crypt-guardian" ? 1 : 2;
+  }
+  private beginCountdown() {
     this.phase = "countdown";
     this.countdown = 180;
-    return true;
+  }
+  private reconcileCountdown() {
+    if (this.phase !== "countdown") return;
+    if (this.friends && this.sportId !== "snowball") {
+      if ([...this.peers.values()].filter(p => p.connected).length >= this.minimumPlayers)
+        return;
+    }
+    this.phase = "waiting";
+    this.countdown = 0;
+    this.seatWaitingQueue();
+  }
+  private resumeReplayCountdown() {
+    if (!this.replayCountdown || this.phase !== "waiting" ||
+        this.readyCount < this.minimumPlayers || this.readyCount !== this.peers.size)
+      return;
+    this.beginCountdown();
   }
   drop(id: string) {
     this.lobbyRevision++;
     const observer = this.observers.get(id);
     if (observer) {
       observer.connected = false;
+      this.tryRematch();
       return;
     }
     const p = this.peers.get(id);
     if (!p) return;
     p.connected = false;
     this.suspend(id, true);
-    if (
-      this.phase === "countdown" &&
-      (!this.friends || this.sportId === "snowball" ||
-        [...this.peers.values()].filter((p) => p.connected).length < 2)
-    ) {
-      this.phase = "waiting";
-      this.countdown = 0;
-    }
+    this.reconcileCountdown();
+    this.tryRematch();
   }
   remove(id: string) {
     this.lobbyRevision++;
-    const wasPlayer = this.peers.has(id);
+    const wasPlayer = this.peers.delete(id);
     this.observers.delete(id);
     this.queue = this.queue.filter((key) => key !== id);
-    this.peers.delete(id);
-    if (
-      this.phase === "countdown" &&
-      (!this.friends || this.sportId === "snowball" ||
-        [...this.peers.values()].filter((p) => p.connected).length < 2)
-    ) {
-      this.phase = "waiting";
-      this.countdown = 0;
+    if (wasPlayer) {
+      this.reconcileCountdown();
+      if (this.phase === "waiting") {
+        this.assign();
+        this.seatWaitingQueue();
+      } else this.session.setParticipantActive(id, false);
     }
-    if (this.phase === "waiting" && wasPlayer) {
-      this.assign();
-      this.seatWaitingQueue();
-    } else if (wasPlayer) this.session.setParticipantActive(id, false);
-    if (wasPlayer && this.sportId === "snowball" && !this.friends)
-      this.tryRematch();
+    this.tryRematch();
+    this.resumeReplayCountdown();
   }
   reconnect(id: string) {
     this.lobbyRevision++;
@@ -351,6 +368,8 @@ export class MatchAuthority {
       observer.connected = true;
       observer.generation++;
       this.seatWaitingQueue();
+      this.tryRematch();
+      this.resumeReplayCountdown();
       return this.peers.get(id) ?? observer;
     }
     const p = this.peers.get(id);
@@ -380,16 +399,19 @@ export class MatchAuthority {
     };
     p.suspended = true;
     p.active = false;
-    return p;
+    this.tryRematch();
+    this.resumeReplayCountdown();
+    return this.peers.get(id) ?? this.observers.get(id) ?? p;
   }
   suspend(id: string, suspended: boolean) {
     const p = this.peers.get(id);
     if (!p) return;
-    if (p.suspended === suspended && p.active === (!suspended && p.connected))
+    const active = !suspended && p.connected && !this.eliminated.has(p.playerId);
+    if (p.suspended === suspended && p.active === active)
       return;
     this.lobbyRevision++;
     p.suspended = suspended;
-    p.active = !suspended && p.connected && !this.eliminated.has(p.playerId);
+    p.active = active;
     for (const q of p.queue) this.terminal(p, q.seq, "inactive");
     p.safetyCancel = false;
     p.queue = [];
@@ -419,6 +441,7 @@ export class MatchAuthority {
       !v ||
       !p.connected ||
       p.suspended ||
+      this.eliminated.has(p.playerId) ||
       v.epoch !== this.epoch ||
       v.generation !== p.generation ||
       v.revision !== this.session.getControllerRevision(id)
@@ -564,6 +587,8 @@ export class MatchAuthority {
     observer.queued = true;
     this.queue.push(id);
     this.seatWaitingQueue();
+    this.tryRematch();
+    this.resumeReplayCountdown();
     this.lobbyRevision++;
     return true;
   }
@@ -576,132 +601,130 @@ export class MatchAuthority {
       const observer = this.observers.get(id);
       if (!observer?.connected) continue;
       this.observers.delete(id);
-      this.join(id, observer.name, observer.avatarColor, observer.skin);
+      const peer = this.join(id, observer.name, observer.avatarColor, observer.skin);
+      peer.generation = observer.generation + 1;
+      peer.ready = this.replayCountdown;
     }
     this.queue = this.queue.filter(id => this.observers.has(id));
   }
   rematch(id: string) {
-    this.lobbyRevision++;
     const p = this.peers.get(id);
-    if (!p?.connected || this.phase !== "results") return;
+    if (!p?.connected || p.rematch || this.phase !== "results") return;
     p.rematch = true;
+    this.lobbyRevision++;
     this.tryRematch();
   }
-  private tryRematch() {
-    if (this.friends || this.phase !== "results") return;
+  private tryRematch(expired = false) {
+    if (this.phase !== "results") return;
     const peers = [...this.peers.values()];
-    const connected = peers.filter((peer) => peer.connected);
-    if (
-      connected.length > 0 &&
-      connected.every((peer) => peer.rematch)
-    ) {
-      for (const [key, peer] of this.peers)
-        if (!peer.connected) this.peers.delete(key);
-      this.epoch++;
-      if (this.shuffle) {
-        const modes: SportId[] = [
-          "cryptball",
-          "cryptkick",
-          "rift-volley",
-          "cryptcheck",
-          "crypt-dodge",
-        ];
-        // A seeded coprime stride visits all five activities before repeating.
-        const stride = 1 + (this.encounterSeed % 4);
-        this.sportId =
-          modes[(modes.indexOf(this.sportId) + stride) % modes.length]!;
-      }
-      this.phase = "waiting";
-      this.eliminated.clear();
-      this.session = createCryptballSession({
-        sportId: this.sportId,
-        teamIds: this.teamIds,
-        seed:
-          this.sportId === "crypt-guardian" ? this.encounterSeed : undefined,
-      });
-      const checkpoint = this.session.capture();
-      checkpoint.state.epoch = this.epoch;
-      this.session.restore(checkpoint);
-      for (const p of this.peers.values()) {
-        p.ready = false;
-        p.rematch = false;
-        p.safetyCancel = false;
-        p.queue = [];
-        p.ack = p.lastSeq = 0;
-        p.lastRequested = -1;
-        p.ledger = [];
-        p.margins = [];
-        p.feedback = {
-          ...p.feedback,
-          sampleSeq: 0,
-          sampleCount: 0,
-          minimumMargin: 0,
-          lowMargin: 0,
-        };
-        p.generation++;
-        p.held = {};
-        p.effective = {};
-      }
-      this.assign();
+    const connected = peers.filter(peer => peer.connected);
+    const queued = this.queue.filter(id => this.observers.get(id)?.connected);
+    const returning = connected.filter(peer => peer.rematch).map(peer => peer.id);
+    const chosen = [...queued, ...returning].slice(0, this.capacity);
+    if (!expired) {
+      const voterReconnecting = peers.some(peer => peer.rematch && !peer.connected);
+      if (!returning.length || chosen.length < this.minimumPlayers ||
+          connected.length !== returning.length || voterReconnecting) return;
     }
-  }
-  private nextFriendsMatch() {
-    const chosen = [
-      ...this.queue.filter((id) => this.observers.get(id)?.connected),
-      ...[...this.peers.values()]
-        .filter((p) => p.connected && p.rematch)
-        .map((p) => p.id),
-    ].slice(0, this.capacity);
-    const previous = new Map(
-      [...this.observers.values(), ...this.peers.values()].map((p) => [
-        p.id,
-        p,
-      ]),
-    );
-    for (const id of chosen) this.observers.delete(id);
-    for (const peer of this.peers.values()) {
-      if (
-        peer.connected &&
-        peer.rematch &&
-        !chosen.includes(peer.id) &&
-        this.observers.size < this.watcherCapacity
-      )
-        this.observers.set(peer.id, {
-          id: peer.id,
-          name: peer.name,
-          connected: true,
-          generation: peer.generation + 1,
-          queued: false,
-          avatarColor: peer.avatarColor,
-          skin: peer.skin,
-        });
+
+    const nextFriendsSeats = this.friends ? this.reseatFriends(chosen, returning) : [];
+    if (!this.friends) {
+      for (const id of this.peers.keys()) {
+        if (!chosen.includes(id)) this.peers.delete(id);
+      }
     }
-    this.peers.clear();
-    this.queue = this.queue.filter(
-      (id) => !chosen.includes(id) && this.observers.has(id),
-    );
+    if (!chosen.length && !this.friends) {
+      this.phase = "closing";
+      return;
+    }
+
     this.epoch++;
     this.phase = "waiting";
+    this.countdown = 0;
+    this.result = undefined;
     this.eliminated.clear();
+    if (this.shuffle) {
+      const modes: SportId[] = [
+        "cryptball",
+        "cryptkick",
+        "rift-volley",
+        "cryptcheck",
+        "crypt-dodge",
+      ];
+      // A seeded coprime stride visits all five activities before repeating.
+      const stride = 1 + (this.encounterSeed % 4);
+      this.sportId = modes[(modes.indexOf(this.sportId) + stride) % modes.length]!;
+    }
+    this.createNextSession();
+    for (const member of nextFriendsSeats) {
+      const peer = this.join(member.id, member.name, member.avatarColor, member.skin);
+      peer.generation = member.generation + 1;
+    }
+
+    for (const peer of this.peers.values()) {
+      peer.ready = true;
+      peer.rematch = false;
+      peer.safetyCancel = false;
+      peer.queue = [];
+      peer.ack = peer.lastSeq = 0;
+      peer.lastRequested = -1;
+      peer.ledger = [];
+      peer.margins = [];
+      peer.feedback = {
+        ...peer.feedback,
+        sampleSeq: 0,
+        sampleCount: 0,
+        minimumMargin: 0,
+        lowMargin: 0,
+      };
+      if (!this.friends) peer.generation++;
+      peer.held = {};
+      peer.effective = {};
+      peer.active = false;
+    }
+    this.assign();
+    this.lobbyRevision++;
+    this.replayCountdown = chosen.length > 0;
+    this.resumeReplayCountdown();
+  }
+  private reseatFriends(chosen: string[], returning: string[]) {
+    const previous = new Map(
+      [...this.observers.values(), ...this.peers.values()].map(p => [p.id, p]),
+    );
+    const seats = chosen.map(id => previous.get(id)!);
+    for (const id of chosen) this.observers.delete(id);
+    for (const id of returning) {
+      if (chosen.includes(id) || this.observers.size >= this.watcherCapacity) continue;
+      const peer = this.peers.get(id)!;
+      this.observers.set(id, {
+        id,
+        name: peer.name,
+        connected: true,
+        generation: peer.generation + 1,
+        queued: false,
+        avatarColor: peer.avatarColor,
+        skin: peer.skin,
+      });
+    }
+    this.peers.clear();
+    this.queue = this.queue.filter(id => this.observers.has(id));
+    return seats;
+  }
+  private createNextSession() {
     this.session = createCryptballSession({
       sportId: this.sportId,
       teamIds: this.teamIds,
-      seed: this.epoch,
+      seed: this.sportId === "crypt-guardian" ? this.encounterSeed : this.epoch,
     });
-    for (const id of chosen) {
-      const member = previous.get(id)!;
-      this.join(id, member.name, member.avatarColor, member.skin);
-    }
     const checkpoint = this.session.capture();
     checkpoint.state.epoch = this.epoch;
     this.session.restore(checkpoint);
-    this.assign();
-    this.lobbyRevision++;
   }
   advance() {
     this.tick++;
     if (this.phase === "countdown" && --this.countdown <= 0) {
       this.phase = "playing";
+      this.replayCountdown = false;
       this.eliminated.clear();
       this.session = createCryptballSession({
         teamIds: this.teamIds,
@@ -732,6 +755,24 @@ export class MatchAuthority {
         checkpoint.state.phaseTicks = 0;
       }
       this.session.restore(checkpoint);
+      this.result = {
+        epoch: this.epoch,
+        sportId: this.sportId,
+        teamIds: [...checkpoint.state.teamIds],
+        roster: checkpoint.state.players.map(({ id: playerId, team }) => {
+          const peer = [...this.peers.values()].find(p => p.playerId === playerId);
+          return {
+            playerId,
+            team,
+            kind: peer ? "human" : "bot",
+            ...(peer && { participantId: peer.id, name: peer.name }),
+            ...(this.sportId === "snowball" && {
+              skin: peer?.skin ?? SNOWBALL_SKINS[Number(playerId.slice(7)) % SNOWBALL_SKINS.length],
+              avatarColor: peer?.avatarColor ?? TEAM_IDS[Number(playerId.slice(7)) % TEAM_IDS.length],
+            }),
+          };
+        }),
+      };
       for (const p of this.peers.values()) {
         p.active = p.connected && !p.suspended;
         p.lastInput = p.lastControl = this.tick;
@@ -742,16 +783,8 @@ export class MatchAuthority {
       }
     }
     if (this.phase !== "playing") {
-      if (
-        this.friends &&
-        this.phase === "results" &&
-        this.tick - this.resultsAt >= 600
-      ) {
-        this.nextFriendsMatch();
-        return;
-      }
-      if (this.phase === "results" && this.tick - this.resultsAt > 3600)
-        this.phase = "closing";
+      if (this.phase === "results" && this.resultsTicksRemaining === 0)
+        this.tryRematch(true);
       return;
     }
     const commands: Record<string, CommandFrame> = {};
@@ -830,7 +863,7 @@ export class MatchAuthority {
       for (const peer of this.peers.values()) {
         if (athletes?.[peer.playerId]?.health !== 0 || this.eliminated.has(peer.playerId)) continue;
         this.eliminated.add(peer.playerId);
-        this.suspend(peer.id, true);
+        this.suspend(peer.id, peer.suspended);
       }
     }
     for (const peer of this.peers.values()) {
@@ -846,6 +879,16 @@ export class MatchAuthority {
     if (this.session.getPhase() === "results") {
       this.phase = "results";
       this.resultsAt = this.tick;
+      if (this.result && this.sportId !== "snowball") {
+        const { participantStats } = this.session.capture().state;
+        this.result = {
+          ...this.result,
+          roster: this.result.roster.map(entry => {
+            const stats = entry.participantId && participantStats[entry.participantId];
+            return stats ? { ...entry, stats: { ...stats } } : entry;
+          }),
+        };
+      }
     }
   }
   snapshot(
@@ -926,15 +969,16 @@ export class MatchAuthority {
     };
   }
   get resultsTicksRemaining() {
-    return this.friends && this.phase === "results"
-      ? Math.max(0, 600 - (this.tick - this.resultsAt))
+    return this.phase === "results"
+      ? Math.max(0, REMATCH_TICKS - (this.tick - this.resultsAt))
       : 0;
   }
   lobby(): Lobby {
     return {
       ...(this.sportId === "snowball" && { fillBots: this.fillBots, botFillOwner: this.botFillOwner }),
-      returning: this.friends ? [...this.peers.values()].filter(p => p.connected && p.rematch).map(p => p.id) : undefined,
-      resultsTicksRemaining: this.friends ? this.resultsTicksRemaining : undefined,
+      returning: [...this.peers.values()].filter(p => p.connected && p.rematch).map(p => p.id),
+      resultsTicksRemaining: this.resultsTicksRemaining,
+      ...(this.phase === "results" && { result: this.result }),
       friends: this.friends,
       spectators: [...this.observers.values()].map(({ id, name, connected, generation, queued }) => ({
         id, name, connected, generation, queued,

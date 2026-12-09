@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import type { Lobby } from "../protocol";
+import { createCryptballSession } from "../src/session";
+import { victoryContent } from "../src/victory-panel";
+
+describe("online victory presentation", () => {
+  it("uses the finished Snowball roster and the winner's actual portrait", () => {
+    const snapshot = createCryptballSession({ mode: "match", sportId: "snowball" }).observe();
+    Object.assign(snapshot.snowball!, {
+      winnerId: "player-0",
+      finishReason: "timeout",
+      tiebreakReason: "hits",
+      placements: [
+        { playerId: "player-0", place: 1, health: 2, hits: 4 },
+        { playerId: "player-1", place: 2, health: 2, hits: 3 },
+      ],
+    });
+    const lobby: Lobby = {
+      ...snapshot,
+      protocol: 1, build: "test", roomId: "room", private: true, capacity: 8,
+      phase: "results", epoch: 1, countdown: 0, seats: [],
+      resultsTicksRemaining: 1121, returning: [],
+      result: {
+        epoch: 1, sportId: snapshot.sportId, teamIds: snapshot.teamIds,
+        roster: [
+          { playerId: "player-0", team: 0, kind: "human", participantId: "gone",
+            name: 'Ivy <img src="x">', skin: "groundskeeper", avatarColor: "hornets" },
+          { playerId: "player-1", team: 0, kind: "bot" },
+        ],
+      },
+      spectators: [{ id: "viewer", name: "Sam", connected: true, generation: 1, queued: true }],
+      queue: ["viewer"],
+    };
+    const { markup, labels } = victoryContent({ lobby, snapshot, participantId: "viewer", locked: false, reconnecting: false });
+
+    expect(markup).toContain("groundskeeper-hornets.png");
+    expect(labels).toContain('Ivy <img src="x">');
+    expect(markup).not.toContain('<img src="x">');
+    expect(markup).toContain("Left court");
+    expect(labels).toContain("Bot 2");
+    expect(markup).not.toContain("(Bot)");
+    expect(markup).toContain("Time expired · Hits tiebreak");
+    expect(markup).toContain("Queued #1");
+    expect(markup).toContain("19s to opt in");
+    expect(markup).toContain('aria-disabled="true">Queued');
+    expect(markup).not.toContain("Final score");
+  });
+
+  it("renders the winning team and only recorded player stats", () => {
+    const snapshot = createCryptballSession({ mode: "match", sportId: "crypt-dodge" }).observe();
+    snapshot.winner = 1;
+    snapshot.score = [1, 2];
+    const lobby: Lobby = {
+      ...snapshot,
+      protocol: 1, build: "test", roomId: "room", private: true, capacity: 4,
+      phase: "countdown", epoch: 2, countdown: 180,
+      seats: [{ id: "player", playerId: "player-0", name: "Sal", team: 0, role: "field",
+        connected: true, active: true, ready: true, generation: 1 }],
+      result: {
+        epoch: 1, sportId: snapshot.sportId, teamIds: snapshot.teamIds,
+        roster: [
+          { playerId: "player-0", team: 1, kind: "human", participantId: "player",
+            name: "Sal", stats: { shots: 1, goals: 2, passes: 0 } },
+          { playerId: "player-1", team: 0, kind: "bot" },
+        ],
+      },
+    };
+    const { markup, labels } = victoryContent({ lobby, snapshot, participantId: "player", locked: false, reconnecting: false });
+
+    expect(labels).toContain("Foxes win");
+    expect(markup).toContain("teams/foxes.svg");
+    expect(labels).toContain("1 throw · 0 passes");
+    expect(labels.join(" ")).not.toContain("2 goals");
+    expect(markup).toContain("The next match is starting.");
+    expect(markup).toContain('aria-disabled="true">Ready to play');
+  });
+});

@@ -280,16 +280,8 @@ try {
       }
       if (!rematch) continue;
       for (const target of [page, peerPage]) {
-        const button = target.getByRole("button", { name: "Rematch", exact: true });
+        const button = target.getByRole("button", { name: "Play again", exact: true });
         if (await button.isVisible() && await button.isEnabled()) await button.click();
-      }
-      const canStart = await page.evaluate(() => {
-        const lobby = globalThis.__profileOnline.lobby;
-        return lobby?.phase === "waiting" && lobby.seats.length >= 2 && lobby.seats.every(seat => seat.connected && seat.ready);
-      });
-      if (canStart) {
-        const start = page.getByRole("button", { name: "Start with bots", exact: true });
-        if (await start.isVisible() && await start.isEnabled()) await start.click();
       }
     }
     // Freeze both measurement boundaries before returning any large JSON payload.

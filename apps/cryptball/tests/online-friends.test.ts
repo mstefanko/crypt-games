@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { decodeSnapshot, encodeSnapshot } from "../protocol";
+import { REMATCH_TICKS, decodeSnapshot, encodeSnapshot } from "../protocol";
 function court() {
   return new MatchAuthority("friends", true, "cryptball", false, true);
 }
@@ -78,11 +78,32 @@ describe("friends match lifecycle", () => {
     for (let i = 0; i < 8; i++)
       m.admit(`w${i}`, "Viewer", undefined, i < 4 ? "queue" : "watch");
     m.phase = "results";
-    for (let i = 0; i < 4; i++) m.rematch(`p${i}`);
-    for (let i = 0; i < 600; i++) m.advance();
+    m.rematch("p3");
+    m.drop("w7");
+    m.reconnect("w7");
+    expect(m.phase).toBe("results");
+    for (let i = 0; i < REMATCH_TICKS; i++) m.advance();
     expect([...m.peers.keys()]).toEqual(["w0", "w1", "w2", "w3"]);
-    expect(m.observers.size).toBe(8);
+    expect(m.observers.size).toBe(5);
     expect(m.observers.has("p3")).toBe(true);
+  });
+  it("starts when a queued watcher reconnects to an opted-in friend waiting for company", () => {
+    const m = court();
+    m.admit("a", "A");
+    m.admit("b", "B");
+    m.start("a");
+    m.admit("watcher", "W", undefined, "queue");
+    m.drop("watcher");
+    m.phase = "results";
+    m.rematch("a");
+    for (let i = 0; i < REMATCH_TICKS; i++) m.advance();
+    expect(m.lobby()).toMatchObject({ phase: "waiting", seats: [{ id: "a", ready: true }] });
+    m.reconnect("watcher");
+    expect(m.lobby()).toMatchObject({
+      phase: "countdown",
+      countdown: 180,
+      seats: [{ id: "a", ready: true }, { id: "watcher", ready: true }],
+    });
   });
   it("queues only for the next match with FIFO priority over returning players", () => {
     const m = court();
@@ -96,13 +117,12 @@ describe("friends match lifecycle", () => {
     expect(m.peers.has("w2")).toBe(false);
     m.phase = "results";
     m.rematch("p0");
+    expect(m.lobby().returning).toEqual(["p0"]);
+    expect(m.lobby().resultsTicksRemaining).toBe(REMATCH_TICKS);
     m.rematch("p1");
-    m.rematch("p2");
     expect(m.phase).toBe("results");
-    expect(m.lobby().returning).toEqual(["p0", "p1", "p2"]);
-    expect(m.lobby().resultsTicksRemaining).toBe(600);
-    for (let i = 0; i < 600; i++) m.advance();
-    expect(m.phase).toBe("waiting");
+    m.rematch("p2");
+    expect(m.lobby().phase).toBe("countdown");
     expect([...m.peers.keys()]).toEqual(["w2", "w1", "p0", "p1"]);
     expect(m.observers.has("p2")).toBe(true);
     expect(m.epoch).toBe(2);

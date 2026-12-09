@@ -10,6 +10,7 @@ import { confirmedCombatPresentation, DodgeFlightPresentation } from "./confirme
 import { CosmeticLedger } from "./cosmetics";
 import {
   createCryptballSession,
+  SPORT_IDS,
   supportsPassControlTransfer,
   type CommandFrame,
   type Observation,
@@ -20,6 +21,7 @@ import {
 import {
   BUILD,
   PROTOCOL,
+  REMATCH_EXPIRED,
   HISTORY_LIMIT,
   NETWORK_LIMITS,
   decodeSnapshot,
@@ -110,6 +112,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   let localHeld: CommandFrame = {};
   let lastCheckpointPhase: Snapshot["phase"] | undefined;
   let authority: Observation | null = null;
+  let finalObservation: { epoch: number; state: Observation } | null = null;
+  let requestedNextEpoch: number | undefined;
   let authoritativeControllers: {id:string;team:0|1;playerId:string}[] = [];
 
   const diagnostics = {
@@ -190,6 +194,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     const view = session.observe(); view.controlledId = ""; return view;
   }
   function adopt(snapshot: Snapshot) {
+    if (snapshot.epoch < Math.max(epoch, lobby?.epoch ?? 0)) return;
     observer = snapshot.observer === true;
     acceptSport(snapshot.sportId);
     const hadAuthority = epoch > 0;
@@ -211,6 +216,9 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     if (launchCandidate) launchSamples.push(session.sampleBallPose());
     options.onPerformance?.({ kind: "snapshot-restore", at: performance.now(), fields: { durationMs: performance.now() - restoreStarted, snapshotSeq: snapshot.snapshotSeq } });
     authority = participantObservation(snapshot.participantId);
+    if (snapshot.phase === "results" && authority.phase === "results" &&
+        finalObservation?.epoch !== snapshot.epoch)
+      finalObservation = { epoch: snapshot.epoch, state: authority };
     const coveredController = snapshot.checkpoint.state.controllers.find(c => c.id === snapshot.participantId);
     authorityCovered = !coveredController?.active;
     if (suspended || authorityCovered)
@@ -418,7 +426,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     });
     next.onMessage("lobby", (value: Lobby) => {
       try {
-        if (lobby?.shuffle && value.shuffle && value.epoch > lobby.epoch && value.phase === "waiting") discoveringSport = true;
+        if (lobby?.shuffle && value.shuffle && value.epoch > lobby.epoch) discoveringSport = true;
         acceptSport(value.sportId);
       } catch {
         fail("This room uses a different sport. Please rejoin.");
@@ -432,8 +440,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         void next.leave();
         return;
       }
-      const newWaiting =
-        value.phase === "waiting" && lobby?.epoch !== value.epoch;
+      const initialWaiting = value.phase === "waiting" && !lobby;
       lobby = value;
       const seat = value.seats.find(seat => seat.id === next.sessionId && seat.connected);
       if (value.sportId === "snowball" && value.phase === "waiting" && seat) {
@@ -450,7 +457,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         pendingAppearances.length = 0;
       }
       initialAppearance = undefined;
-      if (newWaiting && options.autoReady !== false) next.send("ready");
+      if (initialWaiting && seat && !seat.ready && !suspended && options.autoReady !== false)
+        next.send("ready");
       options.onLobby?.(value);
     });
     next.onMessage("snapshot", (bytes: Uint8Array) => {
@@ -478,6 +486,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       options.onError?.(message ?? "Connection error"),
     );
     next.onDrop(() => {
+      requestedNextEpoch = undefined;
       pendingAppearances.length = 0;
       events.length = 0;
       history = [];
@@ -499,11 +508,36 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       save(next.reconnectionToken);
     });
     next.onLeave((code) => {
+      if (code === 4002 || code === REMATCH_EXPIRED) {
+        save(null);
+        if (!options.groupKey) {
+          try {
+            for (const sport of SPORT_IDS) {
+              const key = `${storageBase}:${sport}`;
+              if (sessionStorage.getItem(key)?.split(":")[0] === next.roomId)
+                sessionStorage.removeItem(key);
+            }
+          } catch {}
+        }
+      }
       if (options.onCourtLeave && status !== "left") { setStatus("left"); options.onCourtLeave(code); return; }
+      if (code === REMATCH_EXPIRED) { setStatus("left"); return; }
       if (status !== "left" && status !== "interrupted")
         fail("Match interrupted. Please join again or play Solo.");
     });
-    if (!initialAppearance && options.autoReady !== false) next.send("ready");
+  }
+  function requestNextMatch() {
+    if (!room || status !== "joined" || lobby?.phase !== "results" ||
+        lobby.epoch === requestedNextEpoch || lobby.resultsTicksRemaining === 0) return;
+    const seat = lobby.seats.find(seat => seat.id === room?.sessionId);
+    const viewer = lobby.spectators?.find(viewer => viewer.id === room?.sessionId);
+    if (seat?.connected && !lobby.returning?.includes(seat.id)) {
+      history = [];
+      room.send("rematch");
+    } else if (viewer?.connected && !viewer.queued) {
+      room.send("play-next");
+    } else return;
+    requestedNextEpoch = lobby.epoch;
   }
   // Serve state and controller switches can change within one rally. They do
   // not invalidate a submitted court pose while a point is unconfirmed.
@@ -632,10 +666,13 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       bind(next, undefined, options.preferredTeamId);
       return next.roomId;
     },
-    playNext() { room?.send("play-next"); },
+    playNext() {
+      if (lobby?.phase === "results") requestNextMatch();
+      else room?.send("play-next");
+    },
     async connect(kind: "quick" | "private" | "join", code?: string) {
       setStatus("connecting");
-      discoveringSport = kind === "join";
+      discoveringSport = kind === "join" || (kind === "quick" && options.shuffle === true);
       const join = {
         ...(kind === "join" ? {} : { sportId }),
         build: BUILD,
@@ -885,9 +922,17 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     start() {
       room?.send("start");
     },
-    rematch() {
-      history = [];
-      room?.send("rematch");
+    requestNextMatch,
+    get nextMatchRequested() { return requestedNextEpoch !== undefined && requestedNextEpoch === lobby?.result?.epoch; },
+    get finalObservation() {
+      return finalObservation && finalObservation.epoch === lobby?.result?.epoch &&
+        finalObservation.state.sportId === lobby.result.sportId ? finalObservation.state : null;
+    },
+    get hasPlayingCheckpoint() {
+      return status === "joined" && lobby?.phase === "playing" &&
+        lobby.epoch === epoch && authority?.sportId === lobby.sportId &&
+        lastCheckpointPhase === "playing" &&
+        observer !== lobby.seats.some(seat => seat.id === room?.sessionId);
     },
     get suspended() { return suspended; },
     releaseInput() {

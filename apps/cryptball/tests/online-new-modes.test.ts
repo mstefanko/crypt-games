@@ -131,8 +131,7 @@ describe("new mode multiplayer contracts", () => {
     m.phase = "results";
     m.rematch("p0");
     expect(m.session.observe().guardian!.descriptor).toEqual(descriptor);
-    m.ready("p0");
-    expect(m.start()).toBe(true);
+    expect(m.lobby()).toMatchObject({ phase: "countdown", countdown: 180 });
     for (let i = 0; i < 180; i++) m.advance();
     expect(m.session.observe().guardian!.descriptor).toEqual(descriptor);
     const other = start("crypt-guardian", 1, "guardian-other");

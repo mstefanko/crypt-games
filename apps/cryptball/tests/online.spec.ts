@@ -550,3 +550,91 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     await Promise.all(pages.map(page => page.close()));
   }
 });
+
+test("Snowball victory shows the finished athletes and a single vote replays the match", async ({
+  page, baseURL,
+}, info) => {
+  test.setTimeout(300_000);
+  const { BUILD, PROTOCOL } = await import("../protocol");
+  const opponent = await new Client(process.env.CRYPTBALL_TEST_SERVER ?? "http://127.0.0.1:2568").create("cryptball", {
+    build: BUILD, protocol: PROTOCOL, private: true, sportId: "snowball",
+    name: "Juniper", skin: "keeper", preferredTeamId: "bats",
+  });
+  let lobby: import("../protocol").Lobby | undefined;
+  opponent.onMessage("*", () => {});
+  opponent.onMessage("lobby", value => { lobby = value; });
+  try {
+    opponent.send("ready");
+    const url = new URL("/games/cryptball/", baseURL);
+    url.searchParams.set("room", opponent.roomId);
+    url.searchParams.set("sport", "snowball");
+    await page.goto(url.href);
+    await enterName(page, "Rowan");
+    await page.getByRole("button", { name: "Start match", exact: true }).click();
+    const replay = page.getByRole("button", { name: "Play again", exact: true });
+    await expect(replay).toBeVisible({ timeout: 135_000 });
+    await expect(page.locator("#overlay")).toContainText("Juniper");
+    await expect(page.locator("#overlay")).toContainText("Rowan");
+    await page.screenshot({ path: info.outputPath("snowball-victory-desktop.png") });
+    for (const [width, height] of [[844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await replay.scrollIntoViewIfNeeded();
+      await expect(replay).toBeInViewport();
+      await page.screenshot({ path: info.outputPath(`snowball-victory-${width}.png`) });
+    }
+    await replay.click();
+    await expect.poll(() => lobby?.returning?.length).toBe(1);
+    expect(lobby?.phase).toBe("results");
+    const epoch = lobby!.epoch;
+    opponent.send("rematch");
+    await expect.poll(() => lobby?.epoch).toBe(epoch + 1);
+    await expect.poll(() => lobby?.phase, {timeout: 10000}).toBe("playing");
+    await expect(page.locator("#game")).toHaveAttribute("data-phase", "play", { timeout: 15_000 });
+
+    // In the second match only the other player opts in.
+    await expect(replay).toBeVisible({ timeout: 135_000 });
+    opponent.send("rematch");
+    await expect.poll(() => lobby?.phase, { timeout: 40_000 }).toBe("waiting");
+    expect(lobby?.seats.map(seat => [seat.name, seat.ready])).toEqual([["Juniper", true]]);
+    await expect(page.getByRole("button", { name: "Play online", exact: true })).toBeVisible();
+    await expect(page.locator("#notice")).toContainText("replay window");
+  } finally {
+    await opponent.leave();
+  }
+});
+
+test("a returning player recruits from the waiting room and sees the new countdown", async ({
+  page, baseURL,
+}) => {
+  test.setTimeout(200_000);
+  const { BUILD, PROTOCOL } = await import("../protocol");
+  const client = new Client(process.env.CRYPTBALL_TEST_SERVER ?? "http://127.0.0.1:2568");
+  const options = { build: BUILD, protocol: PROTOCOL, sportId: "snowball" };
+  const opponent = await client.create("cryptball", { ...options, private: true, name: "Aspen" });
+  opponent.onMessage("*", () => {});
+  let recruit: Room | undefined;
+  try {
+    opponent.send("ready");
+    const url = new URL("/games/cryptball/", baseURL);
+    url.searchParams.set("room", opponent.roomId);
+    url.searchParams.set("sport", "snowball");
+    await page.goto(url.href);
+    await enterName(page, "Willow");
+    await page.getByRole("button", { name: "Start match", exact: true }).click();
+    const replay = page.getByRole("button", { name: "Play again", exact: true });
+    await expect(replay).toBeVisible({ timeout: 135_000 });
+    await replay.click();
+    await expect(page.locator(".lobby-roster")).toContainText("Willow", { timeout: 40_000 });
+
+    recruit = await client.joinById(opponent.roomId, { ...options, name: "Cedar" });
+    recruit.onMessage("*", () => {});
+    recruit.send("ready");
+    await page.getByRole("button", { name: "Start match", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /Starting in/ })).toBeVisible();
+    await expect(page.locator(".victory-panel")).toHaveCount(0);
+    await expect(page.locator("#game")).toHaveAttribute("data-phase", "play", { timeout: 15_000 });
+  } finally {
+    if (recruit) await recruit.leave();
+    if (opponent.connection.isOpen) await opponent.leave();
+  }
+});

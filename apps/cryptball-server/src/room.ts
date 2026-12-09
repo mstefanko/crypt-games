@@ -2,6 +2,7 @@ import { Room, type Client } from "@colyseus/core";
 import {
   BUILD,
   PROTOCOL,
+  REMATCH_EXPIRED,
   FRIENDS_OBSERVER_CAP,
   NETWORK_LIMITS,
   encodeSnapshot,
@@ -64,6 +65,7 @@ export class CryptballRoom extends Room {
   private debt = 0;
   private emptyAt: number | null = null;
   private lobbyKey = "";
+  private lobbyEpoch = 0;
   private lobbyDirtyKey = "";
   private stableSince = 0;
   private resync = new Map<string, { at: number; request: ResyncRequest }>();
@@ -186,6 +188,7 @@ export class CryptballRoom extends Room {
       build?: string;
       protocol?: number;
       sportId?: unknown;
+      shuffle?: boolean;
       admissionTicket?: string;
       groupKey?: string;
       memberId?: string;
@@ -197,10 +200,10 @@ export class CryptballRoom extends Room {
       options.protocol !== PROTOCOL
     )
       throw Error("Refresh or retry matchmaking");
-    if (
-      options.sportId !== undefined &&
-      resolveSportId(options.sportId) !== this.authority.sportId
-    )
+    const sportId = options.sportId !== undefined ? resolveSportId(options.sportId) : undefined;
+    const joinShuffleQueue = options.shuffle === true && this.authority.shuffle &&
+      sportId === this.authority.matchmakingSportId;
+    if (sportId !== undefined && sportId !== this.authority.sportId && !joinShuffleQueue)
       throw Error(
         "This room plays a different sport. Select its sport to join.",
       );
@@ -211,6 +214,7 @@ export class CryptballRoom extends Room {
         throw Error("This court is full. Choose another court.");
       return ticket;
     }
+    if (!this.authority.canJoin()) throw Error("Room unavailable");
     return true;
   }
   onJoin(
@@ -249,10 +253,18 @@ export class CryptballRoom extends Room {
     this.sendLobby();
     this.sendSnapshot(client, []);
   }
+  private hasSeat(client: Client) {
+    return this.authority.peers.has(client.sessionId) || this.authority.observers.has(client.sessionId);
+  }
+  private closeExpiredSeat(client: Client) {
+    if (this.authority.friends) client.leave(4002, "Back to friends lobby");
+    else client.leave(REMATCH_EXPIRED, "Your rematch seat expired");
+  }
   async onDrop(client: Client, code?: number) {
+    const hadSeat = this.hasSeat(client);
     this.authority.drop(client.sessionId);
     this.sendLobby();
-    if (code === 4000 || code === 4001 || code === 4002) return;
+    if (!hadSeat || code === 4000 || code === 4001 || code === 4002 || code === REMATCH_EXPIRED) return;
     try {
       await this.allowReconnection(client, 15);
     } catch {
@@ -260,11 +272,19 @@ export class CryptballRoom extends Room {
     }
   }
   onReconnect(client: Client) {
+    if (!this.hasSeat(client)) {
+      this.closeExpiredSeat(client);
+      return;
+    }
     this.slowDropped.delete(client.sessionId);
     for (const [memberId, previous] of this.memberClients)
       if (previous.sessionId === client.sessionId)
         this.memberClients.set(memberId, client);
     this.authority.reconnect(client.sessionId);
+    if (!this.hasSeat(client)) {
+      this.closeExpiredSeat(client);
+      return;
+    }
     this.sendLobby();
     this.sendSnapshot(client, []);
   }
@@ -318,18 +338,16 @@ export class CryptballRoom extends Room {
       while (this.debt >= 1000 / 60 && steps++ < 4) {
         this.debt -= 1000 / 60;
         const tickStarted = performance.now();
+        const previousPhase = this.authority.phase;
         this.authority.advance();
-        if (this.authority.friends) {
-          for (const client of this.clients)
-            if (
-              !this.authority.peers.has(client.sessionId) &&
-              !this.authority.observers.has(client.sessionId)
-            )
-              client.leave(4002, "Back to friends lobby");
-        }
         work.tickMs.observe(performance.now() - tickStarted);
-        snapshotDue ||= this.authority.tick % 3 === 0;
+        snapshotDue ||= this.authority.tick % 3 === 0 ||
+          (previousPhase !== "results" && this.authority.phase === "results");
       }
+      for (const client of this.clients) {
+        if (!this.hasSeat(client)) this.closeExpiredSeat(client);
+      }
+      if (this.authority.epoch !== this.lobbyEpoch) this.sendLobby(false);
       if (snapshotDue) {
         // Capture only the newest state after catch-up; drain once to retain every event.
         const events = this.authority.session.drainEvents();
@@ -471,6 +489,7 @@ export class CryptballRoom extends Room {
       key = JSON.stringify(lobby);
     if (key === this.lobbyKey) return;
     this.lobbyKey = key;
+    this.lobbyEpoch = lobby.epoch;
     this.broadcast("lobby", lobby);
   }
 }

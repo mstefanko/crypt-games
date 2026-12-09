@@ -153,11 +153,11 @@ test("a shared friends link admits named players, starts Dodge and lets a third 
 
 test("Play next holds a spectator through a vacancy and seats them at the next actual match", async ({
   browser,
-}) => {
+}, info) => {
   test.setTimeout(300_000);
   const { Client } = await import("@colyseus/sdk");
   const { BUILD, PROTOCOL } = await import("../protocol");
-  const client = new Client("http://127.0.0.1:2568");
+  const client = new Client(process.env.CRYPTBALL_TEST_SERVER ?? "http://127.0.0.1:2568");
   const shared = { build: BUILD, protocol: PROTOCOL };
   const rooms: import("@colyseus/sdk").Room[] = [];
   const viewer = await browser.newPage();
@@ -204,7 +204,6 @@ test("Play next holds a spectator through a vacancy and seats them at the next a
     let epoch = 0;
     mike.onMessage("lobby", (lobby: import("../protocol").Lobby) => {
       epoch = lobby.epoch;
-      if (lobby.phase === "results") mike.send("rematch");
     });
     const jeff = await seat(second);
     jeff.onMessage("lobby", () => {});
@@ -241,17 +240,14 @@ test("Play next holds a spectator through a vacancy and seats them at the next a
       "data-controlled-id",
       "",
     );
+    const result = viewer.locator("#overlay");
+    await expect(result).toContainText("Jeff", { timeout: 245_000 });
+    await expect(result).toContainText("Mike");
+    await viewer.screenshot({ path: info.outputPath("team-victory-watcher.png") });
+    mike.send("rematch");
     await expect
       .poll(() => epoch, { timeout: 245_000, intervals: [500] })
       .toBe(2);
-    await expect(viewer.locator(".lobby-roster")).toContainText("Jo");
-    await expect(viewer.locator(".lobby-roster")).toContainText("Mike");
-    const drawer = viewer.locator("#friends-panel details");
-    if (await drawer.evaluate((el) => (el as HTMLDetailsElement).open))
-      await drawer.locator("summary").click();
-    await viewer
-      .getByRole("button", { name: "Start match", exact: true })
-      .click();
     await expect(viewer.locator("#game")).toHaveAttribute(
       "data-controlled-id",
       /^player-\d$/,

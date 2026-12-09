@@ -962,3 +962,225 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 .snow-placements li span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snow-placements li span:nth-child(n+3) { text-align: right; }
 .snow-placements li[data-local=true] { color: #ffe6a9; background: #343040; }
+
+/* Online results keep the rematch controls visible while match details scroll. */
+#overlay.victory-mode:not([hidden]),
+#overlay:has(.victory-panel):not([hidden]) {
+  inset: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: 14px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 5%, #203647ba, #0d151ff5 80%);
+}
+#game:has(#overlay.victory-mode:not([hidden])) #prompt { visibility: hidden; }
+#game:has(#friends-panel:not([hidden])) #overlay.victory-mode { bottom: 58px; }
+#game:has(#overlay.victory-mode:not([hidden])) #friends-panel { top: auto; bottom: 8px; }
+
+.victory-panel {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: min(100%, 860px);
+  min-height: 0;
+  max-height: 100%;
+  border: 1px solid #5b7684;
+  border-radius: 14px;
+  background: #101c28;
+  box-shadow: 0 16px 56px #050a13ad;
+  text-align: left;
+  overflow: hidden;
+  color: #fff1db;
+}
+.victory-scroll {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-color: #5d7d8b #172733;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.victory-scroll:focus-visible { outline: 2px solid #fff1db; outline-offset: -3px; }
+.victory-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36%;
+  align-items: stretch;
+  min-height: 214px;
+  border-bottom: 1px solid #567383;
+  background:
+    linear-gradient(90deg, #101c28fa 5%, #122330e8 36%, #13253456 75%, #162b3c51),
+    var(--victory-art) 65% 50% / cover #20394a;
+}
+.victory-headline {
+  z-index: 1;
+  min-width: 0;
+  align-self: center;
+  padding: 20px 0 20px 26px;
+}
+#overlay .victory-hero .victory-eyebrow {
+  margin-bottom: 14px;
+  color: #cadce5;
+  font-size: 11px;
+  letter-spacing: .10em;
+  text-transform: uppercase;
+}
+.victory-result-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--victory-accent);
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.victory-headline h2 {
+  color: #fff1db;
+  font-size: clamp(28px, 4.6vw, 55px);
+  line-height: 1.02;
+  letter-spacing: -.06em;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 12px #081320;
+}
+#overlay .victory-hero .victory-finish {
+  margin-top: 10px;
+  color: #e1e9e9;
+  font-size: 13px;
+}
+.victory-score {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+  color: #c0cdd1;
+  font-size: 14px;
+}
+.victory-score span[style] { display: flex; align-items: center; gap: 8px; color: var(--club-color); }
+.victory-score b { color: #fff1db; font-size: 22px; }
+.victory-score small { color: #cadce5; }
+.victory-hero-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: radial-gradient(ellipse 48% 46% at 50% 55%, #b1e8f44f, transparent);
+}
+.victory-hero-art:empty { background: none; }
+.victory-hero-art img { display: block; filter: drop-shadow(0 4px 5px #040c15c4); }
+.victory-portrait { width: auto; height: 176px; max-width: 100%; object-fit: contain; image-rendering: pixelated; }
+.victory-crest { width: 20px; height: 20px; object-fit: contain; }
+.victory-hero-art .victory-crest { width: clamp(50px, 10vw, 104px); height: auto; max-width: 44%; }
+.victory-hero-art .victory-crest:only-child { width: clamp(68px, 15vw, 126px); max-width: 82%; }
+
+.victory-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 12px;
+}
+.victory-card {
+  min-width: 0;
+  border: 1px solid #3b5565;
+  border-radius: 8px;
+  background: #142331;
+  overflow: hidden;
+}
+.victory-card h3 {
+  margin: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid #3b5565;
+  background: #1b3142;
+  color: #f4f2e4;
+  font-size: 13px;
+}
+.victory-card small { color: #bfced5; font-size: 11px; font-weight: normal; }
+.victory-card ul { margin: 0; padding: 0; list-style: none; }
+.victory-standings { width: 100%; border-collapse: collapse; font-size: 13px; }
+.victory-standings th, .victory-standings td { padding: 6px 8px; line-height: 1.35; text-align: left; }
+.victory-standings td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.victory-standings th:first-child, .victory-standings td:first-child { padding-left: 12px; }
+.victory-standings thead { color: #c0d2dc; font-size: 10px; text-transform: uppercase; }
+.victory-standings tbody tr { border-top: 1px solid #2b4454; }
+.victory-standings tbody th { overflow-wrap: anywhere; }
+.victory-standings [data-winner="true"] { color: #fff4d6; background: #3b392b; }
+.victory-standings [data-winner="true"] td:first-child { color: #ffdd99; font-weight: bold; }
+.victory-live-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 5px 9px;
+  align-items: baseline;
+  padding: 7px 12px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.victory-live-row + .victory-live-row { border-top: 1px solid #2b4454; }
+.victory-live-name { font-weight: bold; overflow-wrap: anywhere; }
+.victory-live-kind, .victory-live-state { color: #c0d2dc; font-size: 12px; }
+.victory-live-state { text-align: right; }
+.victory-live-state[data-ready="true"] { color: #a1efcf; }
+#overlay .victory-empty { padding: 8px 12px; font-size: 12px; color: #c0d2dc; }
+.victory-finished-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+.victory-finished-teams section { padding: 8px 12px; min-width: 0; }
+.victory-finished-teams h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--club-color);
+  font-size: 13px;
+}
+.victory-finished-teams li { display: grid; gap: 2px; margin: 7px 0 3px; font-size: 12px; overflow-wrap: anywhere; }
+
+.victory-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid #516c79;
+  background: #1a2b39;
+}
+.victory-next-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; font-size: 14px; }
+.victory-time { color: #ffd998; font-size: 11px; font-variant-numeric: tabular-nums; }
+#overlay .victory-next-status { margin-top: 3px; color: #d6e4e9; font-size: 12px; line-height: 1.35; }
+.victory-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+.victory-actions button { min-height: 44px; border-radius: 6px; font-size: 13px; }
+.victory-actions [data-result-action="rematch"] { min-width: 132px; }
+.victory-actions button[aria-disabled="true"] {
+  border-color: #698d91;
+  background: #23444c;
+  color: #c3e4df;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+}
+.victory-actions .primary:not([aria-disabled="true"]):hover { background: #2f7770; }
+
+@media (max-width: 560px) and (orientation: portrait) {
+  #overlay.victory-mode:not([hidden]), #overlay:has(.victory-panel):not([hidden]) { padding: 8px; }
+  .victory-hero { grid-template-columns: minmax(0, 1fr) 34%; min-height: 152px; }
+  .victory-headline { padding: 15px 0 15px 14px; }
+  .victory-headline h2 { font-size: clamp(26px, 8vw, 38px); }
+  #overlay .victory-hero .victory-eyebrow { margin-bottom: 8px; font-size: 10px; }
+  .victory-hero-art { gap: 4px; padding-inline: 6px; }
+  .victory-portrait { height: 120px; }
+  .victory-details { grid-template-columns: minmax(0, 1fr); padding: 8px; gap: 8px; }
+  .victory-next { display: grid; padding: 9px 10px; gap: 8px; }
+  .victory-actions { display: grid; grid-template-columns: 1.1fr 1fr; }
+  .victory-actions [data-result-action="rematch"] { min-width: 0; }
+}
+@media (max-height: 440px) and (orientation: landscape) {
+  #overlay.victory-mode:not([hidden]), #overlay:has(.victory-panel):not([hidden]) { padding: 7px; }
+  .victory-hero { min-height: 134px; }
+  .victory-headline { padding: 12px 0 12px 16px; }
+  .victory-headline h2 { font-size: clamp(24px, 4.4vw, 40px); }
+  #overlay .victory-hero .victory-eyebrow { margin-bottom: 6px; }
+  .victory-portrait { height: 112px; }
+  .victory-hero-art .victory-crest:only-child { width: 86px; }
+  .victory-details, .victory-next { gap: 8px; padding: 6px 9px 8px; }
+  .victory-live-kind, .victory-live-state { font-size: 11px; }
+}
