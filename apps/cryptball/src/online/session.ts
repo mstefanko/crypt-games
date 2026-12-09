@@ -1,4 +1,4 @@
-import { multiplayerEndpoint, reconnectAfterReload } from "./connection";
+import { courtStorageBase, multiplayerEndpoint, reconnectAfterReload, savedCourtToken } from "./connection";
 import type { MusicStamp } from "../audio-music-policy";
 import { Client, type Room } from "@colyseus/sdk";
 import { LateLaunchPresentation } from "./late-launch";
@@ -148,17 +148,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     lastAppliedTick: 0,
     lastAppliedAt: 0,
   };
-  const storageBase = `cryptball-reconnect:v${PROTOCOL}:${BUILD}:${endpoint}` +
-    (options.groupKey ? `:friends:${options.groupKey}` : "");
-  const saved = (code?: string) => {
-    try {
-      return sessionStorage.getItem(
-        code ? `${storageBase}:room:${code}` : `${storageBase}:${sportId}`,
-      );
-    } catch {
-      return null;
-    }
-  };
+  const storageBase = courtStorageBase(endpoint, options.groupKey);
+  const saved = (code?: string) => savedCourtToken(sportId, code, storageBase);
   let persisted: { token: string; sport: typeof sportId; roomId?: string } | undefined;
   const save = (token: string | null, roomId = room?.roomId) => {
     if (token && persisted?.token === token && persisted.sport === sportId && persisted.roomId === roomId) return;
@@ -402,13 +393,15 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       room?.send(suspended ? "suspend" : "resume");
   }
   function selectAppearance(appearance: SnowballAppearance) {
-    if (lobby?.sportId !== "snowball" || lobby.phase !== "waiting" || !room) return;
+    if (lobby?.sportId !== "snowball" || lobby.phase !== "waiting" || !room || observer ||
+        status === "reconnecting" || status === "interrupted" || status === "left") return false;
     const seat = lobby.seats.find(seat => seat.id === room?.sessionId && seat.connected);
-    if (!seat) return;
+    if (!seat) return false;
     const previous = pendingAppearances.at(-1) ?? { color: seat.avatarColor, skin: seat.skin };
-    if (previous.color === appearance.color && previous.skin === appearance.skin) return;
+    if (previous.color === appearance.color && previous.skin === appearance.skin) return true;
     pendingAppearances.push(appearance);
     room.send("avatar", { teamId: appearance.color, skin: appearance.skin });
+    return true;
   }
 
   function bind(next: Room, initialAppearance?: SnowballAppearance, reservedColor?: TeamId) {

@@ -1,3 +1,4 @@
+import { savedCourtToken } from "./online/connection";
 import { characterSelect } from "./character-select";
 import { SnowballGamepad } from "./snowball-gamepad";
 import { COURT_ACTIONS, resolveCourtAction, type CourtAction } from "./court-intent";
@@ -403,6 +404,7 @@ export async function mountCryptball() {
     actions: [string, () => void][],
     eyebrow = "CRYPTBALL",
     focusPrimary = true,
+    retainedLineup?: HTMLElement,
   ) {
     overlay.className = "";
     game.dataset.menu = ["title", "online-lobby", "online-choice", "friends", "friends-directory", "snow-character-setup", "online-name"].includes(screen) ? "setup" : "other";
@@ -412,7 +414,11 @@ export async function mountCryptball() {
     duckButton.hidden = true;
     touchCues.hidden = true;
     modeHud.hidden = true;
-    overlay.replaceChildren();
+    if (retainedLineup) {
+      for (const child of Array.from(overlay.children)) {
+        if (child !== retainedLineup) child.remove();
+      }
+    } else overlay.replaceChildren();
     const e = document.createElement("p");
     e.className = "eyebrow";
     e.textContent = eyebrow;
@@ -429,9 +435,11 @@ export async function mountCryptball() {
     actions.forEach(([label, fn], i) =>
       buttons.append(button(label, fn, i === 0)),
     );
-    if (eyebrow) overlay.append(e);
-    overlay.append(h);
-    if (description) overlay.append(p);
+    const header = document.createDocumentFragment();
+    if (eyebrow) header.append(e);
+    header.append(h);
+    if (description) header.append(p);
+    overlay.prepend(header);
     overlay.append(buttons);
     h.tabIndex = -1;
     overlay.setAttribute("aria-label", title);
@@ -952,6 +960,7 @@ export async function mountCryptball() {
     if (!recovering) watcherRetry = 0;
     let next: OnlineSession | null = null;
     const owner = friendsSession;
+    const avatar = id === "snowball" ? { skin: prefs.skin, color: prefs.avatarColor } : undefined;
     const current = () =>
       generation === onlineJoinGeneration &&
       request === courtRequest &&
@@ -961,7 +970,7 @@ export async function mountCryptball() {
     try {
       const reservation = restore
         ? null
-        : await friendsSession.court(id, courtId, intent, newCourt, id === "snowball" ? { skin: prefs.skin, color: prefs.avatarColor } : undefined);
+        : await friendsSession.court(id, courtId, intent, newCourt, avatar);
       if (generation !== onlineJoinGeneration || request !== courtRequest) return;
       if (!source) notice.textContent = "Opening court…";
       const { createOnlineSession } = await import("./online/session");
@@ -1038,7 +1047,7 @@ export async function mountCryptball() {
         transferringCourt = source;
         if (!restore || !courtId || !(await candidate.reconnectCourt(courtId))) {
           await candidate.connectReservation(
-            reservation ?? (await owner.court(id, courtId, intent)),
+            reservation ?? (await owner.court(id, courtId, intent, false, avatar)),
           );
         }
         await candidate.waitForCourtReady();
@@ -1148,6 +1157,16 @@ export async function mountCryptball() {
     onlineLobbyKey = key;
     screen = "online-lobby";
     const seat = lobby.seats.find((seat) => seat.id === online?.participantId);
+    const appearance = sportId === "snowball" && seat?.connected && !online.spectator && lobby.phase === "waiting"
+      ? {
+          skin: online.pendingAppearance?.skin ?? seat.skin ?? "knight",
+          color: online.pendingAppearance?.color ?? seat.avatarColor ?? TEAM_IDS[Number(seat.playerId.slice(7)) % TEAM_IDS.length]!,
+        }
+      : undefined;
+    const existingLineup = overlay.querySelector<HTMLElement>(".snow-lobby-lineup");
+    const existingCard = existingLineup?.querySelector<HTMLElement>(".snow-character-select");
+    const retainedLineup = wasLobby && appearance && existingCard?.dataset.skin === appearance.skin &&
+      existingCard.dataset.color === appearance.color ? existingLineup! : undefined;
     const canStart =
       lobby.phase === "waiting" &&
       (!friendsSession || !!seat) &&
@@ -1175,6 +1194,7 @@ export async function mountCryptball() {
       ],
       `ONLINE · ${sport().label.toUpperCase()}`,
       !wasLobby,
+      retainedLineup,
     );
     overlay.className = friendsSession ? "setup-menu lobby-menu friends-waiting" : "setup-menu lobby-menu";
     if (sportId === "snowball") {
@@ -1211,7 +1231,7 @@ export async function mountCryptball() {
       const rules = document.createElement("p");
       rules.className = "fine";
       rules.textContent = "Every hit counts, even during a truce. At time, health decides, then hits, then kickoff order.";
-      overlay.insertBefore(rules, roster);
+      overlay.insertBefore(rules, retainedLineup ?? roster);
       const fill = document.createElement("input");
       fill.type = "checkbox";
       fill.dataset.focusKey = "lobby-bot-fill";
@@ -1223,27 +1243,25 @@ export async function mountCryptball() {
       const choices = document.createElement("div");
       choices.className = "snow-lobby-choices";
       choices.append(label);
-      overlay.insertBefore(choices, roster);
-      if (seat?.connected && !online.spectator && lobby.phase === "waiting") {
+      overlay.insertBefore(choices, retainedLineup ?? roster);
+      if (retainedLineup) {
+        retainedLineup.querySelector(".lobby-roster")!.replaceWith(roster);
+      } else if (appearance) {
         const current = online;
         const lineup = document.createElement("div");
         lineup.className = "snow-lobby-lineup";
         overlay.insertBefore(lineup, roster);
-        const appearance = {
-          skin: current.pendingAppearance?.skin ?? seat.skin ?? "knight",
-          color: current.pendingAppearance?.color ?? seat.avatarColor ?? TEAM_IDS[Number(seat.playerId.slice(7)) % TEAM_IDS.length]!,
-        };
         lineup.append(characterSelect({
           ...appearance,
           onSkin(skin) {
+            if (!current.selectAppearance({ ...appearance, skin })) return false;
             appearance.skin = prefs.skin = skin;
             save();
-            current.selectAppearance({ ...appearance });
           },
           onColor(color) {
+            if (!current.selectAppearance({ ...appearance, color })) return false;
             appearance.color = prefs.avatarColor = color;
             save();
-            current.selectAppearance({ ...appearance });
           },
           announce: announceCharacter,
         }), roster);
@@ -1316,7 +1334,11 @@ export async function mountCryptball() {
     }
     if (!playerName || sportId === "snowball") {
       if (sportId === "snowball") screen = "online-name";
-      menu("Your name", "Shown above your athlete. Up to 24 characters.", [
+      const canResume = sportId === "snowball" && kind !== "private" && savedCourtToken(sportId, code);
+      const description = canResume
+        ? "Rejoining keeps your current character. Your selection applies to a new seat."
+        : "Shown above your athlete. Up to 24 characters.";
+      menu("Your name", description, [
         ["Back", sportId === "snowball" && kind !== "join" ? onlineChoices : title],
       ], sportId === "snowball" ? "SNOWBALL FIGHT" : undefined);
       playerNameForm("Continue", sportId === "snowball", () => { void connectOnline(kind, code); });

@@ -19,10 +19,12 @@ const colorNames = {
 type CharacterSelectOptions = {
   skin: SnowballSkin;
   color: TeamId;
-  onSkin: (skin: SnowballSkin) => void;
-  onColor: (color: TeamId) => void;
+  onSkin: (skin: SnowballSkin) => boolean | void;
+  onColor: (color: TeamId) => boolean | void;
   announce: (message: string) => void;
 };
+
+let nextCaption = 0;
 
 export function characterSelect({ skin, color, onSkin, onColor, announce }: CharacterSelectOptions): HTMLElement {
   const card = document.createElement("div");
@@ -39,6 +41,7 @@ export function characterSelect({ skin, color, onSkin, onColor, announce }: Char
   portrait.draggable = false;
 
   const caption = document.createElement("div");
+  caption.id = `snow-character-caption-${++nextCaption}`;
   caption.className = "snow-character-caption";
   const name = document.createElement("strong");
   const position = document.createElement("span");
@@ -57,17 +60,21 @@ export function characterSelect({ skin, color, onSkin, onColor, announce }: Char
   const count = SNOWBALL_SKINS.length;
   let index = SNOWBALL_SKINS.indexOf(skin);
   function render() {
+    card.dataset.skin = skin;
+    card.dataset.color = color;
     portrait.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${TEAMS[color].assetPrefix}.png`;
     name.textContent = characterNames[skin];
     position.textContent = `${index + 1} of ${count}`;
     label.style.setProperty("--snow-uniform-color", TEAMS[color].color);
   }
   function step(offset: number) {
-    index = (index + offset + count) % count;
-    skin = SNOWBALL_SKINS[index]!;
+    const nextIndex = (index + offset + count) % count;
+    const nextSkin = SNOWBALL_SKINS[nextIndex]!;
+    if (onSkin(nextSkin) === false) return;
+    index = nextIndex;
+    skin = nextSkin;
     render();
     announce(`${characterNames[skin]}, ${position.textContent}.`);
-    onSkin(skin);
   }
   function arrow(direction: "previous" | "next", symbol: string, offset: number) {
     const control = document.createElement("button");
@@ -75,6 +82,7 @@ export function characterSelect({ skin, color, onSkin, onColor, announce }: Char
     control.className = "snow-character-arrow";
     control.textContent = symbol;
     control.setAttribute("aria-label", direction === "previous" ? "Previous character" : "Next character");
+    control.setAttribute("aria-describedby", caption.id);
     control.dataset.focusKey = `snow-character-${direction}`;
     control.addEventListener("click", () => step(offset));
     return control;
@@ -90,10 +98,13 @@ export function characterSelect({ skin, color, onSkin, onColor, announce }: Char
   });
   palette.addEventListener("change", () => {
     if (!isTeamId(palette.value) || palette.value === color) return;
+    if (onColor(palette.value) === false) {
+      palette.value = color;
+      return;
+    }
     color = palette.value;
     render();
     announce(`${colorNames[color]} uniform.`);
-    onColor(color);
   });
   card.append(stage, caption, label);
   render();

@@ -1,3 +1,5 @@
+import type { SportId } from "../../sim/contract";
+import { BUILD, PROTOCOL } from "../../protocol";
 import type { Client } from "@colyseus/sdk";
 
 export function multiplayerEndpoint(override?: string): string {
@@ -11,6 +13,20 @@ export function multiplayerEndpoint(override?: string): string {
   throw Error(
     "Online play is not configured for this website yet. Solo and Practice are available.",
   );
+}
+
+export function courtStorageBase(endpoint: string, groupKey?: string): string {
+  return `cryptball-reconnect:v${PROTOCOL}:${BUILD}:${endpoint}` +
+    (groupKey ? `:friends:${groupKey}` : "");
+}
+
+export function savedCourtToken(sport: SportId, roomId?: string, base?: string): string | null {
+  try {
+    const prefix = base ?? courtStorageBase(multiplayerEndpoint());
+    return sessionStorage.getItem(roomId ? `${prefix}:room:${roomId}` : `${prefix}:${sport}`);
+  } catch {
+    return null;
+  }
 }
 
 // A reloaded tab can reach the server before it has observed the old socket

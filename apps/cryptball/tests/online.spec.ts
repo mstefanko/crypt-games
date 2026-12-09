@@ -263,6 +263,7 @@ for (const [sportId, label] of [
       fixture.send("ready");
       const url = new URL("/games/cryptball/", baseURL);
       url.searchParams.set("room", fixture.roomId);
+      const originalUniform = creator.getByLabel("Uniform color");
       const nextCharacter = creator.getByRole("button", { name: "Next character" });
       if (sportId === "snowball") {
         await creator.addInitScript(() => {
@@ -280,7 +281,8 @@ for (const [sportId, label] of [
         await expect.poll(() => creator.evaluate(() =>
           JSON.parse(localStorage.getItem("cryptball-preferences")!).teamId,
         )).toBe("owls");
-        await nextCharacter.focus();
+        await originalUniform.evaluate(select => { select.setAttribute("data-open-picker", "original"); });
+        await originalUniform.focus();
         url.searchParams.set("sport", "snowball");
       }
       await returning.goto(url.href);
@@ -305,7 +307,8 @@ for (const [sportId, label] of [
       if (sportId === "snowball") {
         await expect(creator.locator(".lobby-roster")).toContainText("Frost");
         await creator.bringToFront();
-        await expect(nextCharacter).toBeFocused();
+        await expect(originalUniform).toBeFocused();
+        await expect(originalUniform).toHaveAttribute("data-open-picker", "original");
         await nextCharacter.press("Enter");
         await expect(creator.getByRole("group", { name: "Character selection" })).toContainText("Lantern Keeper");
         await expect(returning.getByRole("group", { name: "Character selection" })).toContainText("Graveyard Groundskeeper");
@@ -358,6 +361,7 @@ for (const [sportId, label] of [
         });
       }
       await returning.reload();
+      if (sportId === "snowball") await expect(returning.getByText(/rejoining keeps your current character/i)).toBeVisible();
       await enterName(returning);
       await enterOnlineCourt(returning, sportId, label);
       if (sportId === "snowball") {
