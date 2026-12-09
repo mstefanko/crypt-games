@@ -1,0 +1,63 @@
+{
+  "renderer": "Chromium live AudioContext, CryptballAudio/CourtMixer, final mix tap",
+  "seed": 71337,
+  "activeIds": [
+    "player-0",
+    "player-1",
+    "player-2",
+    "player-3",
+    "player-4",
+    "player-5",
+    "player-6",
+    "player-7"
+  ],
+  "listener": "player-0",
+  "authorityBuild": "cryptball-v1-230e7e4bf59d7fe5b7ac722e",
+  "eventTraceSha256": "c308a9fe0440f417c40551a81ad05e13b558d81ffd75abeb1101b127318e8048",
+  "ticks": 863,
+  "tickRate": 60,
+  "sampleRate": 48000,
+  "durationSeconds": 16.383333333333333,
+  "resultsTailSeconds": 2,
+  "musicVolume": 0.7,
+  "effectsVolume": 0.8,
+  "eventCounts": {
+    "whistle": 1,
+    "snowball-windup": 41,
+    "snowball-throw": 39,
+    "snowball-splat": 38,
+    "snowball-hit": 21,
+    "snowball-gather": 45,
+    "snowball-ready": 35,
+    "snowball-eliminated": 7,
+    "match-end": 1
+  },
+  "recordings": {
+    "baseline": {
+      "file": "snowball-baseline.m4a",
+      "acceptedEffectVoices": 211,
+      "capacityDrops": 3,
+      "peak": 0.24538926780223846,
+      "rms": 0.04029585901011097,
+      "clippedSamples": 0,
+      "maxActiveVoices": 22
+    },
+    "after": {
+      "file": "snowball-after.m4a",
+      "acceptedEffectVoices": 58,
+      "capacityDrops": 0,
+      "peak": 0.1488390564918518,
+      "rms": 0.0198190596804154,
+      "clippedSamples": 0,
+      "maxActiveVoices": 8
+    }
+  },
+  "standaloneMusic": {
+    "file": "snowball-music.m4a",
+    "title": "Tracks by Lanternlight",
+    "bpm": 108,
+    "bars": 32,
+    "musicVolume": 0.7,
+    "duelPressure": false
+  }
+}

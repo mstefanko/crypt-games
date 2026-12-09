@@ -6,12 +6,14 @@ export interface MusicStamp { matchId: string; epoch: number; generation: number
 export interface MusicIntent { scene: CryptScoreId; pressure: number; alert: boolean; attackTell: boolean }
 /** Presentation only. All inputs must be confirmed observations, never prediction. */
 export function musicIntent(s: Observation): MusicIntent {
-  const base = { scene: s.phase === 'results' ? 'results' as const : s.sportId === 'snowball' ? 'crypt-dodge' as const : s.sportId, pressure: 0, alert: false, attackTell: false };
+  const base = { scene: s.phase === 'results' ? 'results' as const : s.sportId, pressure: 0, alert: false, attackTell: false };
   if (s.phase === 'results') return base;
   if (s.snowball) {
-    const survivors = s.snowball.activeIds.filter(id => s.snowball!.athletes[id].health > 0).length;
-    const alert = s.phase === 'play' && s.snowball.clock <= 10 * 60;
-    return { ...base, pressure: s.phase === 'play' && (survivors <= 2 || alert) ? 1 : 0, alert };
+    if (s.phase !== 'play') return base;
+    const snowball = s.snowball;
+    const survivors = snowball.activeIds.filter(id => snowball.athletes[id].health > 0).length;
+    const alert = snowball.clock <= 10 * 60;
+    return { ...base, pressure: survivors <= 2 || alert ? 1 : 0, alert };
   }
   if (s.mode === 'practice') return base;
   if (s.sportId === 'rift-volley') {

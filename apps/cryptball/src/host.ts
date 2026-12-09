@@ -1730,7 +1730,7 @@ export async function mountCryptball() {
     }
     pendingEvents.push(...events);
     if (!online) observeMusic();
-    audio.tick(observation, events, !!online);
+    audio.tick(observation, events, !!online, online?.spectator ? null : observation.controlledId);
     if (events.some((e) => e.type === "strike" && e.team === 0))
       practicePrompt =
         sportId === "rift-volley"

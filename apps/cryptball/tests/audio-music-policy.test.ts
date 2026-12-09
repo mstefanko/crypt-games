@@ -38,15 +38,19 @@ describe('confirmed music policy', () => {
 
 it("warns about the Snowball clock and scores results by individual winner", () => {
   const s = createCryptballSession({ sportId: 'snowball' }).observe();
+  expect(musicIntent(s)).toMatchObject({ scene: 'snowball', pressure: 0, alert: false });
   s.phase = 'play';
+  s.snowball!.clock = 601;
   const before = musicObservation(s);
+  expect(before.intent).toMatchObject({ scene: 'snowball', pressure: 0, alert: false });
   s.tick++;
   s.snowball!.clock = 600;
   const warning = musicObservation(s);
-  expect(warning.intent.alert).toBe(true);
+  expect(warning.intent).toMatchObject({ scene: 'snowball', pressure: 1, alert: true });
   expect(transitionSting(before, warning, s, 0)).toBe('match-point');
   s.tick++;
   s.phase = 'results';
+  expect(musicIntent(s)).toMatchObject({ scene: 'results', pressure: 0, alert: false });
   s.snowball!.winnerId = s.controlledId;
   expect(transitionSting(warning, musicObservation(s), s, 0)).toBe('victory');
   s.snowball!.winnerId = s.players.find(p => p.id !== s.controlledId)!.id;

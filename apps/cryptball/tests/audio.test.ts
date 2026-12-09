@@ -3,16 +3,16 @@ import { compileScore } from "@onepage/music-core/runtime";
 import { validateScore } from "@onepage/project";
 import { cryptballScore, cryptScore, CRYPT_SCORE_REGISTRY, BAR_TICKS } from "../src/audio-score";
 import { effectsAuditionScore, eventCue, specialCue } from "../src/audio-effects";
-import { createInitialState } from "../sim/session";
+import { createCryptballSession, createInitialState } from "../sim/session";
 
-const device = vi.hoisted(() => ({ time: 0, playing: false, renders: [] as { patch: string; pitch: number; gain: number; at: number; stop: ReturnType<typeof vi.fn> }[], starts: 0, stop: vi.fn(), energy: [] as number[], gain: vi.fn(), trackGain: vi.fn(), running: "running" }));
+const device = vi.hoisted(() => ({ time: 0, playing: false, renders: [] as { patch: string; pitch: number; gain: number; at: number; stop: ReturnType<typeof vi.fn> }[], starts: 0, scenes: [] as string[], stop: vi.fn(), energy: [] as number[], gain: vi.fn(), trackGain: vi.fn(), running: "running" }));
 vi.mock("@onepage/music-web-audio", () => ({
   AudioEngine: class {
     get currentTime() { return device.time; }
     get activeVoiceCount() { return 0; }
     get isPlaying() { return device.playing; }
     async enable() {}
-    async play() { device.starts++; device.playing = true; }
+    async play(score: { id: string }) { device.starts++; device.scenes.push(score.id); device.playing = true; }
     get transportOrigin() { return 0; }
     setTrackGain = device.trackGain;
     setEnergy(energy: number) { device.energy.push(energy); }
@@ -35,12 +35,12 @@ async function running() {
 }
 afterEach(async () => {
   for (const audio of owned.splice(0)) await audio.engine.dispose();
-  device.time = 0; device.renders.length = 0; device.starts = 0; device.playing = false; device.energy.length = 0; vi.clearAllMocks();
+  device.time = 0; device.renders.length = 0; device.starts = 0; device.scenes.length = 0; device.playing = false; device.energy.length = 0; vi.clearAllMocks();
 });
 
 describe("original crypt score", () => {
   it("has distinct valid arrangements with silent optional pressure tracks", () => {
-    expect(CRYPT_SCORE_REGISTRY).toHaveLength(8);
+    expect(CRYPT_SCORE_REGISTRY).toHaveLength(9);
     for (const [id] of CRYPT_SCORE_REGISTRY) {
       const score = cryptScore(id);
       expect(validateScore(score)).toEqual({ valid: true, errors: [] });
@@ -172,6 +172,29 @@ describe('confirmed adaptive score', () => {
     expect(device.renders).toHaveLength(renders);
     audio.observeMusic({ ...state, overtime: false }, stamp(20, 0), 0);
     expect(device.trackGain).toHaveBeenLastCalledWith('pressure-drums', 1);
+  });
+  it('selects Snowball and layers final-duel pressure without restarting its loop', async () => {
+    const audio = await running();
+    const state = createCryptballSession({ sportId: 'snowball' }).observe();
+    state.phase = 'play';
+    state.snowball!.clock = 1200;
+    audio.observeMusic(state, stamp(1), 0);
+    await audio.engine.resume();
+    expect(device.scenes.at(-1)).toBe(cryptScore('snowball').id);
+    const starts = device.starts;
+    const survivors = state.snowball!.activeIds;
+    expect(survivors.length).toBeGreaterThan(2);
+    for (const id of survivors.slice(2)) state.snowball!.athletes[id]!.health = 0;
+    state.tick++;
+    device.trackGain.mockClear();
+    audio.tick(state, []);
+    expect(device.trackGain).not.toHaveBeenCalled();
+    audio.observeMusic(state, stamp(2), 0);
+    const bar = 240 / cryptScore('snowball').bpm;
+    expect(device.trackGain).toHaveBeenCalledWith('pressure-pulse', 1, bar, bar);
+    expect(device.trackGain).toHaveBeenCalledWith('pressure-drums', 1, bar, bar);
+    expect(device.starts).toBe(starts);
+    expect(device.renders).toHaveLength(0);
   });
   it('uses next-bar fades, replaces unstarted requests and holds audible pressure for two bars', async () => {
     const mixer = new CourtMixer(); mixer.selectScene('cryptball');

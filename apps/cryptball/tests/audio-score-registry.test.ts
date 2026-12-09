@@ -3,8 +3,8 @@ import { validateScore } from "@onepage/project";
 import { BAR_TICKS, CRYPT_SCORE_REGISTRY, CRYPT_STING_KINDS, cryptballScore, cryptScore, cryptSting } from "../src/audio-score";
 
 describe("native Crypt score registry", () => {
-  it("validates eight authored scenes and five one-shot stings", () => {
-    expect(CRYPT_SCORE_REGISTRY).toHaveLength(8);
+  it("validates nine authored scenes and five one-shot stings", () => {
+    expect(CRYPT_SCORE_REGISTRY).toHaveLength(9);
     for (const [id, title, bpm] of CRYPT_SCORE_REGISTRY) {
       const score = cryptScore(id);
       expect(validateScore(score)).toEqual({ valid: true, errors: [] });
@@ -25,7 +25,7 @@ describe("native Crypt score registry", () => {
   it("gives each sport distinct note arrangements beyond tempo", () => {
     const sports = CRYPT_SCORE_REGISTRY.filter(([id]) => id !== "menu" && id !== "results");
     const signatures = sports.map(([id]) => JSON.stringify(cryptScore(id).patterns));
-    expect(new Set(signatures).size).toBe(6);
+    expect(new Set(signatures).size).toBe(7);
     expect(cryptballScore()).toEqual(cryptScore("cryptball"));
     expect(cryptballScore(true)).toEqual(cryptScore("menu"));
     expect(cryptScore("menu").id).not.toBe(cryptScore("results").id);
@@ -66,6 +66,17 @@ describe("native Crypt score registry", () => {
       for (const [, delta] of edges) { active += delta; peak = Math.max(peak, active); }
       expect(peak).toBeLessThanOrEqual(14);
     }
+  });
+
+  it("leaves room around Snowball's brush rhythm and mallet phrases", () => {
+    const score = cryptScore("snowball");
+    expect(score.loop).toEqual({ startTick: 0, endTick: score.lengthTicks });
+    const melody = score.patterns.filter(p => p.id === "winter-call" || p.id === "winter-answer");
+    const speakingBars = new Set(melody.flatMap(p => p.notes.map(n => Math.floor(n.startTick / BAR_TICKS))));
+    expect(speakingBars.size).toBeLessThan(32);
+    expect(melody.flatMap(p => p.notes).every(n => n.pitch <= 76)).toBe(true);
+    expect(score.patterns.find(p => p.id === "winter-brush")!.notes.length).toBeLessThan(2 * 32);
+    expect(score.tracks.filter(t => t.minEnergy === 2).map(t => t.id)).toEqual(["pressure-pulse", "pressure-drums"]);
   });
 
   it("returns independent score data so callers cannot corrupt later selections", () => {

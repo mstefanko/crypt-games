@@ -1,5 +1,6 @@
 import { assertScore } from "@onepage/project";
 import type { Patch, Score } from "@onepage/game-runtime/audio";
+import { snowballScore } from "./audio-snowball-score";
 
 /** Original Crypt Games audition scores. No borrowed melodies or samples.
  * Native score data only; beat positions use 480 PPQ. */
@@ -11,6 +12,7 @@ export const CRYPT_SCORE_REGISTRY = [
   ['cryptcheck', 'Black Ice', 144, 'drive'],
   ['crypt-dodge', 'Bone Rattle', 136, 'ricochet'],
   ['crypt-guardian', 'The Last Gate', 112, 'boss'],
+  ['snowball', 'Tracks by Lanternlight', 108, 'winter'],
   ['results', 'Still Standing', 96, 'results'],
 ] as const;
 export type CryptScoreId = typeof CRYPT_SCORE_REGISTRY[number][0];
@@ -53,7 +55,13 @@ const calls: [number, number, number][][] = [
 export function cryptScore(id: CryptScoreId): Score {
   const a = CRYPT_SCORE_REGISTRY.find(a=>a[0]===id);
   if(!a) throw Error('Unknown arrangement '+id);
-  const [,title,bpm,style]=a, quiet=style==='menu'||style==='results';
+  const [,title,bpm,style]=a;
+  if (style === 'winter') {
+    const score = snowballScore(title, bpm);
+    assertScore(score);
+    return score;
+  }
+  const quiet=style==='menu'||style==='results';
   const bars=quiet?16:32, lengthTicks=bars*1920;
   const tracks: Score["tracks"]=lanes.map(([id,patchId,role,gain,pan,minEnergy])=>({id,name:id,patchId,role,gain,pan,minEnergy}));
   if(style==='funk') tracks.find(t=>t.id==='hook')!.patchId='organ';

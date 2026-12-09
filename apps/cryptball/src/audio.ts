@@ -4,7 +4,8 @@ import type { Observation, CryptballEvent } from "./contract";
 import { cryptballScore, cryptScore, cryptSting, type CryptScoreId, type CryptStingKind } from "./audio-score";
 import { compileScore } from "@onepage/music-core/runtime";
 import { musicObservation, transitionSting, continuousMusic, type MusicObservation, type MusicStamp } from "./audio-music-policy";
-import { eventCue, specialCue, EFFECT_MIX_GAIN, type AudioCue, type CueVoice } from "./audio-effects";
+import { eventCue, specialCue, snowballEffectCue, EFFECT_MIX_GAIN, type AudioCue, type CueVoice } from "./audio-effects";
+import { isSnowballEffect, SnowballEffectMix, type SnowballEffectEvent } from "./snowball-effect-mix";
 
 /** The app owns only its eight effect voices and music gain automation. The synth
  * remains the sole context/transport owner; M2Audio gates all unlock/mute/lifecycle.
@@ -159,6 +160,7 @@ export class CryptballAudio {
   private musicPrevious: MusicObservation | null = null;
   private lastBoard = -99;
   private seen = new Set<string>();
+  private readonly snowballEffects = new SnowballEffectMix();
   private previous: Pick<Observation, "tick" | "specials"> | null = null;
   private readonly base = cryptballScore();
   constructor(onError: (text: string) => void, private readonly mixer = new CourtMixer()) {
@@ -166,6 +168,7 @@ export class CryptballAudio {
   }
   resetMatch() {
     this.lastBoard = -99; this.seen.clear(); this.previous = null;
+    this.snowballEffects.reset();
     this.musicPrevious = null; this.mixer.selectScene('cryptball'); this.mixer.setPressure(0, true);
     this.engine.reset();
   }
@@ -194,12 +197,12 @@ export class CryptballAudio {
     this.musicPrevious = next;
   }
   volumes(music: number, effects: number) { this.mixer.setVolumes(music, effects); }
-  private emit(cue: AudioCue, key: string, tick: number, x = 0) {
+  private emit(cue: AudioCue, key: string, tick: number, x = 0, gain = 1) {
     this.mixer.pan = Math.max(-.6, Math.min(.6, x / 256 / 240));
     this.mixer.priority = cue.priority ?? false;
     const acceptedBefore = this.engine.stats().acceptedSounds;
     cue.voices.forEach((voice,index) => {
-      this.mixer.voice = voice;
+      this.mixer.voice = gain === 1 ? voice : { ...voice, gain: (voice.gain ?? .7) * gain };
       this.engine.effect(`${key}:${index}`, voice.patch, voice.pitch, voice.duration, tick);
     });
     this.mixer.voice = null; this.mixer.priority = false;
@@ -207,9 +210,10 @@ export class CryptballAudio {
     const stats = this.engine.stats();
     if (cue.duck && stats.acceptedSounds > acceptedBefore) this.mixer.duck();
   }
-  tick(state: Observation, events: readonly CryptballEvent[], authoritative = false) {
+  tick(state: Observation, events: readonly CryptballEvent[], authoritative = false, snowballListenerId: string | null = state.controlledId) {
     const previous = this.previous;
     const restored = previous !== null && state.tick < previous.tick;
+    const snowballEvents: SnowballEffectEvent[] = [];
     for (const [index,event] of events.entries()) {
       // Online intake already excludes reconnect history. Predicted display ticks
       // may run ahead of newly delivered authority, so they cannot age events.
@@ -222,6 +226,10 @@ export class CryptballAudio {
       if (this.seen.has(key)) continue;
       this.seen.add(key);
       if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value!);
+      if (state.sportId === "snowball" && isSnowballEffect(event)) {
+        snowballEvents.push({ event, key });
+        continue;
+      }
       const cue = eventCue(event, state.sportId);
       if (!cue) continue;
       if (["board", "post"].includes(event.type)) {
@@ -229,6 +237,10 @@ export class CryptballAudio {
         this.lastBoard = event.tick;
       }
       this.emit(cue, key, event.tick, event.x);
+    }
+    for (const { event, key, perspective, gain, panX } of this.snowballEffects.select(state, snowballEvents, snowballListenerId)) {
+      const cue = snowballEffectCue(event, perspective);
+      if (cue) this.emit(cue, key, event.tick, panX, gain);
     }
     // Only a phase crossed in a continuous observed activation can produce a
     // rush/scrape. Rejoining an already active move never invents its old tell.
