@@ -1,7 +1,23 @@
 import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, length, normalized } from "../../rules";
-import { coverTime, routeSnowball } from "./geometry";
+import { coverTime, routeSnowball, snowballCanStand, type Point } from "./geometry";
 import { SNOWBALL_CLOCK_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOW_HALF_WIDTH, SNOW_COVER } from "./spec";
+
+export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point) {
+  const away = normalized(prop.x * F - target.x, prop.y * F - target.y);
+  const rx = prop.width / 2 + 14;
+  const ry = prop.depth / 2 + 14;
+  const offset = 1 / Math.max(Math.abs(away.x) / rx, Math.abs(away.y) / ry);
+  const at = (dx: number, dy: number) => ({
+    x: Math.round((prop.x + dx) * F),
+    y: Math.round(Math.max(9 - SNOW_HALF_WIDTH, Math.min(SNOW_HALF_WIDTH - 9, prop.y + dy)) * F),
+  });
+  const ideal = Number.isFinite(offset) ? at(away.x * offset, away.y * offset) : at(-rx, 0);
+  if (snowballCanStand(ideal)) return ideal;
+  const alternatives = [at(-rx, 0), at(rx, 0), at(0, -ry), at(0, ry)].filter(snowballCanStand);
+  return alternatives.sort((p, q) => length(p.x - ideal.x, p.y - ideal.y) -
+    length(q.x - ideal.x, q.y - ideal.y))[0];
+}
 
 export function snowballBot(s: State, p: Player): CommandFrame {
   const snow = s.snowball!;
@@ -32,17 +48,15 @@ export function snowballBot(s: State, p: Player): CommandFrame {
       : { aim, duckHeld, strikeHeld: true };
   }
   const elapsed = SNOWBALL_CLOCK_TICKS - snow.clock;
+  const duel = s.players.filter((player) => snow.athletes[player.id].health).length === 2;
   // Spread the opening volley and reposition while empty. In an eight-seat
   // yard immediate perfect returns let several bots eliminate a new player
   // before they can learn the gather gesture.
-  if (elapsed < 100 + rank * 5 || (a.phase === "empty" && s.tick - a.actionStart < 28 + rank * 3)) {
+  if (elapsed < 100 + rank * 5 || (!duel && a.phase === "empty" && s.tick - a.actionStart < 28 + rank * 3)) {
     const nearest = SNOW_COVER.reduce((best, prop) =>
       length(p.x - prop.x * F, p.y - prop.y * F) < length(p.x - best.x * F, p.y - best.y * F) ? prop : best);
-    const away = normalized(nearest.x * F - target.x, nearest.y * F - target.y);
-    const goal = {
-      x: Math.round((nearest.x + away.x * 29) * F),
-      y: Math.round(Math.max(9 - SNOW_HALF_WIDTH, Math.min(SNOW_HALF_WIDTH - 9, nearest.y + away.y * 29)) * F),
-    };
+    const goal = snowballHideGoal(nearest, target);
+    if (!goal) return {};
     const waypoint = routeSnowball(p, goal);
     const move = normalized(waypoint.x - p.x, waypoint.y - p.y);
     return { moveX: move.x, moveY: move.y };
@@ -53,7 +67,9 @@ export function snowballBot(s: State, p: Player): CommandFrame {
     const away = normalized(-delta.x, -delta.y);
     return { moveX: away.x, moveY: away.y, dash: distance < 21 * F };
   }
-  if (open && distance < (132 + rank * 7) * F)
+  // Close the distance in the final duel so repeated long-range exchanges
+  // cannot keep both players retreating to the same refuges.
+  if (open && distance < (duel ? 85 + rank * 4 : 132 + rank * 7) * F)
     return { aim, duckHeld, strikePressed: true, strikeHeld: true };
   const waypoint = routeSnowball(p, target);
   const move = normalized(waypoint.x - p.x, waypoint.y - p.y);

@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { DeterministicRandom } from "@onepage/game-simulation/random";
 import { createCryptballSession, createInitialState, stepState } from "../sim/session";
 import type { CommandFrame, State } from "../sim/contract";
-import { coverTime, routeSnowball } from "../sim/modes/snowball/geometry";
+import { snowballHideGoal } from "../sim/modes/snowball/ai";
+import { coverContact, coverTime, routeSnowball, snowballCanStand } from "../sim/modes/snowball/geometry";
 import {
+  SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SPAWNS,
   SNOWBALL_DUCK_HEIGHT, SNOWBALL_FLIGHT_TICKS, SNOWBALL_GATHER_TICKS,
   SNOWBALL_MAX_SHOTS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
 } from "../sim/modes/snowball/spec";
@@ -125,41 +127,112 @@ describe("Snowball free-for-all", () => {
   });
 
   it.each([
-    { name: "standing shot clears low cover", x: 94, y: -37, target: 131, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 1 },
-    { name: "low cover blocks a low shot before a crouched target", x: 94, y: -37, target: 131, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 0 },
-    { name: "an exposed crouched target can be hit by a low shot", x: 94, y: -65, target: 131, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 1 },
-    { name: "a high shot hits an exposed crouched target", x: 94, y: -65, target: 131, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 1 },
-    { name: "crouching behind the woodpile shelters against a high shot", x: 94, y: -37, target: 131, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 0 },
-    { name: "a trunk blocks a high flight", x: 33, y: 24, target: 66, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 0 },
-  ])("$name", ({ x, y, target, z, duckHeld, damage }) => {
+    { name: "standing shot clears low cover", x: 94, y: -37, target: 151, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 1 },
+    { name: "low cover blocks a low shot before a crouched target", x: 94, y: -37, target: 151, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
+    { name: "an exposed crouched target can be hit by a low shot", x: 94, y: -65, target: 151, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 1 },
+    { name: "a high shot hits an exposed crouched target", x: 94, y: -65, target: 151, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 1 },
+    { name: "crouching behind the firewood crib shelters against a high shot", x: 94, y: -37, target: 151, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
+    { name: "a trunk blocks a high flight", x: 33, y: 24, target: 66, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 0, coverId: "yard-birch" },
+  ])("$name", ({ x, y, target, z, duckHeld, damage, coverId }) => {
     const { s, tick, snow, a, b } = fixture();
     a.x = -180 * F; a.y = 65 * F;
     b.x = target * F; b.y = y * F;
     fire(s, a.id, x, y, z);
     for (let i = 0; i < 12; i++) tick({ [b.id]: { duckHeld } });
     expect(snow.athletes[b.id].health).toBe(3 - damage);
+    const splat = s.events.find((e) => e.type === "snowball-splat");
+    expect(splat).toBeDefined();
+    expect(splat?.coverId).toBe(coverId);
+    expect(splat?.z).toBe(coverId === "yard-crib" ? SNOWBALL_DUCK_HEIGHT : z);
   });
 
   it("blocks a close muzzle behind a trunk and hits an exposed body within muzzle reach", () => {
+    const spruce = SNOW_COVER.find((prop) => prop.kind === "yard-spruce")!;
     for (const blocked of [true, false]) {
       const { tick, snow, a, b, s } = fixture();
-      a.x = -62 * F;
-      a.y = -24 * F;
-      b.x = -49 * F;
+      a.x = (spruce.x - spruce.width / 2 - 7) * F;
+      a.y = spruce.y * F;
+      b.x = spruce.x * F;
       b.y = a.y;
-      if (blocked) b.x = -35 * F;
+      if (blocked) b.x = (spruce.x + spruce.width / 2 + 8) * F;
       else a.y = b.y = -65 * F;
       tick({ [a.id]: { strikePressed: true, strikeReleased: true, aim: 0 } });
       for (let i = 0; i <= SNOWBALL_THROW_TICKS; i++) tick();
       expect(snow.athletes[b.id].health).toBe(blocked ? 3 : 2);
-      expect(s.events.filter((e) => e.type === "snowball-splat")).toHaveLength(1);
+      const splats = s.events.filter((e) => e.type === "snowball-splat");
+      expect(splats).toHaveLength(1);
+      expect(splats[0].coverId).toBe(blocked ? "yard-spruce" : undefined);
     }
   });
 
-  it("loads v16 and v17 checkpoints for unaffected sports", () => {
+  it.each(SNOW_COVER.filter((prop) => prop.height >= SNOWBALL_STANDING_HEIGHT / F))(
+    "stops standing shots approaching $id on both axes and allows near misses",
+    (prop) => {
+      for (const axis of ["x", "y"] as const) {
+        const across = axis === "x" ? "y" : "x";
+        const size = axis === "x" ? prop.width : prop.depth;
+        const acrossSize = axis === "x" ? prop.depth : prop.width;
+        for (const sign of [-1, 1]) {
+          const start = { x: prop.x * F, y: prop.y * F };
+          start[axis] += sign * (size / 2 + 8) * F;
+          const motion = { x: 0, y: 0, [axis]: -sign * (size + 16) * F };
+          expect(coverContact(start, motion, SNOWBALL_STANDING_HEIGHT)?.id).toBe(prop.id);
+          start[across] += (acrossSize / 2 + 4) * F;
+          expect(coverContact(start, motion, SNOWBALL_STANDING_HEIGHT)?.id).not.toBe(prop.id);
+        }
+      }
+    },
+  );
+
+  it("gives the cabin priority when a player touches the shot at the same time", () => {
+    const { tick, snow, a, b, s } = fixture();
+    const cabin = SNOW_COVER.find((prop) => prop.kind === "yard-cabin")!;
+    const left = cabin.x - cabin.width / 2;
+    const top = cabin.y - cabin.depth / 2;
+    b.x = (left + 3) * F;
+    b.y = (top - 8) * F;
+    fire(s, a.id, left - 8, top, SNOWBALL_STANDING_HEIGHT);
+    tick();
+    expect(snow.athletes[b.id].health).toBe(3);
+    expect(s.events).toContainEqual(expect.objectContaining({ type: "snowball-splat", coverId: cabin.id }));
+  });
+
+  it("can duck behind the mound, can pack while standing, and takes a hit when flanked", () => {
+    const { tick, snow, a, b, s } = fixture();
+    const mound = SNOW_COVER.find((prop) => prop.kind === "yard-mound")!;
+    const near = mound.y + mound.depth / 2;
+    a.x = (mound.x - 42) * F;
+    a.y = (near + 10) * F;
+    b.x = mound.x * F;
+    b.y = a.y;
+    const athlete = snow.athletes[b.id];
+    athlete.phase = "empty";
+    tick({ [b.id]: { duckHeld: true, strikePressed: true } });
+    expect(athlete.phase).toBe("empty");
+    snow.shots.push({
+      ownerId: a.id, sequence: ++snow.athletes[a.id].sequence,
+      x: b.x, y: (near - mound.depth - 12) * F, z: SNOWBALL_STANDING_HEIGHT,
+      vx: 0, vy: 5 * F, spawnTick: s.tick, expiresTick: s.tick + SNOWBALL_FLIGHT_TICKS,
+    });
+    for (let i = 0; i < 12; i++) tick({ [b.id]: { duckHeld: true } });
+    expect(athlete).toMatchObject({ phase: "empty", health: 3, ducking: true });
+    expect(s.events).toContainEqual(expect.objectContaining({ type: "snowball-splat", coverId: mound.id }));
+    tick({ [b.id]: { strikePressed: true } });
+    expect(athlete.phase).toBe("gather");
+    tick({ [b.id]: { duckHeld: true } });
+    expect(athlete.phase).toBe("empty");
+    tick({ [b.id]: { strikePressed: true } });
+    for (let i = 0; i < SNOWBALL_GATHER_TICKS; i++) tick();
+    expect(athlete.phase).toBe("ready");
+    fire(s, a.id, a.x / F + 11, a.y / F, SNOWBALL_STANDING_HEIGHT);
+    for (let i = 0; i < 8; i++) tick({ [b.id]: { duckHeld: true } });
+    expect(athlete.health).toBe(2);
+  });
+
+  it("loads v16 through v18 checkpoints for unaffected sports", () => {
     const session = createCryptballSession();
     const expected = session.capture();
-    for (const version of [16, 17]) {
+    for (const version of [16, 17, 18]) {
       const { snowball: _snowball, ...legacyState } = expected.state;
       session.restore({ ...expected, version, state: legacyState });
       expect(session.capture()).toEqual(expected);
@@ -175,10 +248,76 @@ describe("Snowball free-for-all", () => {
       const key = JSON.stringify(next);
       expect(visited.has(key)).toBe(false);
       visited.add(key);
-      expect(coverTime(start, { x: next.x - start.x, y: next.y - start.y }, 0, 7 * F)).toBe(Infinity);
+      expect(Math.abs(next.x)).toBeLessThanOrEqual(SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS);
+      expect(Math.abs(next.y)).toBeLessThanOrEqual(SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS);
+      expect(coverTime(start, { x: next.x - start.x, y: next.y - start.y }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
       start = next;
     }
     expect(start).toEqual(goal);
+  });
+
+  it("keeps all spawn marks and both perimeter lanes clear at body radius", () => {
+    for (const spawn of SNOW_SPAWNS) {
+      expect(Math.abs(spawn.x) * F + SNOW_BODY_RADIUS).toBeLessThanOrEqual(SNOW_HALF_LENGTH * F);
+      expect(Math.abs(spawn.y) * F + SNOW_BODY_RADIUS).toBeLessThanOrEqual(SNOW_HALF_WIDTH * F);
+      expect(coverTime({ x: spawn.x * F, y: spawn.y * F }, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
+    }
+    for (const y of [-67, 67])
+      expect(coverTime({ x: -233 * F, y: y * F }, { x: 466 * F, y: 0 }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
+  });
+
+  it("leaves a body diameter and four units of clearance between props", () => {
+    for (const [i, prop] of SNOW_COVER.entries()) {
+      for (const other of SNOW_COVER.slice(i + 1)) {
+        const dx = Math.max(0, Math.abs(prop.x - other.x) - (prop.width + other.width) / 2);
+        const dy = Math.max(0, Math.abs(prop.y - other.y) - (prop.depth + other.depth) / 2);
+        expect(Math.hypot(dx, dy), `${prop.id} to ${other.id}`).toBeGreaterThanOrEqual(2 * SNOW_BODY_RADIUS / F + 4);
+      }
+    }
+  });
+
+  it("routes between every pair of spawn marks and around every prop to bot hide goals", () => {
+    const spawns = SNOW_SPAWNS.map(({ x, y }) => ({ x: x * F, y: y * F }));
+    const reaches = (start: typeof spawns[number], goal: typeof spawns[number]) => {
+      for (let i = 0; i < 8 && start !== goal; i++) {
+        const next = routeSnowball(start, goal);
+        expect(next).not.toEqual(start);
+        expect(snowballCanStand(next)).toBe(true);
+        start = next;
+      }
+      expect(start).toEqual(goal);
+    };
+    for (const start of spawns)
+      for (const goal of spawns) reaches(start, goal);
+    for (const prop of SNOW_COVER) {
+      for (let degrees = 0; degrees < 360; degrees += 15) {
+        const angle = degrees * Math.PI / 180;
+        const target = {
+          x: Math.round((prop.x + 40 * Math.cos(angle)) * F),
+          y: Math.round((prop.y + 40 * Math.sin(angle)) * F),
+        };
+        const goal = snowballHideGoal(prop, target);
+        expect(goal).toBeDefined();
+        expect(snowballCanStand(goal)).toBe(true);
+        for (const start of spawns) reaches(start, goal);
+      }
+    }
+  });
+
+  it("stops a dash at the cabin and lets the player run behind and around the end", () => {
+    const { a, tick } = fixture();
+    const cabin = SNOW_COVER.find((prop) => prop.kind === "yard-cabin")!;
+    const back = (cabin.y - cabin.depth / 2) * F;
+    a.x = cabin.x * F;
+    a.y = -73 * F;
+    tick({ [a.id]: { moveY: 1, dash: true } });
+    for (let i = 0; i < 16; i++) tick({ [a.id]: { moveY: 1 } });
+    expect(a.y).toBeLessThanOrEqual(back - SNOW_BODY_RADIUS);
+    expect(a.y).toBeGreaterThan(back - SNOW_BODY_RADIUS - F);
+    for (let i = 0; i < 32; i++) tick({ [a.id]: { moveX: 1 } });
+    expect(a.x).toBeGreaterThan((cabin.x + cabin.width / 2) * F + SNOW_BODY_RADIUS);
+    for (let i = 0; i < 25; i++) tick({ [a.id]: { moveY: 1 } });
+    expect(a.y).toBeGreaterThan((cabin.y + cabin.depth / 2) * F);
   });
 
   it("clears uncommitted input on handoff and rejects team Snowball saves", () => {
@@ -189,6 +328,7 @@ describe("Snowball free-for-all", () => {
     expect(session.observe().snowball!.athletes[ids[0]]).toMatchObject({ primaryHeld: false, phase: "ready" });
     const checkpoint = session.capture();
     expect(() => session.restore({ ...checkpoint, version: 17 })).toThrow(/team Snowball/);
+    expect(() => session.restore({ ...checkpoint, version: 18 })).toThrow(/Snowball yard/);
     checkpoint.state.snowball!.athletes[ids[0]].health = 4;
     expect(() => session.restore(checkpoint)).toThrow(/Invalid Snowball checkpoint/);
   });
@@ -218,6 +358,28 @@ describe("Snowball free-for-all", () => {
     const rng = new DeterministicRandom([{ owner: "cryptball", name: "ai", seed: 7 }]);
     for (let i = 0; i < 10 && a.phase !== "gather"; i++) stepState(s, {}, rng, {});
     expect(a.phase).toBe("gather");
+  });
+
+  it("routes a bot around the closed cabin to attack a stationary target", () => {
+    const { s, tick, snow, a, b } = fixture();
+    s.controllers = s.controllers.filter((controller) => controller.playerId === b.id);
+    s.tick = 200;
+    snow.clock -= 200;
+    a.x = -71 * F;
+    b.x = 48 * F;
+    a.y = b.y = -43 * F;
+    expect(coverContact(a, { x: b.x - a.x, y: 0 }, SNOWBALL_STANDING_HEIGHT)?.id).toBe("yard-cabin");
+    for (let i = 0; i < 180 && snow.athletes[b.id].health === 3; i++) tick();
+    expect(snow.athletes[b.id].health).toBe(2);
+    expect(Math.abs(a.y - b.y)).toBeGreaterThan(12 * F);
+  });
+
+  it.each([7, 8])("resolves a seeded bot duel (%s) without timing out", (seed) => {
+    const live = createCryptballSession({ sportId: "snowball", seed, snowballActiveIds: ids });
+    live.setParticipants([]);
+    for (let i = 0; i < 1200 && live.getPhase() !== "results"; i++) live.stepParticipants();
+    expect(live.getPhase()).toBe("results");
+    expect(live.observe().snowball!.finishReason).toBe("survivor");
   });
 
   it("replays a full seeded bot fight across checkpoint restores", () => {

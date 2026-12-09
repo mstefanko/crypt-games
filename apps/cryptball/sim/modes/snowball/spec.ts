@@ -24,16 +24,19 @@ export const SNOW_SPAWNS = [
   { x: -205, y: 0 }, { x: 205, y: 0 },
   { x: -116, y: -66 }, { x: 116, y: 66 },
   { x: -116, y: 66 }, { x: 116, y: -66 },
-  { x: -10, y: -67 }, { x: 10, y: 67 },
+  { x: -70, y: -66 }, { x: 10, y: 67 },
 ] as const;
 export const SNOW_COVER = [
-  { id: "pine-west", kind: "pine", x: -49, y: -24, width: 12, depth: 11, height: 48 },
-  { id: "pine-east", kind: "pine", x: 49, y: 24, width: 12, depth: 11, height: 48 },
-  { id: "fort-west", kind: "fort", x: -112, y: 37, width: 31, depth: 22, height: 16 },
-  { id: "woodpile-east", kind: "woodpile", x: 112, y: -37, width: 24, depth: 19, height: 14 },
+  { id: "yard-mound", kind: "yard-mound", x: -111, y: 37, width: 54, depth: 22, height: 16 },
+  { id: "yard-snowman", kind: "yard-snowman", x: 8, y: 1, width: 18, depth: 14, height: 30 },
+  { id: "yard-crib", kind: "yard-crib", x: 122, y: -37, width: 40, depth: 19, height: 14 },
+  { id: "yard-spruce", kind: "yard-spruce", x: -63, y: -24, width: 12, depth: 11, height: 48 },
+  { id: "yard-birch", kind: "yard-birch", x: 49, y: 24, width: 12, depth: 11, height: 48 },
+  { id: "yard-cabin", kind: "yard-cabin", x: -3, y: -43, width: 68, depth: 24, height: 64 },
 ] as const;
 
 export const SNOW_BLOCKERS = SNOW_COVER.map((cover) => ({
+  id: cover.id,
   height: cover.height * F,
   rect: {
     x: (cover.x - cover.width / 2) * F,

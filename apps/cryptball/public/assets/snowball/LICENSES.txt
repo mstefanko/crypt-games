@@ -7,3 +7,5 @@ The eight-row keeper-actions, groundskeeper-actions and knight-actions sheets we
 The low shrub was generated from the prototype pine and fence sprite references. The free-for-all menu illustration was generated from the original Snowball menu art and the two new character sheets.
 
 The three defense sheets were generated from the corresponding action sheets for dedicated duck, flinch, throw follow-through and carry poses in five directions. Three mirrored directions complete the set.
+
+The six yard-* sprites were generated for After-school Cabin Yard using OpenAI ImageGen. scripts/game-assets/extract-snowball-yard.py takes the transparent winter-yard review sheet as its input and extracts the mound, snowman, firewood crib with sled, spruce, birdhouse birch and closed cabin. The script recomposes the crib's split logs, snow and sled into a low pile. The committed pixel sprites are the inputs to scripts/game-assets/import-snowball.py.

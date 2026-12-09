@@ -1,10 +1,10 @@
 import { CIRCLE_LIMITS, circleSweepRect } from "@onepage/game-simulation/circle-geometry";
 import { FIXED as F, length } from "../../rules";
-import { SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "./spec";
+import { SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS } from "./spec";
 
 export type Point = { x: number; y: number };
 
-export function coverTime(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS): number {
+export function coverContact(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS) {
   const segments = Math.max(1, Math.ceil(length(motion.x, motion.y) / (CIRCLE_LIMITS.displacement - 2)));
   if (segments > 1) {
     let previous = start;
@@ -13,19 +13,27 @@ export function coverTime(start: Point, motion: Point, height: number, radius = 
         x: start.x + Math.trunc(motion.x * i / segments),
         y: start.y + Math.trunc(motion.y * i / segments),
       };
-      const time = coverTime(previous, { x: next.x - previous.x, y: next.y - previous.y }, height, radius);
-      if (time !== Infinity) return ((i - 1) * 65536 + time) / segments;
+      const contact = sweepCover(previous, { x: next.x - previous.x, y: next.y - previous.y }, height, radius);
+      if (contact) return { id: contact.id, time: ((i - 1) * 65536 + contact.time) / segments };
       previous = next;
     }
-    return Infinity;
+    return null;
   }
-  let first = Infinity;
+  return sweepCover(start, motion, height, radius);
+}
+
+function sweepCover(start: Point, motion: Point, height: number, radius: number) {
+  let first: { id: string; time: number } | null = null;
   for (const blocker of SNOW_BLOCKERS) {
     if (height > blocker.height) continue;
     const time = circleSweepRect({ ...start, radius }, motion, blocker.rect);
-    if (time !== null) first = Math.min(first, time);
+    if (time !== null && (!first || time < first.time)) first = { id: blocker.id, time };
   }
   return first;
+}
+
+export function coverTime(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS): number {
+  return coverContact(start, motion, height, radius)?.time ?? Infinity;
 }
 
 export function movePastCover(start: Point, motion: Point) {
@@ -39,12 +47,18 @@ export function movePastCover(start: Point, motion: Point) {
   return result;
 }
 
+export function snowballCanStand(p: Point) {
+  return Math.abs(p.x) <= SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS &&
+    Math.abs(p.y) <= SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS &&
+    coverTime(p, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS) === Infinity;
+}
+
 const corners = SNOW_BLOCKERS.flatMap(({ rect }) => {
   const margin = SNOW_BODY_RADIUS + 5 * F;
   return [rect.x - margin, rect.x + rect.width + margin].flatMap((x) =>
     [rect.y - margin, rect.y + rect.height + margin].map((y) => ({ x, y })),
   );
-});
+}).filter(snowballCanStand);
 
 function clear(start: Point, goal: Point) {
   return coverTime(start, { x: goal.x - start.x, y: goal.y - start.y }, 0, SNOW_BODY_RADIUS) === Infinity;

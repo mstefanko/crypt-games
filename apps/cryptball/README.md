@@ -9,7 +9,7 @@ A dungeon sports prototype with six competitive modes and one solo boss mode wit
 | Cryptcheck · Hockey | Momentum skating, exposed stick control, low passes, wrist/slap shots and committed checks | Same timed scoring; neutral center faceoffs |
 | Rift Volley | Stay on your half; serve, set, attack and dig over the spectral net; three team contacts with no consecutive contact by one athlete | First to 11, win by two, capped at 15 |
 | Crypt Dodge | 2v2, two balls, stay on your half, deliberate catches and diving saves, charged throws and teammate passes | Three lives per athlete; best of three rounds |
-| Snowball Fight | Two to eight contestants in a fenced cabin yard with trees, forts, woodpiles and selectable characters | Three lives, individual winner |
+| Snowball Fight | Two to eight contestants in a fenced cabin yard with a playable route around the cabin, a birdhouse birch, snowman, sledding mound and firewood crib | Three lives, individual winner |
 | Crypt Guardian | Two allies carry, throw and pass two orbs against a seeded cannon/hook/maul guardian, read weapon tells and dodge attacks and revive allies | Defeat the boss before the party falls or the three-minute limit |
 
 Select a sport before Solo, Practice or Find a match. Play with friends opens a named group where each of the six competitive sports can have multiple courts. Share the group link, join a waiting court and start with any two connected players. Watchers can choose Play next for the next lineup. At results, seated players have ten seconds to choose Play again. The longest-waiting queued spectators get seats first. Legacy room links still open a specific court. Crypt Shuffle rotates sports in single player. Guardian is solo only.

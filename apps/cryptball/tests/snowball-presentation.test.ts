@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { AtlasLoader, Container } from "@onepage/game-runtime/pixi";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
+import { SNOW_COVER } from "../sim/modes/snowball/spec";
 import { TEAM_IDS, TEAMS } from "../sim/team-identities";
 import { athleteAnimation } from "../src/animation";
 import { athleteClipId } from "../src/sport-presentation";
@@ -11,6 +13,8 @@ import { eligibleTouchTeammates } from "../src/control-events";
 import { modeStatus } from "../src/new-mode-presentation";
 import { applyPoses, extractPoses } from "../src/online/poses";
 import { CourtTouchControls } from "../src/touch-controls";
+import { projectCourt } from "../src/projection";
+import { WinterArena, winterImpactDepth } from "../src/winter-arena";
 
 const atlas = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifest.json", import.meta.url), "utf8"));
 const observation = () => createCryptballSession({ sportId: "snowball" }).observe();
@@ -28,6 +32,62 @@ it("provides directional winter action art and hand sockets for every skin and a
   for (const travel of [0, 4]) {
     const frame = ballVisual("snowball", travel, 0).frame;
     expect(atlas.frames[frame].pivot).toEqual({ x: 6, y: 6 });
+  }
+});
+
+it("matches native-size yard bases to the projected front edge of each solid footprint", () => {
+  const loader = new AtlasLoader();
+  loader.manifest = atlas;
+  const actors = new Container();
+  new WinterArena(loader, actors);
+  for (const prop of SNOW_COVER) {
+    const id = `winter.${prop.kind}`;
+    const frame = atlas.frames[id];
+    expect(frame, id).toBeDefined();
+    const x = frame.pivot.x - (frame.trim?.x ?? 0);
+    const y = frame.pivot.y - (frame.trim?.y ?? 0);
+    expect(x, id).toBeGreaterThan(0);
+    expect(x, id).toBeLessThan(frame.width);
+    expect(y, id).toBeGreaterThan(frame.height / 2);
+    expect(y, id).toBeLessThanOrEqual(frame.height);
+
+    const frontY = prop.y + prop.depth / 2;
+    const contact = projectCourt(prop.x, frontY, "snowball");
+    const sprite = actors.getChildByLabel(prop.id)!;
+    expect(sprite.x, id).toBeCloseTo(contact.x);
+    expect(sprite.y, id).toBeCloseTo(contact.y);
+    expect(sprite.zIndex, id).toBeCloseTo(contact.y);
+    expect(sprite.scale.x, id).toBe(1);
+    expect(sprite.scale.y, id).toBe(1);
+    const { coverLeft, coverRight } = frame.anchors;
+    const left = projectCourt(prop.x - prop.width / 2, frontY, "snowball");
+    const right = projectCourt(prop.x + prop.width / 2, frontY, "snowball");
+    expect(Math.abs(coverRight.x - coverLeft.x - (right.x - left.x)), id).toBeLessThanOrEqual(1);
+    expect(Math.abs(contact.x + coverLeft.x - frame.pivot.x - left.x), id).toBeLessThanOrEqual(1);
+    expect(Math.abs(contact.x + coverRight.x - frame.pivot.x - right.x), id).toBeLessThanOrEqual(1);
+    expect(coverLeft.y, id).toBe(frame.pivot.y);
+    expect(coverRight.y, id).toBe(frame.pivot.y);
+  }
+});
+
+it("sorts splats on the rear and hidden side of the cabin behind its visible walls", () => {
+  const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
+  const front = cabin.y + cabin.depth / 2, rear = cabin.y - cabin.depth / 2;
+  const left = cabin.x - cabin.width / 2, right = cabin.x + cabin.width / 2;
+  const depth = projectCourt(cabin.x, front, "snowball").y;
+  expect(winterImpactDepth(cabin.x, rear - 3, cabin.id)).toBeLessThan(depth);
+  expect(winterImpactDepth(left - 3, cabin.y, cabin.id)).toBeLessThan(depth);
+  expect(winterImpactDepth(cabin.x, front + 3, cabin.id)).toBeGreaterThan(depth);
+  expect(winterImpactDepth(right + 3, cabin.y, cabin.id)).toBeGreaterThan(depth);
+});
+
+it("shows side-on splats on both sides of the trunks and freestanding props", () => {
+  for (const prop of SNOW_COVER.filter(prop => prop.kind !== "yard-cabin")) {
+    const depth = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball").y;
+    for (const side of [-1, 1]) {
+      const x = prop.x + side * (prop.width / 2 + 3);
+      expect(winterImpactDepth(x, prop.y, prop.id), prop.id).toBeGreaterThan(depth);
+    }
   }
 });
 

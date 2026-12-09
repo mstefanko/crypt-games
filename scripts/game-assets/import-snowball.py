@@ -109,6 +109,24 @@ for skin_index, skin in enumerate(("keeper", "groundskeeper", "knight")):
             for clip, rows in action_clips.items():
                 clips[f"{prefix}.{clip}.{direction}"] = [f"{prefix}.pose{row}.{direction}" for row in rows]
 
+# Match the front edge of the footprint to the sprite's ground contact.
+# Measure cover across the packed bases, logs, trunks and cabin foundation.
+# The sled and the trees' boughs and snow skirts extend beyond these bounds.
+yard_contacts = {
+    "mound": (30, 1, 59),
+    "snowman": (12, 3, 21),
+    "crib": (20, 2, 39),
+    "spruce": (25, 20, 31),
+    "birch": (24, 18, 31),
+    "cabin": (35, 3, 66),
+}
+for name, (pivot_x, left, right) in yard_contacts.items():
+    with Image.open(SRC / f"yard-{name}.png") as source:
+        im = source.convert("RGBA")
+    key = f"winter.yard-{name}"
+    assets.append((key, im, (pivot_x, im.height), 1 / 12))
+    anchors[key] = {"coverLeft": {"x": left, "y": im.height}, "coverRight": {"x": right, "y": im.height}}
+
 frames, pages = sprites.pack_atlas(assets, OUT)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets

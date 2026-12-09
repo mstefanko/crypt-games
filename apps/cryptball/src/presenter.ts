@@ -1126,12 +1126,12 @@ export class CryptballPresenter {
   }
   private paintSnowball(s: Observation, tick: number, reduced: boolean) {
     const match = s.snowball!;
-    const local = s.players.find(p => p.id === s.controlledId);
-    this.winter?.fadePines(local && this.project(local.x / 256, local.y / 256));
+    const active = s.players.filter(p => match.athletes[p.id]?.health);
+    const local = active.find(p => p.id === s.controlledId);
+    this.winter?.fadeCover(local && this.project(local.x / 256, local.y / 256));
     const positions: { id: string; x: number; y: number; holder: string | null }[] = [];
-    for (const p of s.players) {
+    for (const p of active) {
       const athlete = match.athletes[p.id];
-      if (!athlete?.health) continue;
       const point = this.project(p.x / 256, p.y / 256);
       for (let i = 0; i < SNOWBALL_HEALTH; i++)
         this.polish.circle(point.x + (i - 1) * 6, point.y + 6, 2.2)

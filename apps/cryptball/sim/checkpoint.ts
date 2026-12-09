@@ -28,14 +28,16 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    (checkpoint.version !== 16 && checkpoint.version !== 17 && checkpoint.version !== CHECKPOINT_VERSION) ||
+    ![16, 17, 18, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
   if (checkpoint.version < CHECKPOINT_VERSION) {
-    if (s.sportId === "snowball") throw Error("Incompatible team Snowball checkpoint");
+    if (s.sportId === "snowball") throw Error(checkpoint.version === 18
+      ? "Incompatible Snowball yard checkpoint"
+      : "Incompatible team Snowball checkpoint");
     s.snowball = null;
   }
   validateMatchConfig(s.config);
