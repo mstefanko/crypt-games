@@ -53997,50 +53997,74 @@
       "pageId": "2",
       "x": 744,
       "y": 565,
-      "width": 29,
-      "height": 35,
+      "width": 39,
+      "height": 49,
       "originalSize": {
-        "width": 29,
-        "height": 35
+        "width": 39,
+        "height": 49
       },
       "trim": {
         "x": 0,
         "y": 0
       },
       "pivot": {
-        "x": 16,
-        "y": 35
+        "x": 18,
+        "y": 49
       },
       "duration": 0.08333333333333333,
       "mirrorable": false,
       "anchors": {
         "coverLeft": {
-          "x": 7,
-          "y": 35
+          "x": 9,
+          "y": 49
         },
         "coverRight": {
-          "x": 25,
-          "y": 35
+          "x": 27,
+          "y": 49
         }
       },
       "occlusion": [
         [
-          8,
-          5,
           14,
-          17
+          1,
+          9,
+          8
+        ],
+        [
+          10,
+          9,
+          17,
+          5
+        ],
+        [
+          12,
+          14,
+          14,
+          7
+        ],
+        [
+          10,
+          21,
+          18,
+          13
         ],
         [
           6,
-          22,
-          19,
-          13
+          34,
+          24,
+          12
+        ],
+        [
+          10,
+          46,
+          17,
+          3
         ]
       ]
     },
     "winter.yard-crib": {
       "pageId": "2",
-      "x": 775,
+      "x": 785,
       "y": 565,
       "width": 76,
       "height": 24,
@@ -54083,7 +54107,7 @@
     },
     "winter.yard-spruce": {
       "pageId": "2",
-      "x": 853,
+      "x": 863,
       "y": 565,
       "width": 72,
       "height": 104,
@@ -54146,7 +54170,7 @@
     },
     "winter.yard-birch": {
       "pageId": "2",
-      "x": 927,
+      "x": 937,
       "y": 565,
       "width": 76,
       "height": 98,
@@ -54257,6 +54281,69 @@
           58
         ]
       ]
+    },
+    "winter.woodland-scots-pine": {
+      "pageId": "2",
+      "x": 133,
+      "y": 671,
+      "width": 66,
+      "height": 129,
+      "originalSize": {
+        "width": 66,
+        "height": 129
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "pivot": {
+        "x": 34,
+        "y": 128
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "winter.woodland-birch": {
+      "pageId": "2",
+      "x": 201,
+      "y": 671,
+      "width": 64,
+      "height": 124,
+      "originalSize": {
+        "width": 64,
+        "height": 124
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "pivot": {
+        "x": 25,
+        "y": 123
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
+    },
+    "winter.woodland-balsam-fir": {
+      "pageId": "2",
+      "x": 267,
+      "y": 671,
+      "width": 91,
+      "height": 137,
+      "originalSize": {
+        "width": 91,
+        "height": 137
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "pivot": {
+        "x": 45,
+        "y": 136
+      },
+      "duration": 0.08333333333333333,
+      "mirrorable": false
     }
   },
   "clips": {

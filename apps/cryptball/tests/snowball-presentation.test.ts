@@ -70,12 +70,15 @@ it("matches native-size yard bases to the projected front edge of each solid foo
   }
 });
 
-it("scales the cabin door to standing athletes and keeps all spawn silhouettes clear", () => {
+it("scales the cabin door and snowman to standing athletes and keeps spawn silhouettes clear", () => {
   const standing = atlas.frames["winter.keeper.ivory.pose0.S"].height * WINTER_ATHLETE_SCALE;
   const door = atlas.frames["winter.yard-cabin"].anchors;
   expect((door.doorBottomRight.y - door.doorTopLeft.y) / standing).toBeGreaterThanOrEqual(1.1);
   expect((door.doorBottomRight.y - door.doorTopLeft.y) / standing).toBeLessThanOrEqual(1.3);
   expect(door.doorBottomRight.x - door.doorTopLeft.x).toBeGreaterThanOrEqual(20);
+  const snowman = atlas.frames["winter.yard-snowman"];
+  expect(snowman.height / standing).toBeGreaterThanOrEqual(1.35);
+  expect(snowman.height / standing).toBeLessThanOrEqual(1.5);
 
   for (const spawn of SNOW_SPAWNS) {
     const foot = projectCourt(spawn.x, spawn.y, "snowball");

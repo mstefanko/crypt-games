@@ -28,7 +28,7 @@ export const SNOW_SPAWNS = [
 ] as const;
 export const SNOW_COVER = [
   { id: "yard-mound", kind: "yard-mound", x: -126, y: 39, width: 55, depth: 22, height: 16 },
-  { id: "yard-snowman", kind: "yard-snowman", x: 19, y: 6, width: 18, depth: 14, height: 30 },
+  { id: "yard-snowman", kind: "yard-snowman", x: 19, y: 14, width: 18, depth: 14, height: 47 },
   { id: "yard-crib", kind: "yard-crib", x: 145, y: -37, width: 45, depth: 19, height: 16 },
   { id: "yard-spruce", kind: "yard-spruce", x: -145, y: -24, width: 16, depth: 14, height: 96 },
   { id: "yard-birch", kind: "yard-birch", x: 83, y: 31, width: 11, depth: 13, height: 89 },

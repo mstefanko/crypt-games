@@ -114,7 +114,7 @@ for skin_index, skin in enumerate(("keeper", "groundskeeper", "knight")):
 # The sled and the trees' boughs and snow skirts extend beyond these bounds.
 yard_contacts = {
     "mound": (30, 0, 60),
-    "snowman": (16, 7, 25),
+    "snowman": (18, 9, 27),
     "crib": (22, 1, 43),
     "spruce": (36, 29, 44),
     "birch": (35, 29, 41),
@@ -129,7 +129,8 @@ yard_occlusion = {
     "birch": [(29, 48, 17, 22), (30, 70, 10, 28)],
     "mound": [(3, 12, 53, 17)],
     "crib": [(1, 3, 43, 21)],
-    "snowman": [(8, 5, 14, 17), (6, 22, 19, 13)],
+    "snowman": [(14, 1, 9, 8), (10, 9, 17, 5), (12, 14, 14, 7),
+                (10, 21, 18, 13), (6, 34, 24, 12), (10, 46, 17, 3)],
 }
 for name, (pivot_x, left, right) in yard_contacts.items():
     with Image.open(SRC / f"yard-{name}.png") as source:
@@ -153,6 +154,13 @@ for name, (pivot_x, left, right) in yard_contacts.items():
         anchors[key]["doorBottomRight"] = {"x": 78, "y": 109}
     if name == "crib":
         anchors[key]["sled"] = {"x": 69, "y": im.height}
+
+# Horizontal pivots follow the roots of the asymmetrical silhouettes.
+for name, root_x in (("scots-pine", 34), ("birch", 25), ("balsam-fir", 45)):
+    key = "woodland-" + name
+    with Image.open(SRC / f"{key}.png") as source:
+        im = source.convert("RGBA")
+    assets.append(("winter." + key, im, (root_x, im.height - 1), 1 / 12))
 
 frames, pages = sprites.pack_atlas(assets, OUT)
 for key, sockets in anchors.items():

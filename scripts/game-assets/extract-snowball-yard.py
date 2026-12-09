@@ -1,4 +1,4 @@
-"""Extract the six final-size Snowball yard sprites from an ImageGen sheet."""
+"""Extract the six final-size Snowball yard sprites from ImageGen artwork."""
 
 import argparse
 import importlib.util
@@ -14,12 +14,25 @@ PROPS = (
     ("birch", (77, 98)),
     ("mound", None),
     ("crib", None),
-    ("snowman", (30, 35)),
 )
 
 
 def resize(im, size):
     return im.resize(size, Image.Resampling.NEAREST)
+
+
+def read_art(path):
+    with Image.open(path) as source:
+        art = source.convert("RGBA")
+    art.putalpha(art.getchannel("A").point(lambda alpha: 255 if alpha >= 180 else 0))
+    return art
+
+
+def save_prop(name, pixels):
+    trimmed = pixels.crop(pixels.getbbox())
+    output = Image.new("RGBA", trimmed.size)
+    output.alpha_composite(trimmed)
+    output.save(OUTPUT / f"yard-{name}.png")
 
 
 def shovel_and_bank(source):
@@ -57,10 +70,7 @@ def main():
     sprites = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sprites)
 
-    with Image.open(args.sheet) as source:
-        sheet = source.convert("RGBA")
-    sheet.putalpha(sheet.getchannel("A").point(lambda alpha: 255 if alpha >= 180 else 0))
-    cells = sprites.extract_grid(sheet, 3, 2)
+    cells = sprites.extract_grid(read_art(args.sheet), 3, 2)
     for (name, size), (silhouette, _, _) in zip(PROPS, cells):
         if name == "mound":
             pixels = shovel_and_bank(silhouette)
@@ -68,10 +78,12 @@ def main():
             pixels = crib_and_sled(silhouette)
         else:
             pixels = resize(silhouette, size)
-        trimmed = pixels.crop(pixels.getbbox())
-        output = Image.new("RGBA", trimmed.size)
-        output.alpha_composite(trimmed)
-        output.save(OUTPUT / f"yard-{name}.png")
+        save_prop(name, pixels)
+
+    snowman = read_art(OUTPUT / "snowman-source.png")
+    snowman = snowman.crop(snowman.getbbox()).resize((39, 49), Image.Resampling.LANCZOS)
+    snowman.putalpha(snowman.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0))
+    save_prop("snowman", snowman)
 
 
 if __name__ == "__main__":
