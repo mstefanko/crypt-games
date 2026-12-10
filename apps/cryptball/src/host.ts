@@ -687,14 +687,17 @@ export async function mountCryptball() {
   function onlineFailure(message: string) {
     screen = "online-error";
     notice.textContent = "";
-    const detail = /failed to fetch|networkerror/i.test(message)
-      ? "Cannot reach the multiplayer service. For local play, start npm run dev:cryptball:online; a hosted game needs its configured multiplayer service running."
-      : message;
-    menu("Online play unavailable", detail, [
+    menu("Online play unavailable", multiplayerFailureDetail(message), [
       ["Retry matchmaking", () => joinOnline("quick")],
       ["Single player", () => isSnowballSport(sportId) ? snowballSetup("match") : start("match")],
       ["Back", title],
     ]);
+  }
+  function multiplayerFailureDetail(message: string) {
+    if (!/failed to fetch|networkerror|load failed/i.test(message)) return message;
+    return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+      ? "Cannot reach the multiplayer service. Start npm run dev:cryptball:online and try again."
+      : "Cannot reach the multiplayer service. Check your connection and try again. If the problem continues, the game host may need to check the service.";
   }
   function friends(groupKey?: string) {
     screen = "friends";
@@ -761,8 +764,10 @@ export async function mountCryptball() {
     menu("Joining your friends", "Connecting to the group…", [["Cancel", title]]);
     const generation = ++onlineJoinGeneration;
     let firstDirectory = true;
+    let loadingFriends = true;
     try {
       const { createFriendsSession } = await import("./online/friends");
+      loadingFriends = false;
       if (generation !== onlineJoinGeneration || disposed) return;
       const next = createFriendsSession(
         (value) => {
@@ -814,6 +819,7 @@ export async function mountCryptball() {
       }
     } catch (error) {
       if (generation === onlineJoinGeneration) {
+        const message = error instanceof Error ? error.message : String(error);
         if (
           error instanceof Error &&
           error.message.includes("group session expired")
@@ -824,11 +830,18 @@ export async function mountCryptball() {
           return;
         }
         screen = "friends-error";
+        // A deployed build can remove a lazy chunk while this tab is open.
+        // Re-importing its old URL cannot recover the current client.
+        const refresh = loadingFriends || message.includes("Refresh to update Crypt Games");
         menu(
           "Group unavailable",
-          String(error instanceof Error ? error.message : error),
+          loadingFriends
+            ? "The friends lobby could not load. Refresh the game to load the current version."
+            : multiplayerFailureDetail(message),
           [
-            ["Retry", () => friends(groupKey)],
+            refresh
+              ? ["Refresh game", () => location.reload()]
+              : ["Retry", () => void enterFriends(groupKey)],
             ["Back", title],
           ],
         );

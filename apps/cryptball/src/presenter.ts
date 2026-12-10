@@ -476,7 +476,12 @@ export class CryptballPresenter {
         this.stage.canvas.dataset.newModesAtlasReady = "true";
       }).catch(error => { this.newReady = undefined; this.newAtlas.dispose(); this.newAtlas = new AtlasLoader(); throw error; });
       if (!isSnowballSport(sport)) return this.newReady;
-      this.winterReady ??= this.winterAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/snowball/manifest.json`).then(() => {
+      // The public atlas has stable filenames. Keep the manifest and textures
+      // on the same revision as the code that selects the winter poses.
+      this.winterReady ??= this.winterAtlas.loadUrl(
+        `${import.meta.env.BASE_URL}assets/snowball/manifest.json`,
+        import.meta.env.VITE_CRYPTBALL_REVISION,
+      ).then(() => {
         if (this.disposed) return;
         this.winter = new WinterArena(this.winterAtlas, this.actors);
         this.ground.addChildAt(this.winter.backdrop, this.ground.getChildIndex(this.marks));
@@ -1076,7 +1081,8 @@ export class CryptballPresenter {
     );
     const movingClip=this.clips.get(s.controlledId);
     this.stage.canvas.dataset.controlledRunPhase=String(s.players.find(p=>p.id===s.controlledId)?.distance ?? 0);
-    this.stage.canvas.dataset.controlledFrame=movingClip ? `${movingClip.sprite.texture.frame.x}:${movingClip.sprite.texture.frame.y}` : '';
+    const frame = movingClip?.sprite.texture.frame;
+    this.stage.canvas.dataset.controlledFrame = frame ? `${frame.x}:${frame.y}:${frame.width}:${frame.height}` : "";
     this.stage.canvas.dataset.poweredPlayers = String(
       [...this.sprites.entries()].filter(([key, sprite]) => key.startsWith("charge.glow.") && key.endsWith(".0") && sprite.visible).length,
     );

@@ -22,6 +22,23 @@ function dodge(page: Page) {
   });
 }
 
+test("an outdated friends chunk offers a reload that restores the lobby", async ({ page }) => {
+  const friendsChunk = /\/assets\/friends-[^/]+\.js$/;
+  await page.route(friendsChunk, route => route.fulfill({ status: 404 }));
+  await page.goto("/games/cryptball/");
+  const openFriends = async () => {
+    await page.getByRole("button", { name: "Play online", exact: true }).click();
+    await page.getByRole("button", { name: "Play with friends", exact: true }).click();
+    await identify(page, "Mira");
+  };
+  await openFriends();
+  await expect(page.getByRole("heading", { name: "Group unavailable" })).toBeVisible();
+  await page.unroute(friendsChunk);
+  await page.getByRole("button", { name: "Refresh game", exact: true }).click();
+  await openFriends();
+  await expect(page.locator("#overlay .friends-sport")).toHaveCount(6);
+});
+
 test("a shared friends link admits named players, starts Dodge and lets a third browser watch and queue", async ({
   browser,
 }, testInfo) => {
@@ -52,7 +69,10 @@ test("a shared friends link admits named players, starts Dodge and lets a third 
     await host
       .getByRole("button", { name: "Play with friends", exact: true })
       .click();
+    await host.route("**/matchmake/create/friends", route => route.abort(), { times: 1 });
     await identify(host, "Mike");
+    await expect(host.getByText(/Cannot reach the multiplayer service/)).toBeVisible();
+    await host.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(host.locator("#overlay .friends-sport")).toHaveCount(6);
     await host
       .getByRole("button", { name: /Copy (group invite|lobby link)/i })
@@ -61,7 +81,10 @@ test("a shared friends link admits named players, starts Dodge and lets a third 
     expect(new URL(link).origin).toBe(new URL(host.url()).origin);
     await dodge(host).getByRole("button").first().click();
     await guest.goto(link);
+    await guest.route("**/matchmake/joinOrCreate/friends", route => route.abort(), { times: 1 });
     await identify(guest, "Jeff");
+    await expect(guest.getByText(/Cannot reach the multiplayer service/)).toBeVisible();
+    await guest.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(dodge(guest)).toContainText("Mike");
     await guest.screenshot({ path: testInfo.outputPath("friends-phone.png") });
     await dodge(guest)

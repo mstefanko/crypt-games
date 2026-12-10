@@ -85,6 +85,40 @@ afterAll(async () => {
   process?.kill("SIGKILL");
 });
 describe("real Colyseus sockets", () => {
+  it("varies friends matchmaking preflight and admission by browser origin", async () => {
+    const url = `${endpoint}/matchmake/create/friends`;
+    const origin = "http://127.0.0.1:4223";
+    const preflight = await fetch(url, {
+      method: "OPTIONS",
+      headers: {
+        Origin: origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("vary")).toBe("Origin");
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(origin);
+    expect(preflight.headers.get("access-control-allow-credentials")).toBe("true");
+
+    const anonymous = await fetch(url, { method: "OPTIONS" });
+    expect(anonymous.headers.get("vary")).toBe("Origin");
+    const denied = await fetch(url, { method: "OPTIONS", headers: { Origin: "https://other.example" } });
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get("vary")).toBe("Origin");
+    expect(denied.headers.has("access-control-allow-origin")).toBe(false);
+
+    const incompatible = await fetch(url, {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ build: "old" }),
+    });
+    expect(incompatible.headers.get("vary")).toBe("Origin");
+    expect(incompatible.headers.get("access-control-allow-origin")).toBe(origin);
+    expect(incompatible.headers.get("access-control-allow-credentials")).toBe("true");
+    await expect(incompatible.json()).resolves.toMatchObject({ error: "Refresh to update Crypt Games" });
+  });
+
   it("serves health, guards metrics and incompatible admission", async () => {
     expect((await fetch(`${endpoint}/healthz`)).status).toBe(200);
     const ready = await fetch(`${endpoint}/readyz`);

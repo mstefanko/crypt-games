@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 const evidence='docs/evidence/cryptball-new-modes-2026-11-05';
 async function active(page:Page) {
   await expect.poll(async()=>{
@@ -253,7 +253,24 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
 
   for (const armed of [true, false]) {
     test(`${mode} right mouse dives on press while ${armed ? 'armed' : 'empty'}`, async ({ page }) => {
+      const atlas = JSON.parse(await readFile(new URL('../public/assets/snowball/manifest.json', import.meta.url), 'utf8'));
+      const atlasRequests: URL[] = [];
+      await page.route(/\/assets\/snowball\/(?:manifest\.json|page-\d+\.png)(?:\?|$)/, async route => {
+        const url = new URL(route.request().url());
+        atlasRequests.push(url);
+        if (url.pathname.endsWith('/manifest.json') && !url.searchParams.has('v')) {
+          // Simulate a cached pre-dive manifest under the old public URL.
+          const clips = Object.fromEntries(Object.entries(atlas.clips).filter(([id]) => !id.includes('.dive-')));
+          await route.fulfill({ json: { ...atlas, clips } });
+          return;
+        }
+        await route.continue();
+      });
       await startWinterCourt(page, mode);
+      expect(atlasRequests).toHaveLength(1 + Object.keys(atlas.pages).length);
+      const revision = atlasRequests[0]!.searchParams.get('v');
+      expect(revision).toMatch(/^[0-9a-f]{40}(?:-dirty)?$/);
+      expect(atlasRequests.every(url => url.searchParams.get('v') === revision)).toBe(true);
       const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
       const slide = page.locator('#slide-status');
       const bounds = (await page.locator('canvas').boundingBox())!;
@@ -265,10 +282,31 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
         await expect(prompt).toHaveText(empty);
       }
       await expect(slide).toHaveText('RIGHT CLICK / SPACE · DIVE');
+      if (armed) {
+        await page.mouse.down({ button: 'left' });
+        await expect(prompt).toHaveText(/RELEASE TO THROW$/);
+      }
+      await page.locator('canvas').evaluate(canvas => {
+        const frames = new Set<string>();
+        const observer = new MutationObserver(() => {
+          const frame = canvas.getAttribute('data-controlled-frame');
+          if (frame) frames.add(frame);
+        });
+        observer.observe(canvas, { attributes: true, attributeFilter: ['data-controlled-frame'] });
+        Object.assign(canvas, { observedDiveFrames: frames });
+      });
       await page.mouse.down({ button: 'right' });
       // The cooldown is still observable if a bot hit interrupts the dive.
       await expect(slide).toHaveText(/^(?:DIVE(?: \d+s)?|RECOVER)$/);
       await page.mouse.up({ button: 'right' });
+      if (armed) await page.mouse.up({ button: 'left' });
+      const expectedFrames = Object.keys(atlas.clips).filter(id => id.includes('.dive-extend.')).map(id => {
+        const { x, y, width, height } = atlas.frames[atlas.clips[id][0]];
+        return `${x}:${y}:${width}:${height}`;
+      });
+      await expect.poll(() => page.locator('canvas').evaluate((canvas, frames) =>
+        frames.some(frame => (canvas as HTMLCanvasElement & { observedDiveFrames: Set<string> }).observedDiveFrames.has(frame)),
+      expectedFrames)).toBe(true);
       await expect(prompt).toHaveText(armed ? ready : empty);
 
       if (armed) {

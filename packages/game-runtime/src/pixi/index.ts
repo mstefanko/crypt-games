@@ -351,14 +351,19 @@ export class AtlasLoader {
   private frames = new Map<string, Texture>();
   private disposed = false;
   manifest?: AtlasManifest;
-  async loadUrl(url: string): Promise<AtlasManifest> {
-    const response = await fetch(url);
+  async loadUrl(url: string, revision?: string): Promise<AtlasManifest> {
+    const versioned = (address: URL) => {
+      if (revision) address.searchParams.set("v", revision);
+      return address.href;
+    };
+    const manifestUrl = new URL(url, document.baseURI);
+    const response = await fetch(versioned(manifestUrl));
     if (!response.ok) throw new Error(`Atlas could not load: ${url}`);
     const manifest = (await response.json()) as AtlasManifest;
     manifest.pages = Object.fromEntries(
       Object.entries(manifest.pages).map(([id, page]) => [
         id,
-        new URL(page, new URL(url, document.baseURI)).href,
+        versioned(new URL(page, manifestUrl)),
       ]),
     );
     await this.load(manifest);

@@ -13,7 +13,7 @@ const origins = new Set(
   (
     process.env.CRYPTBALL_ORIGINS ??
     "http://127.0.0.1:4223,http://localhost:4223,http://127.0.0.1:4224,http://localhost:4224"
-  ).split(","),
+  ).split(",").map(origin => origin.trim()).filter(Boolean),
 );
 const admissions = new Map<string, { at: number; count: number }>();
 const admissionLimit = Number(process.env.CRYPTBALL_IP_ADMISSIONS_PER_MINUTE ?? 1200);
@@ -150,6 +150,9 @@ const handlers = httpServer.listeners("request");
 httpServer.removeAllListeners("request");
 httpServer.on("request", (req, res) => {
   if (req.url?.startsWith("/matchmake")) {
+    // The SDK's credentialed preflight and POST responses depend on Origin,
+    // including requests with no Origin and requests rejected by this gate.
+    res.setHeader("Vary", "Origin");
     const origin = req.headers.origin;
     if (origin && !origins.has(origin)) {
       res.writeHead(403);
@@ -159,7 +162,7 @@ httpServer.on("request", (req, res) => {
     if (req.method === "POST") {
       if (origin) {
         res.setHeader("Access-Control-Allow-Origin", origin);
-        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Credentials", "true");
       }
       const ip = req.socket.remoteAddress ?? "unknown";
       const now = Date.now();
