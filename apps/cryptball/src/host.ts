@@ -311,6 +311,9 @@ export async function mountCryptball() {
     resize();
   }, { signal });
   phonePortrait.addEventListener("change", () => { cancel(); syncOrientation(); resize(); }, { signal });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) presenter.suspendWeather();
+  }, { signal });
   const lifecycle = new BrowserLifecycle({
     tick,
     interruptionPolicy: "suspend-input",
@@ -352,7 +355,14 @@ export async function mountCryptball() {
       if (online && !covered) state = online.presentFrame(state, observation, sampleTick);
       if (covered) updateHud(state);
       const renderEvents = covered ? pendingEvents.filter(event => event.tick <= covered.tick) : pendingEvents;
-      presenter.render(state, renderEvents, prefs.reducedMotion, Object.fromEntries((online?.lobby?.seats ?? []).map(seat=>[online?.controllerOwners.find(controller=>controller.id===seat.id)?.playerId ?? seat.playerId,seat.name])), covered?.tick ?? online?.presentationTick ?? sampleTick, covered ? 1 : online?.ballCorrectionAlpha(prefs.reducedMotion) ?? 1, touchMode);
+      const weatherActive = !document.hidden && (interpolateFrame || !!covered);
+      presenter.render(
+        state, renderEvents, prefs.reducedMotion,
+        Object.fromEntries((online?.lobby?.seats ?? []).map(seat=>[online?.controllerOwners.find(controller=>controller.id===seat.id)?.playerId ?? seat.playerId,seat.name])),
+        covered?.tick ?? online?.presentationTick ?? sampleTick,
+        covered ? 1 : online?.ballCorrectionAlpha(prefs.reducedMotion) ?? 1,
+        touchMode, weatherActive,
+      );
       pendingEvents = covered ? pendingEvents.filter(event => event.tick > covered.tick) : [];
       stage.render(0);
       performanceDiagnostics.submittedRender();

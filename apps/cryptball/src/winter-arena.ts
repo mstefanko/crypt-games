@@ -1,10 +1,11 @@
-import { Container, Graphics, Sprite, type AtlasFrame, type AtlasLoader } from "@onepage/game-runtime/pixi";
+import { Container, Graphics, Sprite, Texture, type AtlasFrame, type AtlasLoader } from "@onepage/game-runtime/pixi";
 import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
 import { VIEW, projectCourt, unprojectCourt } from "./projection";
 
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
 export const WINTER_SIDE_COLORS = [0x175875, 0x932f49] as const;
 export const WINTER_ATHLETE_SCALE = .78;
+const SNOWFLAKE_COUNT = 36;
 
 type Foot = ReturnType<typeof project>;
 
@@ -31,11 +32,33 @@ export function winterImpactDepth(x: number, y: number, coverId?: string) {
 
 export class WinterArena {
   readonly backdrop = new Container();
-  readonly weather = new Graphics();
+  readonly weather = new Container();
+  private readonly flakes = Array.from({ length: SNOWFLAKE_COUNT }, (_, index) => {
+    const near = index % 5 === 0;
+    const flake = new Sprite(Texture.WHITE);
+    flake.width = flake.height = near ? 2 : 1;
+    flake.tint = near ? 0xf5faff : 0xe2f0ff;
+    flake.alpha = near ? .67 : .55 + (index % 3) * .08;
+    this.weather.addChild(flake);
+    // Spread one flake per band on each axis, with offsets to break up the pattern.
+    const column = (index * 13) % SNOWFLAKE_COUNT;
+    const offsetX = .2 + ((index * 7) % 11) * .06;
+    const offsetY = .2 + ((index * 5) % 13) * .05;
+    return {
+      flake,
+      x: (column + offsetX) * (VIEW.width / SNOWFLAKE_COUNT),
+      y: (index + offsetY) * (VIEW.height / SNOWFLAKE_COUNT),
+      drift: 4 + (index % 4) * 2,
+      fall: near ? 39 : 24,
+    };
+  });
+  private snowfallSeconds = 0;
+  private snowfallActive = false;
   private impacts: { x: number; y: number; lift: number; tick: number; depth: number }[] = [];
   private snowSplats: Sprite[] = [];
 
   constructor(private atlas: AtlasLoader, actors: Container) {
+    this.positionFlakes();
     const sky = new Graphics();
     const sunset = [0xa984d8, 0xc586c9, 0xee8f9d, 0xf6a48c];
     for (let y = 0; y < 116; y++) {
@@ -269,13 +292,30 @@ export class WinterArena {
   show(visible: boolean) {
     this.backdrop.visible = this.weather.visible = visible;
     for (const { sprite } of this.coverSprites) sprite.visible = visible;
-    if (!visible) this.clear();
+    if (!visible) {
+      this.clearImpacts();
+      this.suspendWeather();
+      this.snowfallSeconds = 0;
+      this.positionFlakes();
+    }
   }
 
-  clear() {
+  clearImpacts() {
     this.impacts.length = 0;
     for (const sprite of this.snowSplats) sprite.visible = false;
-    this.weather.clear();
+  }
+
+  suspendWeather() {
+    this.snowfallActive = false;
+  }
+
+  private positionFlakes() {
+    for (const { flake, x, y, drift, fall } of this.flakes) {
+      flake.position.set(
+        Math.floor((x + this.snowfallSeconds * drift) % VIEW.width),
+        Math.floor((y + this.snowfallSeconds * fall) % VIEW.height),
+      );
+    }
   }
 
   impact(x: number, y: number, lift: number, tick: number, coverId?: string) {
@@ -285,17 +325,14 @@ export class WinterArena {
     if (this.impacts.length > this.snowSplats.length) this.impacts.shift();
   }
 
-  render(tick: number, reducedMotion: boolean) {
-    const g = this.weather;
-    g.clear();
-    if (!reducedMotion) {
-      for (let i = 0; i < 42; i++) {
-        const x = ((i * 138.7 + tick * (.23 + i % 4 * .12)) % VIEW.width + VIEW.width) % VIEW.width;
-        const y = ((i * 91.3 + tick * (.4 + i % 5 * .13)) % VIEW.height + VIEW.height) % VIEW.height;
-        g.rect(Math.floor(x), Math.floor(y), i % 6 ? 1 : 2, i % 6 ? 1 : 2)
-          .fill({ color: 0xf5faff, alpha: .28 + i % 4 * .11 });
-      }
+  render(tick: number, reducedMotion: boolean, weatherDelta: number, weatherActive: boolean) {
+    this.weather.visible = this.backdrop.visible && !reducedMotion;
+    const active = this.weather.visible && weatherActive;
+    if (active && this.snowfallActive && weatherDelta > 0) {
+      this.snowfallSeconds += weatherDelta / 1000;
+      this.positionFlakes();
     }
+    this.snowfallActive = active;
     this.impacts = this.impacts.filter(impact => tick - impact.tick >= 0 && tick - impact.tick < 18);
     for (const [i, sprite] of this.snowSplats.entries()) {
       const impact = this.impacts[i];

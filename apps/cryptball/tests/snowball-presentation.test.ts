@@ -14,11 +14,74 @@ import { eligibleTouchTeammates } from "../src/control-events";
 import { modeStatus } from "../src/new-mode-presentation";
 import { applyPoses, extractPoses } from "../src/online/poses";
 import { CourtTouchControls } from "../src/touch-controls";
-import { projectCourt } from "../src/projection";
+import { projectCourt, VIEW } from "../src/projection";
 import { WINTER_ATHLETE_SCALE, WinterArena, winterImpactDepth } from "../src/winter-arena";
 
 const atlas = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifest.json", import.meta.url), "utf8"));
 const observation = () => createCryptballSession({ sportId: "snowball" }).observe();
+
+function snowfallFixture() {
+  const loader = new AtlasLoader();
+  loader.manifest = atlas;
+  const arena = new WinterArena(loader, new Container());
+  const positions = () => arena.weather.children.map(({ x, y }) => [x, y]);
+  return { arena, positions };
+}
+
+it("starts with pixel-aligned flakes across the yard and falls equally at different frame rates", () => {
+  const slow = snowfallFixture();
+  const fast = snowfallFixture();
+  const start = slow.positions();
+  expect(start).toHaveLength(36);
+  for (const [x, y] of start) {
+    expect(Number.isInteger(x) && x >= 0 && x < VIEW.width).toBe(true);
+    expect(Number.isInteger(y) && y >= 0 && y < VIEW.height).toBe(true);
+  }
+  for (const frames of [30, 120]) {
+    const { arena } = frames === 30 ? slow : fast;
+    arena.render(100, false, 0, true);
+    for (let frame = 1; frame <= frames; frame++)
+      arena.render(100 - frame, false, 1000 / frames, true);
+  }
+  expect(slow.positions()).not.toEqual(start);
+  const fastPositions = fast.positions();
+  for (const [index, point] of slow.positions().entries()) {
+    // Floating-point sums can land on opposite sides of a logical pixel boundary.
+    expect(Math.abs(point[0] - fastPositions[index][0])).toBeLessThanOrEqual(1);
+    expect(Math.abs(point[1] - fastPositions[index][1])).toBeLessThanOrEqual(1);
+  }
+});
+
+it("keeps snowfall across cleared impacts and freezes or hides it through presentation interruptions", () => {
+  const { arena, positions } = snowfallFixture();
+  const start = positions();
+  arena.render(100, false, 0, true);
+  arena.clearImpacts();
+  arena.render(80, false, 50, true);
+  const moving = positions();
+  expect(moving).not.toEqual(start);
+
+  arena.render(80, false, 50, false);
+  expect(arena.weather.visible).toBe(true);
+  expect(positions()).toEqual(moving);
+  arena.render(80, false, 50, true);
+  expect(positions()).toEqual(moving);
+
+  arena.render(80, true, 50, true);
+  expect(arena.weather.visible).toBe(false);
+  arena.render(80, false, 50, true);
+  expect(arena.weather.visible).toBe(true);
+  expect(positions()).toEqual(moving);
+
+  arena.suspendWeather();
+  arena.render(80, false, 50, true);
+  expect(positions()).toEqual(moving);
+  arena.show(false);
+  expect(arena.weather.visible).toBe(false);
+  arena.show(true);
+  arena.render(0, false, 50, true);
+  expect(positions()).toEqual(start);
+});
 
 it("provides directional winter action art and hand sockets for every skin and accent", () => {
   const clips = ["idle", "run", "carry", "carry-run", "duck", "gather", "throw-windup",

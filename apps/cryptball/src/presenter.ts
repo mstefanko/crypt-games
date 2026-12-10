@@ -460,7 +460,7 @@ export class CryptballPresenter {
         if (this.disposed) return;
         this.winter = new WinterArena(this.winterAtlas, this.actors);
         this.ground.addChildAt(this.winter.backdrop, this.ground.getChildIndex(this.marks));
-        this.overlay.addChild(this.winter.weather);
+        this.overlay.addChildAt(this.winter.weather, 0);
         this.winter.show(false);
         this.stage.canvas.dataset.winterAtlasReady = "true";
       }).catch(error => {
@@ -572,8 +572,12 @@ export class CryptballPresenter {
     this.defeatElapsed = 0;
     this.guardianHitUntil = -1;
     this.guardianImpact = null;
-    this.winter?.clear();
+    this.winter?.clearImpacts();
+    this.suspendWeather();
     this.duckTransitions.clear();
+  }
+  suspendWeather() {
+    this.winter?.suspendWeather();
   }
   render(
     s: Observation,
@@ -583,6 +587,7 @@ export class CryptballPresenter {
     presentationTick = s.tick,
     ballCorrectionAlpha = 1,
     touchMode = false,
+    weatherActive = false,
   ) {
     const winter = s.sportId === "snowball";
     if (winter && !this.winter) return;
@@ -610,7 +615,7 @@ export class CryptballPresenter {
       this.goalUntil = 0;
       this.postFlashUntil = 0;
       this.fx.clear();
-      this.winter?.clear();
+      this.winter?.clearImpacts();
       this.duckTransitions.clear();
       for (const e of this.spriteEffects) e.player.sprite.destroy();
       this.spriteEffects = [];
@@ -1111,7 +1116,7 @@ export class CryptballPresenter {
       }
       this.stage.canvas.dataset.renderedBalls = String(s.dodge?.balls.filter(b => !b.retired).length ?? s.guardian?.orbs.length ?? 1);
     }
-    if (winter) this.winter?.render(presentationTick, reducedMotion);
+    if (winter) this.winter?.render(presentationTick, reducedMotion, this.renderDelta, weatherActive);
     else this.animateStadium(presentationTick, reducedMotion);
     this.fx.render(presentationTick, reducedMotion);
     renderSpecialEffects(this.specialMarks, s, reducedMotion);

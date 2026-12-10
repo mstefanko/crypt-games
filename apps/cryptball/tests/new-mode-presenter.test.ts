@@ -4,14 +4,15 @@ vi.mock('@onepage/game-runtime/pixi',async original=>{
   const runtime=await original<typeof import('@onepage/game-runtime/pixi')>();
   return {...runtime,Text:class extends runtime.Container{text='';anchor={set:()=>{}};}};
 });
-import { Container, Sprite, Texture, type AtlasManifest, type PixiStage } from '@onepage/game-runtime/pixi';
+import { AtlasLoader, Container, Sprite, Texture, type AtlasManifest, type PixiStage } from '@onepage/game-runtime/pixi';
 import { CryptballPresenter } from '../src/presenter';
 import { createCryptballSession } from '../sim/session';
 import { projectCourt } from '../src/projection';
 import { spriteHeading } from '../src/animation';
 import { DODGE } from '../sim/modes/crypt-dodge/spec';
+import { WinterArena } from '../src/winter-arena';
 const manifest:AtlasManifest=JSON.parse(readFileSync(new URL('../public/assets/cryptball-new-modes/manifest.json',import.meta.url),'utf8'));
-function setup(sport:'crypt-dodge'|'crypt-guardian'){
+function setup(sport:'crypt-dodge'|'crypt-guardian'|'snowball'){
   const canvas={dataset:{}} as HTMLCanvasElement;
   const stage={canvas,layers:{ground:new Container(),actors:new Container(),effects:new Container(),hud:new Container()},camera:{}} as unknown as PixiStage;
   const presenter=new CryptballPresenter(stage);
@@ -19,6 +20,37 @@ function setup(sport:'crypt-dodge'|'crypt-guardian'){
   Object.assign(presenter,{loaded:true,newLoaded:true,sport,newAtlas:atlas});
   return {canvas,presenter,atlas,sprites:(presenter as unknown as {sprites:Map<string,Sprite>}).sprites};
 }
+
+it('caps decorative snowfall after a long render gap even when the presentation tick rewinds', () => {
+  const { presenter } = setup('snowball');
+  const winterAtlas = new AtlasLoader();
+  winterAtlas.manifest = JSON.parse(readFileSync(new URL('../public/assets/snowball/manifest.json', import.meta.url), 'utf8'));
+  const winter = new WinterArena(winterAtlas, new Container());
+  Object.assign(presenter, { winter, winterAtlas });
+  const observation = createCryptballSession({ sportId: 'snowball' }).observe();
+  observation.phase = 'play';
+  observation.tick = 100;
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+  const positions = () => winter.weather.children.map(({ x, y }) => [x, y]);
+  try {
+    presenter.render(observation, [], false, {}, observation.tick, 1, false, true);
+    const before = positions();
+    clock.mockReturnValue(10_100);
+    observation.tick = 90;
+    presenter.render(observation, [], false, {}, observation.tick, 1, false, true);
+    const after = positions();
+    expect(after).not.toEqual(before);
+    for (const [index, [x, y]] of after.entries()) {
+      expect(x - before[index][0]).toBeGreaterThanOrEqual(0);
+      expect(x - before[index][0]).toBeLessThanOrEqual(1);
+      expect(y - before[index][1]).toBeGreaterThanOrEqual(1);
+      expect(y - before[index][1]).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    clock.mockRestore();
+    presenter.dispose();
+  }
+});
 it('held Dodge ball uses sampled hand coordinates on the same tick, including the catch contact pose',()=>{
   const {presenter,sprites}=setup('crypt-dodge'),s=createCryptballSession({sportId:'crypt-dodge'}).observe(),p=s.players[0];
   s.tick=100;s.phase='play';s.dodge!.ball.state='held';s.dodge!.ball.holderId=p.id;s.dodge!.athletes[p.id].catchKind=null;
