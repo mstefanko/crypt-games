@@ -39,6 +39,31 @@ test("an outdated friends chunk offers a reload that restores the lobby", async 
   await expect(page.locator("#overlay .friends-sport")).toHaveCount(6);
 });
 
+for (const flow of ["quick match", "friends court"] as const) {
+  test(`a missing session module offers Refresh game for a ${flow}`, async ({ page }) => {
+    await page.route(/\/assets\/session-[^/]+\.js$/, route => route.fulfill({ status: 404 }));
+    await page.goto("/games/cryptball/");
+    await page.getByRole("button", { name: "Play online", exact: true }).click();
+    const quick = flow === "quick match";
+    await page.getByRole("button", { name: quick ? "Find a match" : "Play with friends", exact: true }).click();
+    await identify(page, "Mira");
+    if (!quick) await dodge(page).getByRole("button").first().click();
+    await expect(page.getByRole("button", { name: "Refresh game" })).toBeVisible();
+  });
+}
+
+test("an outdated matchmaking client offers Refresh game", async ({ page }) => {
+  await page.route("**/matchmake/joinOrCreate/cryptball", route => route.fulfill({
+    status: 523,
+    json: { code: 523, error: "Refresh to update Cryptball" },
+  }));
+  await page.goto("/games/cryptball/");
+  await page.getByRole("button", { name: "Play online", exact: true }).click();
+  await page.getByRole("button", { name: "Find a match", exact: true }).click();
+  await identify(page, "Mira");
+  await expect(page.getByRole("button", { name: "Refresh game" })).toBeVisible();
+});
+
 test("a shared friends link admits named players, starts Dodge and lets a third browser watch and queue", async ({
   browser,
 }, testInfo) => {

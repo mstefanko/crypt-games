@@ -25,6 +25,7 @@ beforeAll(async () => {
     env: {
       ...process.env,
       PORT: "0",
+      CRYPTBALL_ORIGINS: "http://localhost:4223, HTTP://127.0.0.1:4223/",
       CRYPTBALL_IP_ADMISSIONS_PER_MINUTE: "40",
       CRYPTBALL_GROUP_SECRET: "directory-test-stable-key",
     },
@@ -218,18 +219,21 @@ it("guards actual Colyseus matchmaking routing and admits shared-IP bursts", asy
     body: "{}",
   });
   expect(denied.status).toBe(403);
-  const statuses: number[] = [];
-  for (let i = 0; i < 45; i++)
-    statuses.push(
-      (
-        await fetch(`${endpoint}/matchmake/joinById/absent`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: "{}",
-        })
-      ).status,
-    );
-  expect(statuses[0]).not.toBe(429);
-  expect(statuses.at(-1)).toBe(429);
+  const origin = "http://127.0.0.1:4223";
+  const responses: Response[] = [];
+  for (let i = 0; i < 45; i++) {
+    const response = await fetch(`${endpoint}/matchmake/joinById/absent`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: "{}",
+    });
+    responses.push(response);
+    await response.text();
+  }
+  expect(responses[0]!.status).not.toBe(429);
+  const limited = responses.at(-1)!;
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get("access-control-allow-origin")).toBe(origin);
+  expect(limited.headers.get("access-control-allow-credentials")).toBe("true");
   expect((await fetch(`${endpoint}/healthz`)).status).toBe(200);
 });

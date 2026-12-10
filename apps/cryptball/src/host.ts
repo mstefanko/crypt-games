@@ -684,16 +684,21 @@ export async function mountCryptball() {
       overlay.insertBefore(snowballVariant(), overlay.querySelector(".menu-actions"));
     }
   }
-  function onlineFailure(message: string) {
+  function needsGameRefresh(message: string) {
+    return /dynamically imported module|importing a module script failed|refresh to update crypt(?:ball| games)/i.test(message);
+  }
+  function refreshGame() { location.reload(); }
+  function onlineFailure(message: string, retry = () => joinOnline("quick")) {
     screen = "online-error";
     notice.textContent = "";
     menu("Online play unavailable", multiplayerFailureDetail(message), [
-      ["Retry matchmaking", () => joinOnline("quick")],
+      needsGameRefresh(message) ? ["Refresh game", refreshGame] : ["Retry matchmaking", retry],
       ["Single player", () => isSnowballSport(sportId) ? snowballSetup("match") : start("match")],
       ["Back", title],
     ]);
   }
   function multiplayerFailureDetail(message: string) {
+    if (needsGameRefresh(message)) return "Refresh the game to load the current version.";
     if (!/failed to fetch|networkerror|load failed/i.test(message)) return message;
     return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
       ? "Cannot reach the multiplayer service. Start npm run dev:cryptball:online and try again."
@@ -778,7 +783,7 @@ export async function mountCryptball() {
           url.searchParams.delete("sport");
           url.searchParams.set("group", value.groupKey);
           history.replaceState(null, "", url);
-          if (!online) renderDirectory();
+          if (!online && screen !== "friends-error") renderDirectory();
           renderFriendsPanel();
           if (firstDirectory && restoringGroupCourt) {
             firstDirectory = false;
@@ -832,7 +837,7 @@ export async function mountCryptball() {
         screen = "friends-error";
         // A deployed build can remove a lazy chunk while this tab is open.
         // Re-importing its old URL cannot recover the current client.
-        const refresh = loadingFriends || message.includes("Refresh to update Crypt Games");
+        const refresh = loadingFriends || needsGameRefresh(message);
         menu(
           "Group unavailable",
           loadingFriends
@@ -840,7 +845,7 @@ export async function mountCryptball() {
             : multiplayerFailureDetail(message),
           [
             refresh
-              ? ["Refresh game", () => location.reload()]
+              ? ["Refresh game", refreshGame]
               : ["Retry", () => void enterFriends(groupKey)],
             ["Back", title],
           ],
@@ -1184,14 +1189,14 @@ export async function mountCryptball() {
       !disposed;
     const source = online;
     try {
+      const { createOnlineSession } = await import("./online/session");
+      if (!current()) return;
       const reservation = restore
         ? null
         : await friendsSession.court(id, courtId, intent, newCourt, avatar,
             id === "snowball-teams" ? preferredOnlineSide : undefined);
-      if (generation !== onlineJoinGeneration || request !== courtRequest) return;
-      if (!source) notice.textContent = "Opening court…";
-      const { createOnlineSession } = await import("./online/session");
       if (!current()) return;
+      if (!source) notice.textContent = "Opening court…";
       next = createOnlineSession({
         name: playerName,
         sportId: id,
@@ -1311,6 +1316,14 @@ export async function mountCryptball() {
       if (next && online !== next) void next.leave();
       if (current()) {
         const message = error instanceof Error ? error.message : String(error);
+        if (needsGameRefresh(message)) {
+          screen = "friends-error";
+          notice.textContent = "";
+          menu("Court unavailable", multiplayerFailureDetail(message), [
+            ["Refresh game", refreshGame], ["Back", renderDirectory],
+          ]);
+          return;
+        }
         const restoreQueue = (restore && intent === "queue") || recovering === "restoring-queue";
         const viewFull = /(?:court is full|is already full|room "[^"]+" is locked)/i.test(message);
         if (isSnowballSport(id) && courtId && !online &&
@@ -1841,6 +1854,7 @@ export async function mountCryptball() {
           error instanceof Error
             ? error.message
             : "The server is unavailable. You can still play Solo.",
+          () => void connectOnline(kind, code),
         );
     }
   }

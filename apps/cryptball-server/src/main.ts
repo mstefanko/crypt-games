@@ -13,7 +13,13 @@ const origins = new Set(
   (
     process.env.CRYPTBALL_ORIGINS ??
     "http://127.0.0.1:4223,http://localhost:4223,http://127.0.0.1:4224,http://localhost:4224"
-  ).split(",").map(origin => origin.trim()).filter(Boolean),
+  ).split(",").map(origin => origin.trim()).filter(Boolean).map(value => {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol) || url.pathname !== "/" ||
+        url.search || url.hash || url.username || url.password)
+      throw Error("CRYPTBALL_ORIGINS entries must be HTTP or HTTPS origins");
+    return url.origin;
+  }),
 );
 const admissions = new Map<string, { at: number; count: number }>();
 const admissionLimit = Number(process.env.CRYPTBALL_IP_ADMISSIONS_PER_MINUTE ?? 1200);

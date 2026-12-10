@@ -35,6 +35,7 @@ import { passReceiver, type DodgeBall } from "../sim/modes/crypt-dodge";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS } from "../sim/team-identities";
 import { WinterArena, WINTER_ATHLETE_SCALE, WINTER_SIDE_COLORS } from "./winter-arena";
+const atlasRevision = import.meta.env.VITE_CRYPTBALL_REVISION;
 const assetPrefixes = TEAM_IDS.map((id) => TEAMS[id].assetPrefix);
 /** Detached observations drive every pose; no gameplay is changed by rendering. */
 export class CryptballPresenter {
@@ -121,11 +122,11 @@ export class CryptballPresenter {
   async init(progress?: (fraction: number) => void) {
     progress?.(0);
     await this.atlas.loadUrl(
-      `${import.meta.env.BASE_URL}assets/cryptball/manifest.json`,
+      `${import.meta.env.BASE_URL}assets/cryptball/manifest.json`, atlasRevision,
     );
-    await this.sportAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-sports/manifest.json`);
-    await this.ballAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-balls/manifest.json`);
-    await this.bannerAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-banners/manifest.json`);
+    await this.sportAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-sports/manifest.json`, atlasRevision);
+    await this.ballAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-balls/manifest.json`, atlasRevision);
+    await this.bannerAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-banners/manifest.json`, atlasRevision);
     if (this.disposed) return;
     for (const style of ["kick", "volley"])
       for (const [kind, count] of [["spin", 8], ["contact", 4]] as const)
@@ -464,7 +465,7 @@ export class CryptballPresenter {
   async loadSport(sport: SportId): Promise<void> {
     if (this.disposed) return;
     if (isNewMode(sport)) {
-      this.newReady ??= this.newAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-new-modes/manifest.json`).then(() => {
+      this.newReady ??= this.newAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-new-modes/manifest.json`, atlasRevision).then(() => {
         if (this.disposed) return;
         const frames = this.newAtlas.manifest?.frames ?? {};
         if (Object.keys(frames).length !== 456) throw Error("Incomplete new-mode atlas");
@@ -480,7 +481,7 @@ export class CryptballPresenter {
       // on the same revision as the code that selects the winter poses.
       this.winterReady ??= this.winterAtlas.loadUrl(
         `${import.meta.env.BASE_URL}assets/snowball/manifest.json`,
-        import.meta.env.VITE_CRYPTBALL_REVISION,
+        atlasRevision,
       ).then(() => {
         if (this.disposed) return;
         this.winter = new WinterArena(this.winterAtlas, this.actors);
@@ -498,7 +499,7 @@ export class CryptballPresenter {
       return;
     }
     if (sport !== "cryptcheck") return;
-    this.hockeyReady ??= this.hockeyAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-hockey/manifest.json`).then(() => {
+    this.hockeyReady ??= this.hockeyAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-hockey/manifest.json`, atlasRevision).then(() => {
       if (this.disposed) return;
       for (const team of assetPrefixes)
         for (const action of ["idle", "glide", "skate", "burst", "stickhandle", "wrist", "pass", "slap", "slap-hold", "poke", "shoulder", "stop", "recover", "receive", "recoil"])

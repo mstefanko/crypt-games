@@ -5,8 +5,8 @@ function clientRevision() {
   try {
     const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const dirty = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim();
-    return revision + (dirty ? "-dirty" : "");
-  } catch { return "unknown"; }
+    return revision + (dirty ? `-dirty-${Date.now()}` : "");
+  } catch { return `local-${Date.now()}`; }
 }
 export default defineConfig({
   define: { "import.meta.env.VITE_CRYPTBALL_REVISION": JSON.stringify(clientRevision()) },
