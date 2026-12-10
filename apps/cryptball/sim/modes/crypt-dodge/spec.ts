@@ -1,3 +1,5 @@
+import { SNOWBALL_MAX_SHOTS } from "../snowball/spec";
+
 /** Authored starting balance. All durations are authoritative 60 Hz ticks. */
 export const DODGE = Object.freeze({
   lives: 3,
@@ -38,8 +40,5 @@ export const DODGE = Object.freeze({
 
 export const DODGE_DOWN_TICKS = DODGE.downFall + DODGE.downHold + DODGE.downGetup;
 
-// Vertical flight starts at z=12, vz=38, with gravity 150. It reaches the
-// radius (z=5) within 45 ticks, even accounting for fixed-point quantization.
-export const SNOW_TEAM_MAX_FLIGHT_TICKS = 45;
-// Keep room for all legacy flights during checkpoint migration.
-export const SNOW_TEAM_BALL_LIMIT = 8 * (1 + Math.ceil(SNOW_TEAM_MAX_FLIGHT_TICKS / DODGE.throwTell));
+// Each athlete can hold or throw a second ball while their first remains in flight.
+export const SNOW_TEAM_BALL_LIMIT = SNOWBALL_MAX_SHOTS;

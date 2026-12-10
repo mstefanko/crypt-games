@@ -3,8 +3,7 @@ import { expect, it } from "vitest";
 import { AtlasLoader, Container } from "@onepage/game-runtime/pixi";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
-import { SNOW_COVER, SNOW_SPAWNS, SNOWBALL_DODGE_CLEARANCE_TICKS, SNOWBALL_DODGE_RECOVERY_TICKS } from "../sim/modes/snowball/spec";
-import { RULES } from "../sim/rules";
+import { SNOW_COVER, SNOW_SPAWNS, SNOWBALL_DIVE_TICKS, SNOWBALL_DIVE_RECOVERY_TICKS } from "../sim/modes/snowball/spec";
 import { SNOWBALL_COLORS, SNOWBALL_UNIFORMS } from "../sim/snowball-colors";
 import { athleteAnimation, athleteHeading } from "../src/animation";
 import { athleteClipId } from "../src/sport-presentation";
@@ -250,30 +249,27 @@ it("presents readiness, gather progress, duck, release and elimination from FFA 
   expect(resolveCourtAction(s, "contextual").press).toEqual({});
 });
 
-it("renders an observed dodge using committed travel heading and authoritative phase boundaries", () => {
-  const s = observation();
+it.each(["snowball", "snowball-teams"] as const)("renders a %s dive along its committed heading", sportId => {
+  const s = createCryptballSession({ sportId }).observe();
   const remote = s.players.find(player => player.id !== s.controlledId)!;
-  Object.assign(remote, { heading: 0, dashHeading: 64, dashCooldown: RULES.dashReuse, dashTicks: RULES.dashTicks - 1 });
-  expect(athleteAnimation(remote, s).clip).toBe("dodge-low");
+  Object.assign(remote, { heading: 0, slideHeading: 64, slideTicks: SNOWBALL_DIVE_TICKS });
+  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dodge-travel", phase: 0 });
   expect(athleteHeading(remote, s)).toBe(64);
 
-  remote.dashCooldown -= SNOWBALL_DODGE_CLEARANCE_TICKS;
-  remote.dashTicks -= SNOWBALL_DODGE_CLEARANCE_TICKS;
-  expect(athleteAnimation(remote, s).clip).toBe("dodge-travel");
-  expect(athleteHeading(remote, s)).toBe(64);
+  remote.slideTicks = 1;
+  expect(athleteAnimation(remote, s).phase).toBeCloseTo(1 - 1 / SNOWBALL_DIVE_TICKS);
 
-  remote.dashCooldown = RULES.dashReuse - RULES.dashTicks + 1;
-  remote.dashTicks = 0;
-  remote.slideRecovery = SNOWBALL_DODGE_RECOVERY_TICKS;
-  expect(athleteAnimation(remote, s).clip).toBe("dodge-travel");
-  remote.dashCooldown--;
+  remote.slideTicks = 0;
+  remote.slideRecovery = SNOWBALL_DIVE_RECOVERY_TICKS;
   expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dodge-recover", phase: 0 });
+  expect(athleteHeading(remote, s)).toBe(64);
+
   remote.slideRecovery--;
-  remote.dashCooldown--;
-  expect(athleteAnimation(remote, s).phase).toBeCloseTo(1 / SNOWBALL_DODGE_RECOVERY_TICKS);
+  expect(athleteAnimation(remote, s).phase).toBeCloseTo(1 / SNOWBALL_DIVE_RECOVERY_TICKS);
+  remote.staggerTicks = 1;
+  expect(athleteAnimation(remote, s).clip).toBe("hit-recoil");
 
   remote.slideRecovery = 0;
-  expect(athleteAnimation(remote, s).clip).toBe("carry");
   expect(athleteHeading(remote, s)).toBe(0);
 });
 

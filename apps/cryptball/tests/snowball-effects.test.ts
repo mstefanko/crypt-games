@@ -4,6 +4,7 @@ import { FIXED as F } from "../sim/rules";
 import { createInitialState } from "../sim/session";
 import { SnowballEffectMix } from "../src/snowball-effect-mix";
 import { CryptballAudio } from "../src/audio";
+import { eventCue } from "../src/audio-effects";
 
 const device = vi.hoisted(() => ({
   time: 0,
@@ -103,6 +104,14 @@ describe("snowball listening perspective", () => {
     mix.reset();
     expect(select(mix, [distant])).toHaveLength(1);
   });
+});
+
+it("uses the snow step for both dives and powder for a protected team contact", () => {
+  for (const sportId of ["snowball", "snowball-teams"] as const)
+    expect(eventCue(event("slide", 10, 1), sportId)?.voices.map(voice => voice.patch.id)).toEqual(["snow-step"]);
+  expect(eventCue(event("snow-splat", 10, 1, { contact: "body" }), "snowball-teams")?.voices.map(voice => voice.patch.id))
+    .toEqual(["snow-powder"]);
+  expect(eventCue(event("snow-splat", 10, 1, { contact: "body", playerId: local }), "snowball-teams")).toBeNull();
 });
 
 describe("snowball game audio", () => {

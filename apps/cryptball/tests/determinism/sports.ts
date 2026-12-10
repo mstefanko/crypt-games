@@ -1,3 +1,4 @@
+import { isSnowballSport } from "../../sim/sports-spec";
 import { TEAM_IDS } from "../../sim/team-identities";
 import { createCryptballSession, sportTeamSize } from "../../sim/session";
 import { pack } from "msgpackr";
@@ -55,7 +56,7 @@ export function runSportsDeterminism() {
         if (humans && tick === 850) session.setParticipantActive("a", true);
         session.stepParticipants(
           humans ? {
-            a: { ...command(tick), ...(sportId === "snowball" ? { duckHeld: tick % 71 < 18 } : {}) },
+            a: { ...command(tick), ...(isSnowballSport(sportId) ? { duckHeld: tick % 71 < 18 } : {}) },
             b: command(tick, 41),
           } : {},
         );

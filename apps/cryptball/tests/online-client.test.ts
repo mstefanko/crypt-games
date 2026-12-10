@@ -1593,7 +1593,7 @@ it.each(["cryptkick", "rift-volley"] as const)("%s renders movement after a conf
   expect(moved.volley?.rally).toBe(checkpoint.state.volley?.rally);
 });
 
-it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated server tick and discards a held opening throw", async sportId => {
+it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated server tick and discards opening action input", async sportId => {
   const authority = new MatchAuthority("room", true, sportId);
   for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
   authority.start("p0");
@@ -1616,7 +1616,7 @@ it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated s
   expect(spawn.phase).toBe("ready");
   expect(client.openingTicksRemaining).toBe(2);
   const heldThrow = { strikePressed: true, strikeHeld: true, moveX: 1 };
-  client.step(heldThrow);
+  client.step({ ...heldThrow, slide: true, duckHeld: true });
   expect(fake.sent.filter(([type]) => type === "input")).toHaveLength(0);
 
   now = (MULTIPLAYER_OPENING_TICKS + 0.25) * TICK_MS;
@@ -1626,23 +1626,31 @@ it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated s
   if (sportId === "snowball-teams") expect(released.dodge?.subphase).toBe("live");
   expect(client.openingTicksRemaining).toBe(0);
   client.step({ strikeHeld: true, moveX: 1 });
-  client.step({ strikeReleased: true, moveX: 1 });
+  client.step({ strikeReleased: true, duckHeld: true, moveX: 1 });
+  client.step({ duckHeld: true });
   expect(fake.sent.filter(([type]) => type === "input")).toHaveLength(0);
   // Authority is two ticks behind the client's estimate when input resumes.
   for (let tick = 0; tick < 3; tick++) authority.advance();
   client.step({});
   now += TICK_MS;
   client.step(heldThrow);
-  const [neutral, fresh] = fake.sent.filter(([type]) => type === "input")
+  now += TICK_MS;
+  client.step({ slide: true, duckHeld: true });
+  const [neutral, fresh, dive] = fake.sent.filter(([type]) => type === "input")
     .map(([, packet]) => packet as import("../protocol").InputPacket);
   expect(neutral.command.strikePressed).toBeFalsy();
   expect(neutral.command.strikeHeld).toBeFalsy();
+  expect(neutral.command.slide).toBeFalsy();
+  expect(neutral.command.duckHeld).toBeFalsy();
   expect(fresh.command).toMatchObject(heldThrow);
+  expect(dive.command).toMatchObject({ slide: true, duckHeld: true });
+  expect(client.rawObserve().players.find(player => player.id === released.controlledId)?.slideTicks).toBeGreaterThan(0);
   expect(authority.receive("p0", neutral)).toBe(true);
   expect(authority.receive("p0", fresh)).toBe(true);
-  while (authority.session.getTick() < fresh.tick) authority.advance();
+  expect(authority.receive("p0", dive)).toBe(true);
+  while (authority.session.getTick() < dive.tick) authority.advance();
   const applied = authority.snapshot("p0", []);
-  expect(applied.terminalSeq).toBe(2);
+  expect(applied.terminalSeq).toBe(3);
   expect(applied.feedback.rejectionReasons["sequence-gap"]).toBe(0);
 });
 
@@ -1786,7 +1794,7 @@ it("holds the submitted play frame if a predicted point arrives before the count
   }
 });
 
-it.each([true, false])("resolves a dodge timed from the displayed snowball at 100 ms RTT (dodge=%s)", async (dodge) => {
+it.each([true, false])("resolves a sideways dive timed from the displayed snowball at 100 ms RTT (dive=%s)", async (dodge) => {
   const authority = new MatchAuthority("room", true, "snowball");
   for (const id of ["p0", "p1"]) {
     authority.join(id, "Guest");
@@ -1836,15 +1844,15 @@ it.each([true, false])("resolves a dodge timed from the displayed snowball at 10
     const drawn = client.presentFrame(interpolation.draw(state, now, 0.5), state);
     const shot = drawn.snowball!.shots[0];
     const distance = shot ? (drawn.players[0].x - shot.x) / 256 : Infinity;
-    const inReach = !sawIncomingShot && distance > 0 && distance <= 33;
+    const inReach = !sawIncomingShot && distance > 0 && distance <= 67;
     if (inReach) sawIncomingShot = true;
-    // Move into the incoming throw. Only the overhead rule can clear this shot.
-    client.step(inReach && dodge ? { dash: true, moveX: -1 } : {});
+    // Clear the incoming throw by moving across its path.
+    client.step(inReach && dodge ? { slide: true, moveY: 1 } : {});
     while (sent < fake.sent.length) {
       const [type, value] = fake.sent[sent++];
       if (type === "input") later(frame, () => {
         const accepted = authority.receive("p0", value);
-        if ((value as import("../protocol").InputPacket).command.dash) dodgeAccepted = accepted;
+        if ((value as import("../protocol").InputPacket).command.slide) dodgeAccepted = accepted;
       });
       if (type === "heartbeat") later(frame, () => { authority.heartbeat("p0", value); });
       if (type === "ping") later(frame, () => {

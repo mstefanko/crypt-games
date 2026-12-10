@@ -32,14 +32,12 @@ export class CourtTouchControls {
     revive: boolean;
     preparedThrow?: boolean;
     primary?: boolean;
-    primaryFlick?: boolean;
   } = { catch: false, revive: false };
   setContext(context: {
     catch: boolean;
     revive: boolean;
     preparedThrow?: boolean;
     primary?: boolean;
-    primaryFlick?: boolean;
   }) {
     if (
       this.context.catch !== context.catch ||
@@ -177,8 +175,10 @@ export class CourtTouchControls {
         ? { x: (dx / n) * magnitude, y: (dy / n) * magnitude }
         : { x: 0, y: 0 };
       if (this.dashEligible && n >= TOUCH.flick) {
-        this.edges.dash = true;
-        if (this.context.primary) this.dodgeMove = this.move;
+        if (this.context.primary) {
+          this.edges.slide = true;
+          this.dodgeMove = this.move;
+        } else this.edges.dash = true;
         this.dashEligible = false;
       }
     } else {
@@ -186,12 +186,10 @@ export class CourtTouchControls {
       if (
         (a.phase === "pending" ||
           a.phase === "catch" ||
-          a.phase === "revive" ||
-          (a.phase === "primary" && this.context.primaryFlick)) &&
+          a.phase === "revive") &&
         now - a.since < TOUCH.holdMs &&
         a.maximum >= TOUCH.flick
       ) {
-        if (a.phase === "primary") delete this.edges.strikePressed;
         a.phase = "flick";
         this.emit("commit");
         this.edgeAim = { x: x - a.start.x, y: y - a.start.y };
@@ -301,7 +299,7 @@ export class CourtTouchControls {
       this.finishRelease();
     const result = {
       edges: this.edges,
-      move: this.edges.dash ? this.dodgeMove ?? this.move : this.move,
+      move: this.dodgeMove ?? this.move,
       aim: this.edgeAim ?? this.aim,
       aiming:
         (!!this.action && this.action.phase !== "cancelled") || !!this.edgeAim,

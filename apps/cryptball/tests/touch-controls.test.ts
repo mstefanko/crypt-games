@@ -19,7 +19,7 @@ const setup = () => {
   return c;
 };
 describe("court touch pointer roles", () => {
-  it("keeps the Snowball dodge direction if the movement finger lifts before the next tick", () => {
+  it("keeps the Snowball dive direction if the movement finger lifts before the next tick", () => {
     const c = new CourtTouchControls(() => ({ strikePressed: true }));
     c.setContext({ catch: false, revive: false, primary: true });
     c.down(10, 100, 100, 0, undefined, "move");
@@ -31,16 +31,16 @@ describe("court touch pointer roles", () => {
     c.movePointer(11, 100, 148, 65);
     c.up(11, 100, 148, 70);
     expect(c.consume(80)).toMatchObject({
-      edges: { dash: true },
+      edges: { slide: true },
       move: { x: 0, y: 1 },
       aim: { x: 50, y: 0 },
     });
     expect(c.consume(90)).toMatchObject({ edges: {}, move: { x: 0, y: 0 } });
   });
-  it("packs on touch down in Snowball Teams and lets a new flick dive immediately", () => {
-    const state = createCryptballSession({ sportId: "snowball-teams" }).observe();
+  it.each(["snowball", "snowball-teams"] as const)("aims with a primary touch drag in %s", sportId => {
+    const state = createCryptballSession({ sportId }).observe();
     const c = new CourtTouchControls(intent => resolveCourtAction(state, intent).press);
-    c.setContext({ primary: true, primaryFlick: true, catch: false, revive: false });
+    c.setContext({ primary: true, catch: false, revive: false });
     c.down(10, 400, 100, 0, undefined, "action");
     expect(c.consume(10)).toMatchObject({ edges: { strikePressed: true }, strikeHeld: true });
     expect(c.consume(500)).toMatchObject({ edges: {}, strikeHeld: true });
@@ -49,12 +49,14 @@ describe("court touch pointer roles", () => {
 
     c.down(11, 400, 100, 530, undefined, "action");
     expect(c.consume(540).edges).toEqual({ strikePressed: true });
-    c.up(11, 400, 140, 550);
+    c.movePointer(11, 400, 140, 550);
     expect(c.consume(560)).toMatchObject({
-      edges: { slide: true },
+      edges: {},
       aim: { x: 0, y: 40 },
-      strikeHeld: false,
+      strikeHeld: true,
     });
+    c.up(11, 400, 140, 570);
+    expect(c.consume(620)).toMatchObject({ edges: { strikeReleased: true }, strikeHeld: false });
   });
   it("owns movement by ID, excludes extra contacts and passes once only after a short second tap", () => {
     const c = setup();

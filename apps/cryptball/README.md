@@ -57,7 +57,7 @@ Teams (Rams, Foxes, Owls, Gators, Bats, Hornets) are assigned randomly and are c
 
 The title screen uses large activity cards with clear sport subtitles and the existing pixel-art banners. Scoring triggers a 650 ms seven-pixel scorer hop; Dodge round winners and a victorious Guardian party celebrate together. Reduced motion omits the hop. Gameplay timing is unchanged.
 
-In both Snowball modes, stand still and press J, E, left mouse or gamepad A or X to pack an empty hand. On touch, tap the action half. Release the button immediately and wait for the gather pose and progress to finish. Move, dive, dodge or take a hit to interrupt packing. With a ball, tap for a quick 4v4 throw or hold and release to charge. In Battle Royale, hold and release to throw and use Duck behind low cover.
+In both Snowball modes, stand still and press J, E, left mouse or gamepad A or X to pack an empty hand. On touch, tap the action half. Release the button immediately and wait for the gather pose and progress to finish. Moving, diving, crouching or taking damage interrupts packing. With a ball, tap for a quick 4v4 throw or hold and release to charge. In either mode, hold C or LB to crouch behind low cover or release a low throw. Space or RB dives in your movement direction. Contact during a dive still deals damage. After a hit, flashing signals two seconds of protection.
 
 ## Assets and sound
 

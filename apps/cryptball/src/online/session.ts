@@ -579,27 +579,6 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       if (authority) {
         const opening = isMultiplayerOpening(authority);
         observation = confirmedCombatPresentation(observation, authority, opening && scheduledStart);
-        if (observation.snowball && authority.snowball) {
-          const predicted = observation.snowball;
-          const confirmed = authority.snowball;
-          observation.snowball = {
-            ...predicted,
-            clock: confirmed.clock,
-            winnerId: confirmed.winnerId,
-            placements: confirmed.placements,
-            finishReason: confirmed.finishReason,
-            tiebreakReason: confirmed.tiebreakReason,
-            athletes: Object.fromEntries(Object.entries(confirmed.athletes).map(([playerId, athlete]) => [
-              playerId,
-              {
-                ...predicted.athletes[playerId] ?? athlete,
-                health: athlete.health,
-                hits: athlete.hits,
-                eliminatedTick: athlete.eliminatedTick,
-              },
-            ])),
-          };
-        }
         observation.score = [...authority.score];
         if (!scheduledStart) {
           observation.phase = authority.phase;
@@ -838,7 +817,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       }
       localHeld = heldCommand(outgoing, sportId);
       for (const event of session.drainEvents())
-        if (cosmetics.predict(event, id, now))
+        if (cosmetics.predict(event, id, now, isSnowballSport(sportId)))
           events.push({ ...event, predicted: true });
     },
     observe(): Observation {

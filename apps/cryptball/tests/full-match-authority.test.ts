@@ -12,6 +12,7 @@ import {
 import type { CommandFrame } from "../sim/contract";
 import { aimHeading, FIXED } from "../sim/rules";
 import { routeSnowball } from "../sim/modes/snowball/geometry";
+import { SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
 import { snowTeamBallLine } from "../sim/modes/crypt-dodge/snowball";
 
 describe("full regulation multiplayer authority", () => {
@@ -75,7 +76,7 @@ describe("full regulation multiplayer authority", () => {
               const d = checkpoint.state.dodge!;
               const held = d.balls.some(ball => ball.mode.holderId === athlete.id);
               const distance = Math.hypot(opponent.x - athlete.x, opponent.y - athlete.y);
-              const inRange = distance < 105 * FIXED && !snowTeamBallLine(athlete, opponent, 12 * FIXED);
+              const inRange = distance < 105 * FIXED && !snowTeamBallLine(athlete, opponent, SNOWBALL_STANDING_HEIGHT);
               const waypoint = !held || inRange ? athlete : routeSnowball(athlete, opponent);
               const charge = 8 + i * 2;
               dodgeCommand = {

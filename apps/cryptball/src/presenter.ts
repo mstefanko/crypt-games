@@ -1,7 +1,7 @@
 import { isSnowballSport } from "../sim/sports-spec";
 import { SNOWBALL_UNIFORMS, snowballSeatColor, type SnowballColor } from "../sim/snowball-colors";
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
-import { SNOWBALL_HEALTH } from "../sim/modes/snowball/spec";
+import { SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_HEALTH } from "../sim/modes/snowball/spec";
 import { headingVector, RULES } from "../sim/rules";
 import {
   AtlasLoader,
@@ -534,8 +534,8 @@ export class CryptballPresenter {
         p.charging = i === 0;
         p.chargeTicks = 24;
         p.staggerTicks = i === 1 ? 5 : 0;
-        p.dashTicks = i === 2 ? 5 : 0;
-        if (scene.snowball && p.dashTicks) p.dashCooldown = RULES.dashReuse;
+        p.dashTicks = i === 2 && !isSnowballSport(scene.sportId) ? 5 : 0;
+        if (isSnowballSport(scene.sportId) && i === 2) p.slideTicks = 5;
         if (i === 3)
           p.action = {
             id: 999,
@@ -811,8 +811,10 @@ export class CryptballPresenter {
       if (winter && (winterAthlete?.health || s.dodge?.athletes[p.id]?.lives)) {
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: 0xf5faff, width: 4 });
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: accent, width: 2 });
-        if (anim.clip === "dodge-low") {
-          const direction = headingVector(p.dashHeading);
+        if (p.immunityTicks > 0)
+          this.marks.ellipse(foot.x, foot.y, 17, 8).stroke({ color: 0x26799a, width: 2 });
+        if (p.slideTicks > 0 && !reducedMotion) {
+          const direction = headingVector(p.slideHeading);
           const ahead = this.project(p.x / 256 + direction.x / 65536, p.y / 256 + direction.y / 65536);
           const length = Math.hypot(ahead.x - foot.x, ahead.y - foot.y);
           const x = (ahead.x - foot.x) / length;
@@ -891,7 +893,7 @@ export class CryptballPresenter {
       }
       cp.sprite.zIndex = foot.y + i * 0.001;
       cp.sprite.tint =
-        (p.immunityTicks > 0 || (winterAthlete?.invulnerableUntil ?? 0) > s.tick) && (reducedMotion || s.tick % 8 < 3) ? 0xd0edff : 0xffffff;
+        p.immunityTicks > 0 && (reducedMotion || s.tick % 8 < 3) ? 0xd0edff : 0xffffff;
       cp.sprite.alpha = winterAthlete?.health === 0 || s.dodge?.athletes[p.id]?.lives === 0 || s.guardian?.athletes[p.id]?.status !== undefined && s.guardian.athletes[p.id].status !== "active" ? .3 : 1;
       if (this.debug && s.sportId === "cryptcheck") {
         const tip = cp.sampledAnchors?.weaponTip;
@@ -986,7 +988,8 @@ export class CryptballPresenter {
             (reducedMotion ? 0 : Math.round(Math.sin(presentationTick * 0.2))),
         ).zIndex = 1000;
         this.sprites.get("control.arrow")!.visible = !winter && !openingPlayerMarker;
-        if (p.dashCooldown > 0) {
+        const cooldown = winter ? p.slideReady - s.tick : p.dashCooldown;
+        if (cooldown > 0) {
           if (winter) this.marks.circle(foot.x, foot.y, 10).stroke({ width: 2, color: 0x234560 });
           this.marks.moveTo(foot.x, foot.y - 10)
             .arc(
@@ -994,7 +997,7 @@ export class CryptballPresenter {
               foot.y,
               10,
               -Math.PI / 2,
-              -Math.PI / 2 + (1 - p.dashCooldown / RULES.dashReuse) * Math.PI * 2,
+              -Math.PI / 2 + (1 - cooldown / (winter ? SNOWBALL_DIVE_REUSE_TICKS : RULES.dashReuse)) * Math.PI * 2,
             )
             .stroke({ width: winter ? 2 : 1, color: winter ? 0xc4f0ff : colors[p.team], alpha: 0.8 });
         }
@@ -1236,7 +1239,7 @@ export class CryptballPresenter {
       }
       positions.push({ id: `${shot.ownerId}:${shot.sequence}`, x: shot.x, y: shot.y, holder: null });
     }
-    const warning = this.following && local && incomingSnowball(match.shots, local, tick, this.safeView, this.exclusions);
+    const warning = this.following && local && incomingSnowball(match.shots, local, s.tick, this.safeView, this.exclusions, match.athletes[local.id]);
     if (warning) {
       const { x, y, angle } = warning;
       const points = [[9, 0], [-5, 6], [-3, 0], [-5, -6]].flatMap(([u, v]) => [

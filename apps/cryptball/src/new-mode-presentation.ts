@@ -1,7 +1,7 @@
 import { isSnowballSport } from "../sim/sports-spec";
 import { TEAMS } from "../sim/team-identities";
 import type { Observation, SportId } from './contract';
-import { SNOWBALL_GATHER_TICKS, snowballDodgePhase } from '../sim/modes/snowball/spec';
+import { SNOWBALL_GATHER_TICKS } from '../sim/modes/snowball/spec';
 
 export const isNewMode = (sport: SportId) => sport === 'crypt-dodge' || sport === 'crypt-guardian' || isSnowballSport(sport);
 export function guardianPose(s: Observation): string {
@@ -27,14 +27,14 @@ function emptySnowballHint(touch: boolean) {
 }
 
 export function modeStatus(s: Observation, touch = false) {
+  const player = s.players.find(p => p.id === s.controlledId);
+  const diveStatus = player?.slideTicks ? "DIVING" : player?.slideRecovery ? "RECOVERING" : "";
   if (s.snowball) {
     const mine = s.snowball.athletes[s.controlledId];
     if (!mine) return "";
     if (!mine.health) return "OUT · SPECTATING";
     if (s.phase === "ready") return `THROWS IN ${Math.max(1, Math.ceil(s.phaseTicks / 60))}`;
-    const player = s.players.find(p => p.id === s.controlledId);
-    const dodge = player && snowballDodgePhase(player);
-    if (dodge) return dodge === "recover" ? "RECOVERING" : "DODGING";
+    if (diveStatus) return diveStatus;
     if (mine.phase === "gather") {
       const progress = (s.tick - mine.actionStart) / Math.max(1, mine.actionEnd - mine.actionStart);
       return `PACKING ${Math.floor(Math.max(0, Math.min(1, progress)) * 100)}%`;
@@ -50,7 +50,7 @@ export function modeStatus(s: Observation, touch = false) {
     if (!winterTeams && !mine?.lives) return touch ? 'OUT · TAP AN ALLY RING TO SWITCH' : 'OUT · Q switches to an eligible surviving ally';
     if (d.subphase === 'countdown') {
       const player = winterTeams && s.players.find(p => p.id === s.controlledId);
-      const label = player ? `YOU: ${TEAMS[s.teamIds[player.team]].name.toUpperCase()}` : `ROUND ${d.round}`;
+      const label = winterTeams && player ? `YOU: ${TEAMS[s.teamIds[player.team]].name.toUpperCase()}` : `ROUND ${d.round}`;
       return `${label} · THROWS IN ${Math.max(1, Math.ceil(s.phaseTicks / 60))}`;
     }
     if (d.subphase === 'round-end') return d.roundWinner === 'draw' ? 'DRAWN ROUND · REPLAYING' : `ROUND ${d.round} WON · ${winterTeams && d.roundWinner !== null ? TEAMS[s.teamIds[d.roundWinner]].name.toUpperCase() : d.roundWinner === 0 ? 'LEFT SIDE' : 'RIGHT SIDE'}`;
@@ -61,10 +61,10 @@ export function modeStatus(s: Observation, touch = false) {
     if (winterTeams) {
       const packUntil = mine.packUntil ?? 0;
       const prefix = d.subphase === "sudden-death" ? "SUDDEN DEATH · " : "";
+      if (diveStatus) return prefix + diveStatus;
       if (packUntil > 0)
         return `${prefix}PACKING ${Math.floor(teamPackProgress(packUntil, s.tick) * 100)}%`;
       if (!heldBall) return prefix + emptySnowballHint(touch);
-      const player = s.players.find(p => p.id === s.controlledId);
       if (mine.pendingThrow) return prefix + "THROWING";
       if (player?.charging) return prefix + "RELEASE TO THROW";
       const action = touch ? "TAP TO THROW · HOLD TO CHARGE" : "HOLD / RELEASE J OR PAD A";

@@ -226,7 +226,7 @@ export function stepState(
       !frame ||
       typeof frame !== "object" ||
       Array.isArray(frame) ||
-      (frame.duckHeld !== undefined && s.sportId !== "snowball") ||
+      (frame.duckHeld !== undefined && !isSnowballSport(s.sportId)) ||
       (frame.pack !== undefined && !isSnowballSport(s.sportId)) ||
       Object.keys(frame).some((key) => !allowed.includes(key))
     )

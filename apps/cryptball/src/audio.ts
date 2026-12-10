@@ -316,7 +316,7 @@ export class CryptballAudio {
       this.seen.add(key);
       if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value!);
       if ((state.snowball || state.sportId === "snowball-teams" &&
-        (event.type === "snowball-gather" || event.type === "snowball-ready")) && isSnowballEffect(event)) {
+        (event.type === "snowball-gather" || event.type === "snowball-ready" || event.type === "slide")) && isSnowballEffect(event)) {
         snowballEvents.push({ event, key });
         continue;
       }

@@ -1,5 +1,5 @@
 import type { Player } from "../../contract";
-import { FIXED as F, RULES } from "../../rules";
+import { FIXED as F } from "../../rules";
 
 export const SNOW_HALF_LENGTH = 240;
 export const SNOW_HALF_WIDTH = 82;
@@ -18,19 +18,16 @@ export const SNOWBALL_MAX_SHOTS_PER_OWNER = Math.ceil(
 export const SNOWBALL_MAX_SHOTS = SNOWBALL_SEATS * SNOWBALL_MAX_SHOTS_PER_OWNER;
 export const SNOWBALL_HEALTH = 3;
 export const SNOWBALL_RECOVERY_TICKS = 12;
-export const SNOWBALL_DODGE_CLEARANCE_TICKS = 7;
-export const SNOWBALL_DODGE_RECOVERY_TICKS = 9;
-export const SNOWBALL_IMMUNITY_TICKS = 45;
+export const SNOWBALL_DIVE_TICKS = 18;
+export const SNOWBALL_DIVE_RECOVERY_TICKS = 15;
+export const SNOWBALL_DIVE_REUSE_TICKS = 66;
+export const SNOWBALL_IMMUNITY_TICKS = 120;
 export const SNOWBALL_DEAD_ZONE = 0.16;
 export const SNOWBALL_STANDING_HEIGHT = 18 * F;
 export const SNOWBALL_DUCK_HEIGHT = 10 * F;
 
-export function snowballDodgePhase(p: Pick<Player, "dashTicks" | "dashCooldown" | "slideRecovery">) {
-  const elapsed = RULES.dashReuse - p.dashCooldown;
-  // Final travel already spent its movement tick and primed recovery.
-  if (p.dashTicks || (p.slideRecovery && elapsed < RULES.dashTicks)) {
-    return elapsed < SNOWBALL_DODGE_CLEARANCE_TICKS ? "clearance" : "travel";
-  }
+export function snowballDodgePhase(p: Pick<Player, "slideTicks" | "slideRecovery">) {
+  if (p.slideTicks) return "travel";
   return p.slideRecovery ? "recover" : null;
 }
 

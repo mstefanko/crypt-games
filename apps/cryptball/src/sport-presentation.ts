@@ -13,15 +13,9 @@ export const SPORT_ART_PROFILES = {
   cryptcheck: { athletes: "hockey", floor: "hockey.floor", ball: "puck" },
 } as const satisfies Record<SportId, { athletes: "legacy" | "sports" | "hockey" | "dodge" | "winter"; floor: string | null; ball: string }>;
 
-const WINTER_DODGE_CLIPS: Record<string, string> = {
-  dive: "dodge-low",
-  "dive-recover": "dodge-recover",
-  "pass-release": "throw-release",
-};
-
 export function athleteClipId(sport: SportId, team: string, archetype: string, clip: string, heading: string, skin = "knight") {
   if (isSnowballSport(sport)) {
-    const winterClip = sport === "snowball-teams" ? WINTER_DODGE_CLIPS[clip] ?? clip : clip;
+    const winterClip = clip === "pass-release" ? "throw-release" : clip;
     return `winter.${skin}.${team}.${winterClip}.${heading}`;
   }
   // Temporary victim poses share the authored body scale, palettes and pivot.

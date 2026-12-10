@@ -645,6 +645,20 @@ describe("sport-specific online authority", () => {
 });
 
 describe("Snowball teams", () => {
+  it("keeps crouch held across team snapshots and treats dive as a single press", () => {
+    const match = playing(2, "snowball-teams");
+    const frame = packet(match, "p0", 1, match.session.getTick() + 2);
+    expect(match.receive("p0", { ...frame, command: { slide: true, duckHeld: true, moveX: 1 } })).toBe(true);
+    match.advance();
+    match.advance();
+    const snapshot = decodeSnapshot(encodeSnapshot(match.snapshot("p1", [])));
+    expect(snapshot.remote.p0.duckHeld).toBe(true);
+    expect(snapshot.remote.p0.slide).toBeUndefined();
+    expect(match.receive("p0", { ...packet(match, "p0", 2), command: { duckHeld: false } })).toBe(true);
+    match.advance();
+    expect(match.snapshot("p1", []).remote.p0.duckHeld).toBe(false);
+  });
+
   it("balances human seats and lets a player switch to a free side with the same skin", () => {
     const match = new MatchAuthority("winter", false, "snowball-teams", true);
     const a = match.join("a", "Ada", undefined, "keeper");
@@ -688,7 +702,10 @@ describe("Snowball teams", () => {
     expect(validateInput({ ...input, command: { pack: true } }, "snowball-teams")).toBeTruthy();
     expect(validateInput({ ...input, command: { pack: 1 } }, "snowball-teams")).toBeNull();
     expect(validateInput({ ...input, command: { pass: true, slide: true } }, "snowball-teams")).toBeNull();
-    expect(validateInput({ ...input, command: { duckHeld: true } }, "snowball-teams")).toBeNull();
+    for (const sport of ["snowball", "snowball-teams"] as const) {
+      expect(validateInput({ ...input, command: { duckHeld: true, slide: true } }, sport)).toBeTruthy();
+      expect(validateInput({ ...input, command: { dash: true } }, sport)).toBeNull();
+    }
     expect(validateInput({ ...input, command: { switch: true } }, "snowball-teams")).toBeNull();
     expect(match.selectSide("a", 0)).toBe(false);
 

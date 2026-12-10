@@ -851,6 +851,7 @@ describe("Crypt Dodge fire returns", () => {
     expect(p.vx).toBe(0);
     expect(p.vy).toBe(0);
     expect(held.mode.holderId).toBe(p.id);
+    expect(p.immunityTicks).toBe(44); // Classic Dodge decays its 45-tick timer at tick end.
     const deadline = held.possessionDeadline;
     const end = a.downUntil;
     // Use the authoritative player coordinates because the first substep preceded impact.

@@ -24,12 +24,12 @@ export class CosmeticLedger {
   reset() {
     this.entries.clear();
   }
-  predict(event: CryptballEvent, participantId: string, now: number) {
+  predict(event: CryptballEvent, participantId: string, now: number, winter = false) {
     const origin = event.origin as Origin | undefined;
     if (
       !origin ||
       origin.participantId !== participantId ||
-      !["swing", "dash"].includes(event.type)
+      !["swing", winter ? "slide" : "dash"].includes(event.type)
     )
       return false;
     const key = keyOf(event)!;

@@ -1,3 +1,4 @@
+import { isSnowballSport } from "../sim/sports-spec";
 import { afterEach, expect, it, vi } from "vitest";
 import { writeFileSync } from "node:fs";
 import { OrderedLink } from "./helpers/ordered-link";
@@ -144,7 +145,7 @@ for (const sport of SPORT_IDS)
               if (type === "input") {
                 inFlightInputs--;
                 if (now > 2000) measuredInputs.add(`${id}:${value.seq}`);
-                if (value.command.strikePressed || value.command.dash)
+                if (value.command.strikePressed || value.command.dash || value.command.slide)
                   actions.add(`${id}:${value.seq}`);
                 if (authority.receive(id, value)) {
                   accepted++;
@@ -200,7 +201,7 @@ for (const sport of SPORT_IDS)
           moveX: Math.floor(now / 1000) % 2 ? 1 : -1,
           moveY: 0.5,
           strikePressed: Math.floor(now) % 1000 < 17,
-          dash: Math.floor(now) % 1400 < 17,
+          [isSnowballSport(sport) ? "slide" : "dash"]: Math.floor(now) % 1400 < 17,
         }), () => { throw new Error("Unexpected client simulation debt"); });
         scheduler.resume();
         scheduler.advance(0);

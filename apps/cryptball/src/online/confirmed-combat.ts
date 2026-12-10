@@ -27,7 +27,46 @@ export function confirmedCombatPresentation(
   scheduledOpening = false,
 ): Observation {
   if (predicted.sportId !== authority.sportId) return predicted;
+  if (predicted.snowball && authority.snowball) {
+    const local = predicted.snowball;
+    const known = authority.snowball;
+    const players = new Map(authority.players.map(player => [player.id, player]));
+    return {
+      ...predicted,
+      snowball: {
+        ...local,
+        clock: known.clock,
+        winnerId: known.winnerId,
+        placements: known.placements,
+        finishReason: known.finishReason,
+        tiebreakReason: known.tiebreakReason,
+        athletes: Object.fromEntries(Object.entries(known.athletes).map(([id, athlete]) => [
+          id,
+          {
+            ...local.athletes[id] ?? athlete,
+            health: athlete.health,
+            hits: athlete.hits,
+            eliminatedTick: athlete.eliminatedTick,
+            invulnerableUntil: athlete.invulnerableUntil,
+          },
+        ])),
+      },
+      players: predicted.players.map(player => {
+        const confirmed = players.get(player.id);
+        const athlete = known.athletes[player.id];
+        if (!confirmed || !athlete) return player;
+        const staggerTicks = Math.max(0, confirmed.staggerTicks - Math.max(0, predicted.tick - authority.tick));
+        return {
+          ...player,
+          ...(staggerTicks || !athlete.health ? { slideTicks: 0, slideRecovery: 0 } : {}),
+          staggerTicks,
+          immunityTicks: Math.max(0, athlete.invulnerableUntil - predicted.tick),
+        };
+      }),
+    };
+  }
   if (predicted.dodge && authority.dodge) {
+    const winter = predicted.sportId === "snowball-teams";
     const a = authority.dodge,
       p = predicted.dodge;
     const predictedBalls = new Map(p.balls.map((ball) => [ball.id, ball]));
@@ -102,13 +141,17 @@ export function confirmedCombatPresentation(
         const outChanged = (local.lives === 0) !== (confirmed.lives === 0);
         const predictedDown = local.downUntil > predicted.tick;
         const confirmedDown = confirmed.downUntil > predicted.tick;
+        const elapsed = Math.max(0, predicted.tick - authority.tick);
+        const stagger = winter ? Math.max(0, known.staggerTicks - elapsed) : known.staggerTicks;
+        const immunity = winter ? Math.max(0, known.immunityTicks - elapsed) : known.immunityTicks;
         return {
           ...player,
+          ...(winter && (stagger || !confirmed.lives) && { slideTicks: 0, slideRecovery: 0 }),
           ...(outChanged || predictedDown !== confirmedDown
             ? { x: known.x, y: known.y }
             : {}),
-          immunityTicks: known.immunityTicks,
-          staggerTicks: known.staggerTicks,
+          immunityTicks: immunity,
+          staggerTicks: stagger,
         };
       }),
     };

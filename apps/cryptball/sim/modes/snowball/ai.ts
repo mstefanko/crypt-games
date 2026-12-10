@@ -1,11 +1,12 @@
 import { CIRCLE_LIMITS, circleSweepCircle } from "@onepage/game-simulation/circle-geometry";
 import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, length, normalized, RULES } from "../../rules";
-import { coverTime, routeSnowball, snowballCanStand, type Point } from "./geometry";
+import { coverTime, routeSnowball, snowballCanStand, snowballShelterContact, type Point } from "./geometry";
 import {
-  SNOWBALL_CLOCK_TICKS, SNOWBALL_DODGE_CLEARANCE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
+  SNOWBALL_CLOCK_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
   SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, snowballDodgePhase,
 } from "./spec";
+import { canSnowballDive, snowballDiveSpeed } from "./movement";
 
 export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point) {
   const away = normalized(prop.x * F - target.x, prop.y * F - target.y);
@@ -26,31 +27,32 @@ export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point)
 export type SnowballCommand = CommandFrame & { waypoint?: Point };
 
 function evadeShot(s: State, p: Player, rank: number): SnowballCommand | undefined {
-  if (p.dashCooldown > 1 || p.staggerTicks || s.snowball!.athletes[p.id].invulnerableUntil > s.tick)
+  if (!canSnowballDive(p, s.tick) || s.snowball!.athletes[p.id].invulnerableUntil > s.tick)
     return;
   for (const shot of s.snowball!.shots) {
-    if (shot.ownerId === p.id || shot.z !== SNOWBALL_STANDING_HEIGHT) continue;
+    if (shot.ownerId === p.id) continue;
     const chance = (shot.sequence * 13 + Number(shot.ownerId.at(-1)) * 17 + rank * 7) % 11;
     // React to some visible flights after a short delay, using the current
     // trajectory against the bot's current position.
     if (chance > 3 || s.tick - shot.spawnTick < 3 + rank % 4) continue;
     const speed = length(shot.vx, shot.vy);
     const sweepLimit = Math.floor((CIRCLE_LIMITS.displacement - 1) / speed);
-    const lookahead = Math.min(SNOWBALL_DODGE_CLEARANCE_TICKS - chance, shot.expiresTick - s.tick + 1, sweepLimit);
+    const lookahead = Math.min(SNOWBALL_DIVE_TICKS - chance, shot.expiresTick - s.tick + 1, sweepLimit);
     if (lookahead < 1 || (p.x - shot.x) * shot.vx + (p.y - shot.y) * shot.vy <= 0) continue;
     const motion = { x: shot.vx * lookahead, y: shot.vy * lookahead };
     const contact = circleSweepCircle({ ...shot, radius: SNOW_SHOT_RADIUS }, motion, { ...p, radius: SNOW_BODY_RADIUS });
     if (contact === null || coverTime(shot, motion, shot.z) <= contact) continue;
     const side = normalized(-shot.vy, shot.vx);
-    const dashDistance = RULES.dashSpeed * RULES.dashTicks / RULES.hz;
+    const averageSpeed = (snowballDiveSpeed({ slideTicks: 1 }) + snowballDiveSpeed({ slideTicks: SNOWBALL_DIVE_TICKS })) / 2;
+    const diveDistance = averageSpeed * SNOWBALL_DIVE_TICKS / RULES.hz;
     const preferred = chance % 2 ? 1 : -1;
     for (const sign of [preferred, -preferred]) {
       const moveX = side.x * sign, moveY = side.y * sign;
-      const travel = { x: Math.round(moveX * dashDistance), y: Math.round(moveY * dashDistance) };
+      const travel = { x: Math.round(moveX * diveDistance), y: Math.round(moveY * diveDistance) };
       if (Math.abs(p.x + travel.x) <= SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS &&
         Math.abs(p.y + travel.y) <= SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS &&
         coverTime(p, travel, 0, SNOW_BODY_RADIUS) === Infinity) {
-        return { aim: p.heading, moveX, moveY, dash: true };
+        return { aim: p.heading, moveX, moveY, slide: true };
       }
     }
   }
@@ -60,13 +62,15 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   const snow = s.snowball!;
   const a = snow.athletes[p.id];
   const rank = snow.tieOrder.indexOf(p.id);
-  if (a.phase === "throw" || snowballDodgePhase(p)) return {};
+  if (snowballDodgePhase(p) || p.staggerTicks > 1) return {};
   const dodge = evadeShot(s, p, rank);
   if (dodge) return dodge;
+  if (a.phase === "throw") return {};
   let target = s.players.find((q) => q.id === a.targetId && snow.athletes[q.id].health);
-  if (!target || s.tick >= a.retargetTick) {
+  if (!target || s.tick >= a.retargetTick || snow.athletes[target.id].invulnerableUntil > s.tick) {
     const candidates = s.players.filter((q) => q !== p && snow.athletes[q.id].health);
-    const cost = (q: Player) => length(q.x - p.x, q.y - p.y) +
+    const cost = (q: Player) =>
+      (snow.athletes[q.id].invulnerableUntil > s.tick ? 600 * F : 0) + length(q.x - p.x, q.y - p.y) +
       ((snow.tieOrder.indexOf(q.id) * (rank * 2 + 1) + rank * 3) % 9) * 14 * F;
     target = candidates.sort((q, r) => cost(q) - cost(r))[0];
     a.targetId = target?.id ?? null;
@@ -77,10 +81,17 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   if (a.phase !== "charge" && a.primaryHeld) return { strikeReleased: true };
   const delta = { x: target.x - p.x, y: target.y - p.y };
   const distance = length(delta.x, delta.y);
-  const counter = target.dashCooldown > RULES.dashReuse - 54 && (a.sequence + rank) % 3 === 0;
-  const duckHeld = distance <= 110 * F && (snow.athletes[target.id].ducking || counter);
+  const duckHeld = distance <= 110 * F && snow.athletes[target.id].ducking &&
+    coverTime(p, delta, SNOWBALL_DUCK_HEIGHT) === Infinity;
   const height = duckHeld ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
-  const open = coverTime(p, delta, height) === Infinity;
+  const contactDistance = Math.max(0, distance - SNOW_BODY_RADIUS - SNOW_SHOT_RADIUS);
+  const contact = distance ? {
+    x: Math.round(p.x + delta.x * contactDistance / distance),
+    y: Math.round(p.y + delta.y * contactDistance / distance),
+  } : p;
+  const shelter = !duckHeld && snow.athletes[target.id].ducking &&
+    snowballShelterContact(contact, delta, contactDistance);
+  const open = !shelter && coverTime(p, delta, height) === Infinity;
   const aim = aimHeading(delta.x, delta.y);
   if (a.phase === "charge") {
     if (!open || distance > 225 * F) return { cancel: true };

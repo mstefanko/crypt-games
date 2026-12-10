@@ -14,8 +14,8 @@ import { SNOW_TEAM_BALL_LIMIT } from "./sim/modes/crypt-dodge/spec";
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v25 uses manual packing and ordinary throws in Snowball 4v4.
-export const PROTOCOL = 25;
+// v26 shares held crouch and the dive press across both Snowball modes.
+export const PROTOCOL = 26;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -420,7 +420,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
           !controllers.some(controller => controller?.id === id) ||
           !validCommand(command, s.sportId) ||
           Object.keys(command).some(key => ![
-            "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "cancel",
+            "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "duckHeld", "cancel",
           ].includes(key)),
         ))
       throw Error("Invalid Snowball team roster or remote input");
@@ -465,9 +465,8 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const c = value as CommandFrame;
   if (
-    (sportId === "snowball" && [c.switchTarget, c.switch, c.pass, c.passHeld, c.slide, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
-    (sportId === "snowball-teams" && (c.switch || c.switchTarget !== undefined || c.pass || c.passHeld)) ||
-    (c.duckHeld !== undefined && sportId !== "snowball") ||
+    (isSnowballSport(sportId) && [c.switchTarget, c.switch, c.pass, c.passHeld, c.dash, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
+    (c.duckHeld !== undefined && !isSnowballSport(sportId)) ||
     (c.pack !== undefined && !isSnowballSport(sportId)) ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )
@@ -504,7 +503,7 @@ export function heldCommand(
     ...(sportId === "crypt-guardian" && c.passHeld !== undefined
       ? { passHeld: c.passHeld }
       : {}),
-    ...(sportId === "snowball" && c.duckHeld !== undefined ? { duckHeld: c.duckHeld } : {}),
+    ...(isSnowballSport(sportId) && c.duckHeld !== undefined ? { duckHeld: c.duckHeld } : {}),
     ...(!usesDodgeRules(sportId) && !["cryptcheck", "crypt-guardian", "snowball"].includes(sportId) && c.slide !== undefined
       ? { slide: c.slide }
       : {}),

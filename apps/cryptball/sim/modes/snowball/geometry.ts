@@ -1,6 +1,6 @@
 import { CIRCLE_LIMITS, circleSweepRect } from "@onepage/game-simulation/circle-geometry";
 import { FIXED as F, length } from "../../rules";
-import { SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS } from "./spec";
+import { SNOW_BLOCKERS, SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS } from "./spec";
 
 export type Point = { x: number; y: number };
 
@@ -64,6 +64,31 @@ function sweepCover(start: Point, motion: Point, height: number, radius: number,
     if (time !== null && (!first || time < first.time)) first = { id: blocker.id, time };
   }
   return first;
+}
+
+/** Trace back toward the shooter from a crouched contact, up to the shelter depth. */
+export function snowballShelterContact(
+  contact: Point,
+  shotMotion: Point,
+  traveledDistance: number,
+  queryCover: (start: Point, motion: Point, height: number) => { id: string; time: number } | null = coverContact,
+) {
+  const speed = length(shotMotion.x, shotMotion.y);
+  if (!speed || traveledDistance <= 0) return null;
+  const reach = Math.min(traveledDistance, 22 * F);
+  const behind = {
+    x: Math.round(-shotMotion.x * reach / speed),
+    y: Math.round(-shotMotion.y * reach / speed),
+  };
+  const shelter = queryCover(contact, behind, SNOWBALL_DUCK_HEIGHT);
+  if (!shelter) return null;
+  return {
+    id: shelter.id,
+    point: {
+      x: contact.x + Math.trunc(behind.x * shelter.time / 65536),
+      y: contact.y + Math.trunc(behind.y * shelter.time / 65536),
+    },
+  };
 }
 
 export function coverTime(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS): number {

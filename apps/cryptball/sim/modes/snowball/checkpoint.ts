@@ -1,10 +1,12 @@
 import { circleOverlapsRect } from "@onepage/game-simulation/circle-geometry";
+import { validSnowballDiveTiming } from "./movement";
 import { rankSnowball } from "./results";
 import type { State } from "../../contract";
-import { FIXED as F, RULES } from "../../rules";
+import { FIXED as F } from "../../rules";
 import {
   SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH,
-  SNOWBALL_CLOCK_TICKS, SNOWBALL_DODGE_RECOVERY_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_FLIGHT_TICKS, SNOWBALL_GATHER_TICKS,
+  SNOWBALL_CLOCK_TICKS,
+  SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS,
   SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_MAX_SHOTS, SNOWBALL_MAX_SHOTS_PER_OWNER,
   SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballFlightTicks,
 } from "./spec";
@@ -33,7 +35,6 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
   let eliminated = 0;
   for (const p of s.players) {
     const a = snow.athletes[p.id];
-    const dashElapsed = RULES.dashReuse - p.dashCooldown;
     if (!a || !integer(a.health, 0, SNOWBALL_HEALTH) ||
       !integer(a.hits, 0, (ids.length - 1) * SNOWBALL_HEALTH) ||
       !["ready", "empty", "gather", "charge", "throw"].includes(a.phase) ||
@@ -46,16 +47,14 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       (a.targetId !== null && (a.targetId === p.id || !ids.includes(a.targetId))) ||
       typeof a.primaryHeld !== "boolean" || typeof a.ducking !== "boolean" ||
       p.charging !== (a.phase === "charge") || (a.phase !== "throw" && a.origin !== undefined) ||
-      !integer(p.dashTicks, 0, RULES.dashTicks) || !integer(p.dashCooldown, 0, RULES.dashReuse) ||
-      (p.dashTicks > 0 && (p.dashTicks !== RULES.dashTicks - dashElapsed - 1 ||
-        p.staggerTicks !== 0 || a.ducking || (a.phase !== "ready" && a.phase !== "empty"))) ||
-      !integer(p.slideRecovery, 0, SNOWBALL_DODGE_RECOVERY_TICKS) ||
-      (p.slideRecovery > 0 && (p.dashTicks !== 0 || dashElapsed < RULES.dashTicks - 1 ||
-        p.slideRecovery !== SNOWBALL_DODGE_RECOVERY_TICKS - Math.max(0, dashElapsed - RULES.dashTicks) ||
-        p.staggerTicks !== 0 || a.ducking || (a.phase !== "ready" && a.phase !== "empty"))) ||
+      p.dashTicks !== 0 || p.dashCooldown !== 0 ||
+      !validSnowballDiveTiming(p, s.tick) ||
+      ((p.slideTicks || p.slideRecovery) &&
+        (s.phase !== "play" || p.staggerTicks || a.ducking || (a.phase !== "ready" && a.phase !== "empty"))) ||
       !integer(p.staggerTicks, 0, SNOWBALL_RECOVERY_TICKS) ||
       !integer(p.immunityTicks, 0, SNOWBALL_IMMUNITY_TICKS) ||
-      p.action !== null || p.buffer !== null || p.slideTicks !== 0 ||
+      (s.phase === "play" && a.health > 0 && p.immunityTicks !== Math.max(0, a.invulnerableUntil - s.tick)) ||
+      p.action !== null || p.buffer !== null ||
       Math.abs(p.x) > SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS ||
       Math.abs(p.y) > SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS ||
       SNOW_BLOCKERS.some(({ rect }) => circleOverlapsRect({ ...p, radius: SNOW_BODY_RADIUS - 1 }, rect))) fail();
@@ -66,7 +65,7 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       if (a.eliminatedTick !== null) fail();
       survivors++;
     } else if (a.eliminatedTick === null || !integer(a.eliminatedTick, 1, s.tick) ||
-      a.phase !== "empty" || a.ducking || p.vx || p.vy || p.dashTicks || p.slideRecovery) fail();
+      a.phase !== "empty" || a.ducking || p.vx || p.vy || p.slideTicks || p.slideRecovery) fail();
     hits += a.hits;
     eliminated += SNOWBALL_HEALTH - a.health;
   }
@@ -76,14 +75,12 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
   for (const shot of snow.shots) {
     const owner = shot && snow.athletes[shot.ownerId];
     const last = shot && previous.get(shot.ownerId);
-    // Existing checkpoints may contain a low throw launched with the old
-    // standing-throw lifetime. Let that flight finish with its saved expiry.
     const flight = shot && shot.expiresTick - shot.spawnTick;
     if (!shot || !ids.includes(shot.ownerId) || !owner ||
       !integer(shot.sequence, (last?.sequence ?? 0) + 1, owner.sequence) ||
       !integer(shot.spawnTick, Math.max(1, s.tick - flight + 1,
         last ? last.spawnTick + SNOWBALL_GATHER_TICKS + SNOWBALL_THROW_TICKS : 1), s.tick) ||
-      (flight !== snowballFlightTicks(shot.z) && flight !== SNOWBALL_FLIGHT_TICKS) ||
+      flight !== snowballFlightTicks(shot.z) ||
       !integer(shot.x, -SNOW_HALF_LENGTH * F + 1, SNOW_HALF_LENGTH * F - 1) ||
       !integer(shot.y, -SNOW_HALF_WIDTH * F + 1, SNOW_HALF_WIDTH * F - 1) ||
       ![SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT].includes(shot.z) ||

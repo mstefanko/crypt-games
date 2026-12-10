@@ -18,6 +18,27 @@ describe("Snowball offscreen warning", () => {
     expect(warning?.time).toBeLessThanOrEqual(30);
   });
 
+  it("warns only when contact is predicted on or after protection expires", () => {
+    const { time } = incomingSnowball([shot], player, 0, camera)!;
+    const contactTick = Math.ceil(time);
+    expect(incomingSnowball([shot], player, 0, camera, [], {
+      ducking: false, invulnerableUntil: contactTick + 1,
+    })).toBeUndefined();
+    expect(incomingSnowball([shot], player, 0, camera, [], {
+      ducking: true, invulnerableUntil: contactTick,
+    })).toBeDefined();
+  });
+
+  it("suppresses a high-shot warning only when crouched behind aligned low cover", () => {
+    const lane = 39 * FIXED;
+    const incoming = { ...shot, x: -198 * FIXED, y: lane };
+    const behindMound = { ...player, x: -76 * FIXED, y: lane };
+    expect(incomingSnowball([incoming], behindMound, 0, camera)).toBeDefined();
+    expect(incomingSnowball([incoming], behindMound, 0, camera, [], {
+      ducking: true, invulnerableUntil: 0,
+    })).toBeUndefined();
+  });
+
   it("slides a warning along the edge when the HUD covers its original position", () => {
     const initial = incomingSnowball([shot], player, 0, camera)!;
     const panel = { x: camera.x, y: initial.y - 20, width: 35, height: 40 };

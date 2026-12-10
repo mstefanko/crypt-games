@@ -1,8 +1,7 @@
 import { FIXED as F } from "../../rules";
 import { coverContact, type Point } from "../snowball/geometry";
-import { SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../snowball/spec";
+import { SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS } from "../snowball/spec";
 import type { Team } from "../../contract";
-import { DODGE } from "./spec";
 
 const formation = [
   { x: 202, y: -59 }, { x: 198, y: -21 },
@@ -25,5 +24,5 @@ export function clampSnowTeamPoint(p: Point, radius = SNOW_BODY_RADIUS) {
 
 export function snowTeamBallLine(start: Point, end: Point, height: number) {
   return coverContact(start, { x: end.x - start.x, y: end.y - start.y },
-    height - DODGE.ballRadius, DODGE.ballRadius);
+    height, SNOW_SHOT_RADIUS);
 }

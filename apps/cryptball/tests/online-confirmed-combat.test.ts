@@ -174,3 +174,27 @@ it("draws empty confirmed Snowball supply during packing and rejects a stale rec
   authority.dodge!.balls.push(reused);
   expect(confirmedCombatPresentation(predicted, authority).dodge!.balls).toEqual([reused]);
 });
+
+it.each(["snowball", "snowball-teams"] as const)("shows confirmed protection for its full duration in %s", sportId => {
+  const authority = createCryptballSession({ sportId }).observe();
+  authority.tick = 100;
+  const known = authority.players.find(player => player.id === authority.controlledId)!;
+  const predicted = structuredClone(authority);
+  const local = predicted.players.find(player => player.id === known.id)!;
+  local.slideTicks = 12;
+  local.immunityTicks = 120;
+  expect(confirmedCombatPresentation(predicted, authority).players.find(player => player.id === known.id))
+    .toMatchObject({ slideTicks: 12, immunityTicks: 0 });
+
+  known.staggerTicks = 8;
+  known.immunityTicks = 120;
+  if (authority.snowball) authority.snowball.athletes[known.id].invulnerableUntil = authority.tick + 120;
+  predicted.tick = 104;
+  const drawnPlayer = () => confirmedCombatPresentation(predicted, authority).players.find(player => player.id === known.id);
+  expect(drawnPlayer()).toMatchObject({ slideTicks: 0, staggerTicks: 4, immunityTicks: 116 });
+  local.slideTicks = 0;
+  predicted.tick = 219;
+  expect(drawnPlayer()).toMatchObject({ staggerTicks: 0, immunityTicks: 1 });
+  predicted.tick = 220;
+  expect(drawnPlayer()?.immunityTicks).toBe(0);
+});

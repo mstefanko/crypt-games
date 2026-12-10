@@ -1,5 +1,5 @@
-import { coverTime } from "../sim/modes/snowball/geometry";
-import { SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "../sim/modes/snowball/spec";
+import { coverTime, snowballShelterContact } from "../sim/modes/snowball/geometry";
+import { SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, SNOWBALL_DUCK_HEIGHT } from "../sim/modes/snowball/spec";
 import type { SnowballShot } from "../sim/modes/snowball/types";
 import { projectCourt } from "./projection";
 import type { ViewportRect } from "./viewport";
@@ -11,6 +11,7 @@ const WARNING_TICKS = 30;
 export function incomingSnowball(
   shots: readonly SnowballShot[], player: { id: string; x: number; y: number },
   tick: number, view: ViewportRect, exclusions: readonly ViewportRect[] = [],
+  defense?: { ducking: boolean; invulnerableUntil: number },
 ) {
   let warning: { x: number; y: number; angle: number; time: number } | undefined;
   for (const shot of shots) {
@@ -30,7 +31,11 @@ export function incomingSnowball(
     if (time > Math.min(WARNING_TICKS, shot.expiresTick - tick) || warning && warning.time <= time) continue;
     const travel = Math.max(0, time);
     const motion = { x: Math.round(shot.vx * travel), y: Math.round(shot.vy * travel) };
+    if (tick + Math.ceil(travel) < (defense?.invulnerableUntil ?? 0)) continue;
     if (coverTime(shot, motion, shot.z) <= 65536) continue;
+    if (defense?.ducking && shot.z > SNOWBALL_DUCK_HEIGHT &&
+        snowballShelterContact({ x: shot.x + motion.x, y: shot.y + motion.y }, { x: shot.vx, y: shot.vy },
+          Math.sqrt(speedSquared) * (travel + Math.max(0, tick - shot.spawnTick)))) continue;
     const left = view.x + 12, right = view.x + view.width - 12;
     const top = view.y + 12, bottom = view.y + view.height - 12;
     if (left > right || top > bottom) continue;

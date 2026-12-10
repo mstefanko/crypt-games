@@ -614,7 +614,7 @@ export class MatchAuthority {
       if (
         v.command.strikeReleased ||
         v.command.cancel ||
-        (this.sportId === "snowball" && p.held.duckHeld === true && v.command.duckHeld !== true) ||
+        (isSnowballSport(this.sportId) && p.held.duckHeld === true && v.command.duckHeld !== true) ||
         (this.sportId === "crypt-guardian" && v.command.passHeld === false)
       ) {
         for (const queued of p.queue) this.terminal(p, queued.seq, "cancelled");

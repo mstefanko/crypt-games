@@ -1,4 +1,4 @@
-import { usesDodgeRules } from "../sim/sports-spec";
+import { isSnowballSport, usesDodgeRules } from "../sim/sports-spec";
 import type { Player, Observation, CryptballEvent, SportId } from "./contract";
 import { TUNING } from "../sim/spec";
 import { RULES } from "../sim/rules";
@@ -6,7 +6,7 @@ import { projectCourt } from "./projection";
 import { HOCKEY } from "../sim/modes/cryptcheck/spec";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { teamPackProgress } from "./new-mode-presentation";
-import { SNOWBALL_DODGE_RECOVERY_TICKS, snowballDodgePhase } from "../sim/modes/snowball/spec";
+import { SNOWBALL_DUCK_HEIGHT, SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS, snowballDodgePhase } from "../sim/modes/snowball/spec";
 const headings = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"];
 /** Source camera directions are selected from screen facing, never raw world axes. */
 export function spriteHeading(heading: number, sport?: SportId): string {
@@ -21,7 +21,7 @@ export function spriteHeading(heading: number, sport?: SportId): string {
 export function athleteHeading(p: Player, s: Observation): number {
   const winter = s.snowball?.athletes[p.id];
   if (winter && winter.phase === "throw") return winter.heading;
-  if (winter?.health && snowballDodgePhase(p)) return p.dashHeading;
+  if (isSnowballSport(s.sportId) && snowballDodgePhase(p)) return p.slideHeading;
   const dodger = usesDodgeRules(s.sportId) ? s.dodge?.athletes[p.id] : undefined;
   if (dodger?.lives && dodger.downUntil > s.tick) return dodger.downHeading;
   const prepared = s.dodge?.athletes[p.id]?.pendingThrow;
@@ -239,6 +239,7 @@ function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
     return {...pose, instance: `dodge:down:${d.downUntil}:${pose.clip}`, lift: 0};
   }
   if (p.staggerTicks > 0 || d?.lives === 0) { clip = d?.lives === 0 && s.sportId === "snowball-teams" ? "knockdown" : "hit-recoil"; instance = "dodge:hit"; }
+  else if (s.sportId === "snowball-teams" && snowballDodgePhase(p)) return snowballDivePose(p);
   else if (p.slideTicks || p.slideRecovery) { clip = p.slideTicks ? "dive" : "dive-recover"; phase = p.slideTicks ? 1 - p.slideTicks / 18 : 1 - p.slideRecovery / 15; instance = `dodge:dive:${s.tick + p.slideTicks}`; }
   else if (s.sportId === "snowball-teams" && packUntil > 0) {
     clip = "gather";
@@ -246,11 +247,17 @@ function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
     instance = `snowball:pack:${packUntil}`;
   }
   else if (s.sportId !== "snowball-teams" && age >= 0 && age < 12 && ["dodge-catch", "guardian-catch"].includes(contact?.type ?? "")) { clip = "catch-contact"; instance = `dodge:catch:${contact?.tick}`; }
-  else if (d?.pendingThrow || p.charging) { clip = "throw-windup"; if (s.sportId === "snowball-teams") phase = Math.min(1, p.chargeTicks / 30); instance = "dodge:windup"; }
-  else if (age >= 0 && age < 16 && ["dodge-throw", "guardian-throw"].includes(contact?.type ?? "")) { clip = age < 4 ? "throw-release" : "throw-follow"; if (s.sportId === "snowball-teams") phase = Math.max(0, (age - 4) / 12); instance = `dodge:throw:${contact?.tick}`; }
+  else if (d?.pendingThrow || p.charging) {
+    const low = s.sportId === "snowball-teams" && (d?.pendingThrow ? d.pendingThrow.height === SNOWBALL_DUCK_HEIGHT : d?.ducking);
+    clip = low ? "duck" : "throw-windup";
+    if (s.sportId === "snowball-teams") phase = low ? 1 : Math.min(1, p.chargeTicks / 30);
+    instance = "dodge:windup";
+  }
+  else if (age >= 0 && age < 16 && ["dodge-throw", "guardian-throw"].includes(contact?.type ?? "")) { clip = contact?.low ? "duck" : age < 4 ? "throw-release" : "throw-follow"; if (s.sportId === "snowball-teams") phase = Math.max(0, (age - 4) / 12); instance = `dodge:throw:${contact?.tick}`; }
   else if (age >= 0 && age < 10 && ["dodge-pass", "guardian-pass"].includes(contact?.type ?? "")) { clip = "pass-release"; instance = `dodge:pass:${contact?.tick}`; }
   else if (s.guardian?.athletes[p.id].catchUntil && s.guardian.athletes[p.id].catchUntil > s.tick) { clip = "catch-ready"; instance = `guardian:ready:${s.guardian.athletes[p.id].catchUntil}`; }
   else if (s.sportId !== "snowball-teams" && d?.catchKind && s.tick - d.catchStart < 32) { clip = s.tick - d.catchStart < 14 ? "catch-ready" : "catch-contact"; instance = `dodge:ready:${d.catchStart}`; }
+  else if (s.sportId === "snowball-teams" && d?.ducking) { clip = "duck"; phase = 1; instance = "snowball:duck"; }
   else if (s.dodge?.balls.some(ball => !ball.retired && ball.mode.holderId === p.id) || s.guardian?.orbs.some(orb=>orb.possessionId===p.id)) { clip = "carry"; instance = "dodge:carry"; }
   else if (p.dashTicks || Math.hypot(p.vx, p.vy) > 256) { clip = "run"; phase = p.distance / (256 * 48) % 1; instance = "dodge:run"; }
   return { clip, phase, instance, lift: 0 };
@@ -265,22 +272,24 @@ function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) 
     return age < 6 ? pose("knockdown-fall", age / 6, a.eliminatedTick) : pose("knockdown");
   }
   if (p.staggerTicks > 0) return pose("hit-recoil");
-  if (a.phase === "throw") return pose("throw-windup", 0, a.actionStart);
-  const dodge = snowballDodgePhase(p);
-  if (dodge) {
-    const start = s.tick - (RULES.dashReuse - p.dashCooldown);
-    if (dodge === "clearance") return pose("dodge-low", 0, start);
-    if (dodge === "travel") return pose("dodge-travel", 0, start);
-    return pose("dodge-recover", 1 - p.slideRecovery / SNOWBALL_DODGE_RECOVERY_TICKS, start);
-  }
+  if (snowballDodgePhase(p)) return snowballDivePose(p);
+  if (a.phase === "throw") return pose(a.releaseHeight === SNOWBALL_DUCK_HEIGHT ? "duck" : "throw-windup", 0, a.actionStart);
   const release = contact?.type === "snowball-throw" ? Number(contact.presentationTick ?? contact.tick) : -Infinity;
   const sinceRelease = s.tick - release;
   if (sinceRelease >= 0 && sinceRelease < 10 && a.phase === "empty")
-    return sinceRelease < 3 ? pose("throw-release", 0, release) : pose("throw-follow", (sinceRelease - 3) / 7, release);
+    return contact?.z === SNOWBALL_DUCK_HEIGHT ? pose("duck", 1, release) : sinceRelease < 3 ? pose("throw-release", 0, release) : pose("throw-follow", (sinceRelease - 3) / 7, release);
   if (a.phase === "gather") return pose("gather", Math.min(1, (s.tick - a.actionStart) / Math.max(1, a.actionEnd - a.actionStart)), a.actionStart);
   if (a.ducking) return pose("duck", 1);
   if (a.phase === "charge") return pose("throw-windup", 0, a.actionStart);
   const moving = Math.hypot(p.vx, p.vy) > 256;
   return pose(moving ? a.phase === "ready" ? "carry-run" : "run" : a.phase === "ready" ? "carry" : "idle",
     moving ? p.distance / (256 * 48) % 1 : 0);
+}
+
+/** Both winter modes use the same travel and rising recovery poses. */
+function snowballDivePose(p: Player) {
+  const travel = p.slideTicks > 0;
+  const clip = travel ? "dodge-travel" : "dodge-recover";
+  const phase = travel ? 1 - p.slideTicks / SNOWBALL_DIVE_TICKS : 1 - p.slideRecovery / SNOWBALL_DIVE_RECOVERY_TICKS;
+  return { clip, phase, instance: `snowball:${clip}:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`, lift: 0 };
 }

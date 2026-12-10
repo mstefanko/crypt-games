@@ -13,10 +13,10 @@ type Identity = {
 
 function keyboardHints(sport: SportId): Hint[] {
   const move: Hint = ["Move", "WASD", "↑←↓→"];
-  if (sport === "snowball")
-    return [move, ["Pack standing still", "E"], ["Hold / release to throw", "J", "Left click"], ["Hold to duck", "C"]];
-  if (sport === "snowball-teams")
-    return [move, ["Pack standing still", "E"], ["Tap / charge throw", "J", "Left click"], ["Dive", "Shift"]];
+  if (isSnowballSport(sport))
+    return [move, ["Pack standing still", "E"],
+      [sport === "snowball" ? "Hold / release to throw" : "Tap / charge throw", "J", "Left click"],
+      ["Crouch behind cover", "C"], ["Dive", "Space"]];
   if (sport === "crypt-dodge")
     return [move, ["Catch / hold to throw", "J", "Left click"], ["Pass", "K"], ["Dive", "Shift"]];
   const { strike, pass, slide } = SPORTS[sport].controls;
@@ -27,7 +27,7 @@ function gamepadHints(sport: SportId): Hint[] {
   return [
     ["Move / aim", "L stick", "R stick"], ["Pack standing still", "X"],
     sport === "snowball" ? ["Hold / release to throw", "A"] : ["Tap / charge throw", "A"],
-    sport === "snowball" ? ["Hold to duck", "LB"] : ["Dive", "LB"],
+    ["Crouch behind cover", "LB"], ["Dive", "RB"],
   ];
 }
 
@@ -39,7 +39,7 @@ const touchActions: Record<SportId, readonly [tap: string, hold: string, extra: 
   "crypt-dodge": ["Catch / pass", "Throw", ["Dive", "Flick"]],
   "crypt-guardian": ["Evade / pass", "Catch / throw", ["Revive downed ally", "Hold nearby"]],
   snowball: ["Pack standing still", "Release to throw", ["Hold behind cover", "Duck"]],
-  "snowball-teams": ["Pack / quick-throw", "Charge throw", ["Dive", "Flick"]],
+  "snowball-teams": ["Pack / quick-throw", "Charge throw", ["Hold behind cover", "Duck"]],
 };
 
 function touchHints(sport: SportId, leftHanded: boolean): Hint[] {
@@ -48,6 +48,7 @@ function touchHints(sport: SportId, leftHanded: boolean): Hint[] {
     ["Drag to move", leftHanded ? "Right half" : "Left half"],
     [tap, leftHanded ? "Left half" : "Right half", "Tap"],
     [hold, "Hold / release"], extra,
+    ...(isSnowballSport(sport) ? [["Dive", "Dive button"] as const] : []),
   ];
 }
 

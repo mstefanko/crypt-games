@@ -7,7 +7,7 @@ import {
 import { validateTeamSelection } from "./team-identities";
 import { ROSTER, validateMatchConfig } from "./spec";
 import { isSportId, isSnowballSport, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sports-spec";
-import { migrateSnowTeamPacking, validateDodgeState } from "./modes/crypt-dodge/index";
+import { validateDodgeState } from "./modes/crypt-dodge/index";
 import { SNOW_TEAM_BALL_LIMIT } from "./modes/crypt-dodge/spec";
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
@@ -29,13 +29,13 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    ![16, 17, 18, 19, 20, 21, CHECKPOINT_VERSION].includes(checkpoint.version) ||
+    ![16, 17, 18, 19, 20, 21, 22, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
-  if (checkpoint.version < 21 && s.sportId === "snowball-teams")
+  if (checkpoint.version < 23 && s.sportId === "snowball-teams")
     throw Error("Incompatible team Snowball checkpoint");
   if (checkpoint.version < 20) {
     if (isSnowballSport(s.sportId)) throw Error(checkpoint.version >= 18
@@ -43,6 +43,8 @@ export function validateCheckpoint(
       : "Incompatible team Snowball checkpoint");
     s.snowball = null;
   }
+  if (checkpoint.version < 23 && s.sportId === "snowball")
+    throw Error("Incompatible Snowball movement checkpoint");
   validateMatchConfig(s.config);
   validateTeamSelection(s.teamIds);
   const bounded = (n: unknown, min: number, max: number) => {
@@ -571,7 +573,6 @@ export function validateCheckpoint(
   if (checkpoint.version === 16 && s.sportId === "crypt-dodge")
     upgradeLegacyDodge(s);
   validateSnowball(s, origin);
-  if (checkpoint.version === 21 && s.sportId === "snowball-teams") migrateSnowTeamPacking(s);
   validateDodgeState(s);
   validateGuardianState(s);
   if (!sportHasSpecials(s.sportId) && s.specials.some((t) => t.active !== null))

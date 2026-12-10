@@ -23,12 +23,12 @@ const priorities: Readonly<Record<string, number | undefined>> = {
   "snowball-ready": 3,
   "snowball-gather": 2,
   "snowball-splat": 1,
-  dash: 0,
+  slide: 0,
 };
 const remoteGapTicks = 10;
 
 export function isSnowballEffect(event: CryptballEvent) {
-  return event.type.startsWith("snowball-") || event.type === "dash";
+  return event.type.startsWith("snowball-") || event.type === "slide";
 }
 
 function position(event: CryptballEvent): Point | undefined {

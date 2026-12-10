@@ -1,5 +1,5 @@
 import type { Patch, Score } from "@onepage/game-runtime/audio";
-import { usesDodgeRules } from "../sim/sports-spec";
+import { isSnowballSport, usesDodgeRules } from "../sim/sports-spec";
 import type { CryptballEvent, SportId } from "./contract";
 import type { TeamId } from "../sim/team-identities";
 import { cryptPatch } from "./audio-score";
@@ -58,7 +58,7 @@ export function snowballEffectCue(event: CryptballEvent, perspective: SnowballEf
       if (!remote) voices.push(voice(snow.thump, (target ? (out ? 33 : 39) : (out ? 45 : 49)) + variant, out ? .16 : .09, 0, target ? .62 : .38));
       return { voices, priority: !remote };
     }
-    case "dash": return { voices: [voice(snow.step, 53, .088, 0, .37)] };
+    case "slide": return { voices: [voice(snow.step, 53, .088, 0, .37)] };
     default: return null;
   }
 }
@@ -85,7 +85,9 @@ export function specialCue(kind: TeamId, stage: "tell" | "active" | "second" | "
 export function eventCue(event: CryptballEvent, sport: SportId): AudioCue | null {
   const type = event.type, hockey = sport === "cryptcheck";
   if (type === "match-end" && (sport === "snowball" || usesDodgeRules(sport) || sport === "crypt-guardian")) return null;
-  if (sport === "snowball" && (type.startsWith("snowball-") || type === "dash")) return snowballEffectCue(event, "local");
+  if (isSnowballSport(sport) && (type.startsWith("snowball-") || type === "slide")) return snowballEffectCue(event, "local");
+  if (sport === "snowball-teams" && type === "snow-splat" && !event.playerId)
+    return { voices: [voice(snow.powder, 53, .064, 0, .25)] };
   if (["special", "special-burst", "special-success", "special-release"].includes(type)) {
     if (!["rams", "foxes", "owls", "gators", "bats", "hornets"].includes(String(event.kind))) return null;
     return specialCue(event.kind as TeamId, type === "special" ? "tell" : type === "special-burst" ? "second" : type === "special-success" ? "success" : "release");

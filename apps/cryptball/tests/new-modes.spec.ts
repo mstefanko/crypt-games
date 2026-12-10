@@ -82,7 +82,7 @@ for(const mode of ['crypt-dodge','crypt-guardian'] as const)test(`${mode} moveme
   await page.waitForTimeout(2500);await screenshot(page,`${mode}-midcombat`);
 });
 
-test('Snowball contestants pack with E and dodge once while holding Space', async ({ page }, info) => {
+test('Snowball contestants pack with E and dive once while holding Space', async ({ page }, info) => {
   await page.clock.setFixedTime(new Date('2026-12-10T15:00:00Z'));
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();
@@ -243,7 +243,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await page.screenshot({ path: info.outputPath('desktop-ready.png') });
   });
 
-  test(`${mode} desktop evasion cancels packing and a held primary press packs only once`, async ({ page }) => {
+  test(`${mode} desktop dive cancels packing`, async ({ page }) => {
     await startWinterCourt(page, mode);
     const game = page.locator('#game');
     const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
@@ -252,9 +252,17 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
 
     await page.keyboard.press('e');
     await expect(prompt).toHaveText(packing);
-    await page.keyboard.press(mode === 'snowball' ? 'Space' : 'Shift');
+    await page.keyboard.press('Space');
     await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
     await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'empty' : 'idle');
+    await expect(prompt).toHaveText(empty);
+  });
+
+  test(`${mode} holds primary to pack only once`, async ({ page }) => {
+    await startWinterCourt(page, mode);
+    const game = page.locator('#game');
+    const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+    await page.keyboard.press('j');
     await expect(prompt).toHaveText(empty);
 
     await page.keyboard.down('j');
@@ -266,8 +274,36 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await expect(prompt).toHaveText(ready);
   });
 
+  test(`${mode} holds crouch with C`, async ({ page }) => {
+    await startWinterCourt(page, mode);
+    const game = page.locator('#game');
+    await page.keyboard.down('c');
+    await expect(game).toHaveAttribute('data-controlled-action', 'duck');
+    await page.keyboard.up('c');
+    await expect(game).not.toHaveAttribute('data-controlled-action', 'duck');
+  });
+
   test.describe(`${mode} personal supply on touch`, () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+    test('holds Duck and taps Dive', async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Uses CDP for a held touch');
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await startWinterCourt(page, mode);
+      const game = page.locator('#game');
+      const duck = (await page.getByRole('button', { name: 'Duck', exact: true }).boundingBox())!;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: duck.x + duck.width / 2, y: duck.y + duck.height / 2 }],
+      });
+      await expect(game).toHaveAttribute('data-controlled-action', 'duck');
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(game).not.toHaveAttribute('data-controlled-action', 'duck');
+      await page.getByRole('button', { name: 'Dive', exact: true }).tap();
+      await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
+      await expect(page.getByRole('button', { name: 'Dive', exact: true })).toBeEnabled();
+    });
+
     test('action taps pack and a direct movement drag interrupts progress', async ({ page, browserName }, info) => {
       test.skip(browserName !== 'chromium', 'Uses CDP touch input for a movement drag');
       const cdp = await page.context().newCDPSession(page);

@@ -1,3 +1,4 @@
+import { isSnowballSport } from "../sim/sports-spec";
 import { expect, it } from "vitest";
 import { performance } from "node:perf_hooks";
 import { writeFileSync } from "node:fs";
@@ -46,7 +47,7 @@ it("measures simulation decode/restore/replay/event intake at bounded horizons w
           moveY: 0.5,
           aim: sample % 16,
           strikePressed: true,
-          dash: true,
+          [isSnowballSport(sport) ? "slide" : "dash"]: true,
         };
         for (let tick = 0; tick < horizon; tick++) {
           session.stepParticipants(

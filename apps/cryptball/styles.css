@@ -775,11 +775,13 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 .settings summary { cursor: pointer; }
 .settings details p { padding-top: 6px; }
 
-#snow-duck {
+#snow-duck, #snow-dive {
   position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px;
   z-index: 3; min-width: 70px; min-height: 44px; touch-action: none;
   color: #eff9ff; background: #23334a; border: 2px solid #b7d4df;
 }
+#snow-dive { bottom: 62px; min-width: 80px; }
+#snow-dive:disabled { opacity: .55; }
 #snow-duck[aria-pressed=true] { background: #466781; }
 .mode-roster[hidden] { display: none; }
 #game[data-sport=snowball] #prompt {
@@ -1356,11 +1358,12 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 #game[data-surface="match"] #special-hud {
   inset: auto var(--play-right) calc(var(--play-bottom) + 6px) var(--play-left);
 }
-#game[data-surface="match"] #snow-duck {
+#game[data-surface="match"] :is(#snow-duck, #snow-dive) {
   bottom: var(--play-bottom);
   right: var(--play-right);
 }
-#game[data-surface="match"][data-left-handed="true"] #snow-duck {
+#game[data-surface="match"] #snow-dive { bottom: calc(var(--play-bottom) + 50px); }
+#game[data-surface="match"][data-left-handed="true"] :is(#snow-duck, #snow-dive) {
   left: var(--play-left);
   right: auto;
 }
@@ -1388,7 +1391,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 #game[data-menu="play"][data-input="touch"] .snow-action-label:not(:empty) {
   display: block;
   position: absolute;
-  top: 70%;
+  bottom: calc(var(--play-bottom) + 102px);
   right: max(12px, var(--play-right));
   padding: 3px 7px;
   border-radius: 3px;

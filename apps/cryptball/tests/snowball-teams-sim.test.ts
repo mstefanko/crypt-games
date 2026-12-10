@@ -4,7 +4,11 @@ import type { CommandFrame } from "../sim/contract";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { snowballCanStand } from "../sim/modes/snowball/geometry";
 
-import { SNOWBALL_GATHER_TICKS } from "../sim/modes/snowball/spec";
+import {
+  SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_DUCK_HEIGHT,
+  SNOWBALL_FLIGHT_TICKS, SNOWBALL_GATHER_TICKS, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_LOW_FLIGHT_TICKS,
+  SNOWBALL_STANDING_HEIGHT,
+} from "../sim/modes/snowball/spec";
 
 const F = 256;
 
@@ -35,6 +39,26 @@ function quickThrow(session: ReturnType<typeof fixture>, aims: Record<string, nu
     [id, { aim, strikePressed: true, strikeHeld: true }],
   )));
   advance(session, DODGE.throwTell + 1);
+}
+
+function incoming(session: ReturnType<typeof fixture>, count = 1, offset = 0) {
+  const checkpoint = session.capture();
+  const d = checkpoint.state.dodge!;
+  const target = checkpoint.state.players[4];
+  for (const shot of d.balls.slice(0, count)) {
+    const passerId = shot.mode.holderId;
+    Object.assign(shot.mode, {
+      state: "hostile-flight", holderId: null, attackingTeam: 0, receivingTeam: 1,
+      passerId, throwId: ++d.throwSerial!, releaseTick: checkpoint.state.tick,
+      lastX: target.x - 10 * F + 1, lastY: target.y + offset,
+    });
+    Object.assign(shot.physical, {
+      x: target.x - 10 * F + 1, y: target.y + offset, z: SNOWBALL_STANDING_HEIGHT,
+      vx: DODGE.quickSpeed, vy: 0, vz: 0, passTick: checkpoint.state.tick,
+    });
+  }
+  checkpoint.state.possessionId = null;
+  session.restore(checkpoint);
 }
 
 describe("4v4 Snowball authority", () => {
@@ -146,7 +170,7 @@ describe("4v4 Snowball authority", () => {
     expect(session.observe().players[0].charging).toBe(true);
   });
 
-  it.each([{ moveY: 1 }, { dash: true }, { slide: true }])(
+  it.each([{ moveY: 1 }, { duckHeld: true }, { slide: true }])(
     "discards all progress on %j and requires a fresh press",
     interrupt => {
       const session = fixture();
@@ -233,9 +257,10 @@ describe("4v4 Snowball authority", () => {
     Object.assign(shot.mode, {
       state: "hostile-flight", holderId: null, attackingTeam: 0, receivingTeam: 1,
       passerId: "player-0", throwId: ++d.throwSerial!, releaseTick: checkpoint.state.tick,
+      lastX: -145 * F - 1, lastY: 0,
     });
     Object.assign(shot.physical, {
-      x: -147 * F - 1, y: 0, z: 12 * F, vx: DODGE.quickSpeed, vy: 0, vz: 38 * F,
+      x: -145 * F - 1, y: 0, z: SNOWBALL_STANDING_HEIGHT, vx: DODGE.quickSpeed, vy: 0, vz: 0,
       passTick: checkpoint.state.tick,
     });
     checkpoint.state.possessionId = null;
@@ -304,51 +329,217 @@ describe("4v4 Snowball authority", () => {
     session.restore(session.capture());
   });
 
-  it("rejects the v20 shared-ball schema and preserves the live match on failure", () => {
+  it.each([20, 21, 22])("rejects v%i team Snowball checkpoints without replacing the live match", version => {
     const session = fixture();
     const current = session.capture();
-    const legacy = structuredClone(current);
-    delete legacy.state.dodge!.throwSerial;
-    legacy.state.dodge!.balls.length = 2;
-    for (const athlete of Object.values(legacy.state.dodge!.athletes)) delete athlete.packUntil;
-    expect(() => session.restore({ ...legacy, version: 20 })).toThrow(/team Snowball checkpoint/);
+    expect(() => session.restore({ ...structuredClone(current), version })).toThrow(/team Snowball checkpoint/);
     expect(session.capture()).toEqual(current);
   });
 
-  it("migrates older automatic refill, catches and powered or fire throws", () => {
+  it.each([1, 9, SNOWBALL_DIVE_TICKS])("damages and interrupts a dive on travel tick %i", travelTick => {
     const session = fixture();
-    quickThrow(session, { "player-0": 128 });
-    const legacy = session.capture();
-    const dodge = legacy.state.dodge!;
-    for (const athlete of Object.values(dodge.athletes)) {
-      delete athlete.packUntil;
-      Object.assign(athlete, { refillAt: 0 });
+    const checkpoint = session.capture();
+    const id = "player-4";
+    Object.assign(checkpoint.state.players[4], { x: -135 * F, y: 0 });
+    session.restore(checkpoint);
+    session.stepParticipants();
+    if (travelTick > 1) {
+      session.stepParticipants({ [id]: { moveX: 1, aim: 128, slide: true } });
+      advance(session, travelTick - 2);
+      session.restore(JSON.parse(JSON.stringify(session.capture())));
+      expect(session.observe().players[4].slideHeading).toBe(0);
     }
-    Object.assign(dodge.athletes["player-0"], {
-      refillAt: legacy.state.tick + 30, catchStart: legacy.state.tick, catchKind: "standing",
-      catchReady: legacy.state.tick + 35, downUntil: legacy.state.tick + 24, downHeading: 128,
+    incoming(session);
+    session.stepParticipants(travelTick === 1 ? { [id]: { moveX: 1, aim: 128, slide: true } } : {});
+    expect(session.observe().players[4]).toMatchObject({
+      slideTicks: 0, slideRecovery: 0, immunityTicks: SNOWBALL_IMMUNITY_TICKS, vx: 0, vy: 0,
     });
-    const flight = dodge.balls[0];
-    flight.mode.powered = flight.mode.fireReturn = true;
-    flight.physical.vx = -Math.round(DODGE.chargedSpeed * DODGE.fireSpeedMultiplier);
-    const caught = dodge.balls[1];
-    Object.assign(caught.mode, {
-      throwId: ++dodge.throwSerial!, releaseTick: 1, passerId: "player-4",
-      hitClaim: caught.mode.holderId, powered: true,
-    });
-    caught.physical.passTick = 1;
-    Object.assign(dodge.athletes["player-1"], { fireReturnUntil: legacy.state.tick + 200, needsRelease: true });
-    session.restore({ ...legacy, version: 21 });
-    const migrated = session.capture();
-    expect(migrated.version).toBe(22);
-    expect(migrated.state.dodge!.balls[0].mode).toMatchObject({ powered: false, fireReturn: false });
-    expect(migrated.state.dodge!.balls[0].physical.vx).toBe(-DODGE.chargedSpeed);
-    expect(migrated.state.dodge!.balls[1].mode).toMatchObject({ throwId: 0, powered: false, hitClaim: null });
-    expect(migrated.state.dodge!.athletes["player-0"]).toMatchObject({ packUntil: 0, catchKind: null, downUntil: 0 });
-    expect(migrated.state.dodge!.athletes["player-1"]).toMatchObject({ fireReturnUntil: 0, needsRelease: false });
-    expect(heldBy(session)).toContain("player-1");
-    expect(heldBy(session)).not.toContain("player-0");
-    session.restore(migrated);
+    expect(session.observe().dodge!.athletes[id].lives).toBe(2);
+    expect(session.drainEvents().filter(e => e.type === "dodge-ding")).toHaveLength(1);
+    expect(heldBy(session)).toContain(id);
+  });
+
+  it("can avoid a crossing shot by moving sideways and restores during dive recovery", () => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    Object.assign(checkpoint.state.players[4], { x: -124 * F, y: 0 });
+    session.restore(checkpoint);
+    session.stepParticipants();
+    incoming(session, 1, -9 * F);
+    const still = fixture();
+    still.restore(session.capture());
+    advance(still, 8);
+    expect(still.observe().dodge!.athletes["player-4"].lives).toBe(2);
+    session.stepParticipants({ "player-4": { moveY: 1, aim: 128, slide: true } });
+    expect(session.observe().players[4].y).toBeGreaterThan(0);
+    expect(session.observe().dodge!.athletes["player-4"].lives).toBe(3);
+    advance(session, SNOWBALL_DIVE_TICKS - 1);
+    const saved = session.capture();
+    expect(saved.state.players[4].slideRecovery).toBe(SNOWBALL_DIVE_RECOVERY_TICKS);
+    const resumed = fixture();
+    resumed.restore(JSON.parse(JSON.stringify(saved)));
+    for (const match of [session, resumed]) {
+      advance(match, SNOWBALL_DIVE_RECOVERY_TICKS, { "player-4": { strikePressed: true, strikeHeld: true } });
+      expect(match.observe().players[4]).toMatchObject({ slideRecovery: 0, charging: false });
+    }
+    expect(resumed.capture()).toEqual(session.capture());
+  });
+
+  it("restores each dive tick and rejects a spent cooldown during travel or recovery", () => {
+    const session = fixture();
+    const resumed = fixture();
+    session.stepParticipants({ "player-4": { moveY: 1, slide: true } });
+    for (let i = 0; i < SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS - 1; i++) {
+      const saved = session.capture();
+      resumed.restore(saved);
+      const invalid = structuredClone(saved);
+      invalid.state.players[4].slideReady = saved.state.tick;
+      expect(() => resumed.restore(invalid)).toThrow(/Invalid Snowball athlete/);
+      expect(resumed.capture()).toEqual(saved);
+      session.stepParticipants();
+    }
+  });
+
+  it("consumes simultaneous contacts and the last protected tick, then damages on hit tick plus 120", () => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    const target = checkpoint.state.players[4];
+    Object.assign(target, { x: -135 * F, y: 0 });
+    session.restore(checkpoint);
+    session.stepParticipants();
+    incoming(session, 2);
+    session.stepParticipants();
+    const hitTick = session.getTick();
+    expect(session.observe().dodge!.athletes[target.id].lives).toBe(2);
+    expect(session.observe().dodge!.balls.filter(b => b.mode.state === "hostile-flight")).toHaveLength(0);
+    expect(session.drainEvents().filter(e => e.type === "dodge-ding")).toHaveLength(1);
+    advance(session, SNOWBALL_IMMUNITY_TICKS - 2);
+    incoming(session);
+    session.stepParticipants({ [target.id]: { strikePressed: true, strikeHeld: true } });
+    expect(session.getTick()).toBe(hitTick + SNOWBALL_IMMUNITY_TICKS - 1);
+    expect(session.observe().players[4]).toMatchObject({ immunityTicks: 1, staggerTicks: 0, charging: true });
+    expect(session.observe().dodge!.athletes[target.id].lives).toBe(2);
+    expect(session.drainEvents().filter(e => e.type === "dodge-ding")).toHaveLength(0);
+    incoming(session);
+    session.stepParticipants();
+    expect(session.getTick()).toBe(hitTick + SNOWBALL_IMMUNITY_TICKS);
+    expect(session.observe().dodge!.athletes[target.id].lives).toBe(1);
+    expect(session.observe().players[4]).toMatchObject({ immunityTicks: SNOWBALL_IMMUNITY_TICKS, charging: false });
+  });
+
+  it("cancels windup on dive and retains the ball", () => {
+    const session = fixture();
+    const id = "player-0";
+    session.stepParticipants({ [id]: { aim: 128, strikePressed: true, strikeHeld: true } });
+    session.stepParticipants({ [id]: { strikeReleased: true } });
+    expect(session.observe().dodge!.athletes[id].pendingThrow).not.toBeNull();
+    session.stepParticipants({ [id]: { slide: true, aim: 0 } });
+    expect(session.observe().players[0]).toMatchObject({ slideHeading: 0, charging: false });
+    expect(session.observe().dodge!.athletes[id].pendingThrow).toBeNull();
+    expect(heldBy(session)).toContain(id);
+  });
+
+  it.each([
+    { y: 39, duckHeld: true, low: false, lives: 3, cover: "yard-mound" },
+    { y: 39, duckHeld: false, low: false, lives: 2, cover: undefined },
+    { y: 64, duckHeld: true, low: false, lives: 2, cover: undefined },
+    { y: 39, duckHeld: false, low: true, lives: 3, cover: "yard-mound" },
+  ])("resolves cover by alignment, crouch, and release height %j", ({ y, duckHeld, low, lives, cover }) => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    const [shooter, , , , target] = checkpoint.state.players;
+    Object.assign(shooter, { x: -179 * F, y: y * F });
+    Object.assign(target, { x: -89 * F, y: y * F });
+    session.restore(checkpoint);
+    session.stepParticipants({ [shooter.id]: { aim: 0, duckHeld: low, strikePressed: true } });
+    advance(session, 35, { [target.id]: { duckHeld } });
+    expect(session.observe().dodge!.athletes[target.id].lives).toBe(lives);
+    const splat = session.drainEvents().find(e => e.type === "snow-splat");
+    expect(splat?.coverId).toBe(cover);
+  });
+
+  it.each([false, true])("tall cover blocks throws with crouched release %s", duckHeld => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    const [shooter, , , , target] = checkpoint.state.players;
+    Object.assign(shooter, { x: -170 * F, y: -24 * F });
+    Object.assign(target, { x: -122 * F, y: -24 * F });
+    session.restore(checkpoint);
+    session.stepParticipants({ [shooter.id]: { aim: 0, duckHeld, strikePressed: true } });
+    advance(session, 24);
+    expect(session.observe().dodge!.athletes[target.id].lives).toBe(3);
+    expect(session.drainEvents()).toContainEqual(expect.objectContaining({
+      type: "snow-splat", coverId: "yard-spruce",
+    }));
+  });
+
+  it("spends an obstructed low throw at the muzzle on the launch tick", () => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    const id = "player-0";
+    Object.assign(checkpoint.state.players[0], { x: -161 * F, y: 39 * F });
+    session.restore(checkpoint);
+    session.stepParticipants({ [id]: { aim: 0, duckHeld: true, strikePressed: true } });
+    advance(session, DODGE.throwTell);
+    expect(heldBy(session)).not.toContain(id);
+    expect(session.observe().dodge!.balls.some(b => b.mode.passerId === id)).toBe(false);
+    expect(session.drainEvents()).toContainEqual(expect.objectContaining({
+      type: "snow-splat", contact: "cover", coverId: "yard-mound", tick: session.getTick(),
+    }));
+    session.restore(session.capture());
+  });
+
+  it("sweeps across a close target on the first substep using the windup heading", () => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    const [shooter, , , , target] = checkpoint.state.players;
+    Object.assign(shooter, { x: -135 * F, y: 0 });
+    Object.assign(target, { x: -121 * F, y: 0 });
+    session.restore(checkpoint);
+    session.stepParticipants({ [shooter.id]: { aim: 0, strikePressed: true } });
+    advance(session, DODGE.throwTell, { [shooter.id]: { aim: 128 } });
+    const shot = session.observe().dodge!.balls.find(b => b.mode.passerId === shooter.id);
+    expect(shot?.physical).toMatchObject({ x: -124 * F, y: 0, vx: DODGE.quickSpeed });
+    expect(session.observe().dodge!.athletes[target.id].lives).toBe(3);
+    session.restore(JSON.parse(JSON.stringify(session.capture())));
+    session.stepParticipants();
+    expect(session.observe().dodge!.athletes[target.id].lives).toBe(2);
+  });
+
+  it("interrupts a windup if a shot hits on its launch deadline", () => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    const target = checkpoint.state.players[4];
+    Object.assign(target, { x: -135 * F, y: 0 });
+    session.restore(checkpoint);
+    session.stepParticipants({ [target.id]: { aim: 0, strikePressed: true } });
+    advance(session, DODGE.throwTell - 1);
+    incoming(session);
+    session.stepParticipants();
+    expect(session.observe().dodge!.athletes[target.id]).toMatchObject({ lives: 2, pendingThrow: null });
+    expect(heldBy(session)).toContain(target.id);
+    expect(session.drainEvents()).not.toContainEqual(expect.objectContaining({ type: "dodge-throw" }));
+  });
+
+  it.each([
+    [false, SNOWBALL_STANDING_HEIGHT, SNOWBALL_FLIGHT_TICKS],
+    [true, SNOWBALL_DUCK_HEIGHT, SNOWBALL_LOW_FLIGHT_TICKS],
+  ])("latches crouched release %s and applies its full flight lifetime", (duckHeld, z, lifetime) => {
+    const session = fixture();
+    const checkpoint = session.capture();
+    const shooter = checkpoint.state.players[0];
+    Object.assign(shooter, { x: -220 * F, y: -71 * F });
+    session.restore(checkpoint);
+    session.stepParticipants({ [shooter.id]: { aim: 0, duckHeld, strikePressed: true } });
+    advance(session, DODGE.throwTell);
+    const flight = () => session.observe().dodge!.balls.find(b => b.mode.state === "hostile-flight");
+    expect(flight()?.physical).toMatchObject({ z, vz: 0 });
+    const saved = session.capture();
+    session.restore(JSON.parse(JSON.stringify(saved)));
+    advance(session, lifetime - 1);
+    expect(flight()).toBeDefined();
+    session.stepParticipants();
+    expect(flight()).toBeUndefined();
   });
 
   it("rejects conflicting possession and packing without replacing the live checkpoint", () => {
