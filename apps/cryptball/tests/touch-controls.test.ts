@@ -19,6 +19,24 @@ const setup = () => {
   return c;
 };
 describe("court touch pointer roles", () => {
+  it("keeps the Snowball dodge direction if the movement finger lifts before the next tick", () => {
+    const c = new CourtTouchControls(() => ({ strikePressed: true }));
+    c.setContext({ catch: false, revive: false, primary: true });
+    c.down(10, 100, 100, 0, undefined, "move");
+    c.up(10, 100, 100, 30);
+    c.down(20, 400, 100, 40, undefined, "action");
+    c.movePointer(20, 450, 100, 50);
+    expect(c.consume(50).edges).toEqual({ strikePressed: true });
+    c.down(11, 100, 100, 60, undefined, "move");
+    c.movePointer(11, 100, 148, 65);
+    c.up(11, 100, 148, 70);
+    expect(c.consume(80)).toMatchObject({
+      edges: { dash: true },
+      move: { x: 0, y: 1 },
+      aim: { x: 50, y: 0 },
+    });
+    expect(c.consume(90)).toMatchObject({ edges: {}, move: { x: 0, y: 0 } });
+  });
   it("owns movement by ID, excludes extra contacts and passes once only after a short second tap", () => {
     const c = setup();
     c.down(20, 400, 100, 20);

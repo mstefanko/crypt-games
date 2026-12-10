@@ -49,10 +49,11 @@ def sheet_cells(filename, columns, rows):
 
 north_cells = sheet_cells("north-actions.png", 3, 8)
 action_clips = {
-    "idle": [0], "run": [1, 2], "dash": [1, 2], "carry": [11],
+    "idle": [0], "run": [1, 2], "carry": [11],
     "carry-run": [1, 2], "duck": [4, 8], "gather": [0, 3, 3, 4],
     "throw-windup": [5], "throw-release": [6], "throw-follow": [10, 0],
     "hit-recoil": [9], "knockdown-fall": [9, 7], "knockdown": [7], "get-up": [7, 4],
+    "dodge-low": [3], "dodge-travel": [4], "dodge-recover": [4, 11, 11],
 }
 legacy_heights = [44, 42, 42, 30, 39, 46, 43, 29, 30, 43, 42, 44]
 # Measured from the unmirrored key poses, from the upper left. Facing

@@ -198,6 +198,7 @@ export function stepState(
     "strikePressed",
     "strikeHeld",
     "strikeReleased",
+    "pack",
     "pass",
     "passHeld",
     "dash",
@@ -215,7 +216,7 @@ export function stepState(
       !frame ||
       typeof frame !== "object" ||
       Array.isArray(frame) ||
-      (frame.duckHeld !== undefined && s.sportId !== "snowball") ||
+      ((frame.duckHeld !== undefined || frame.pack !== undefined) && s.sportId !== "snowball") ||
       Object.keys(frame).some((key) => !allowed.includes(key))
     )
       throw Error("Invalid command");

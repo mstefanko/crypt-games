@@ -10,6 +10,19 @@ it("accepts fixed-step catch-up while preserving ordered press and release", () 
   expect(s.allocate(10, 10, 0)?.command.strikeReleased).toBe(true);
   expect(s.queuedEdges).toBe(0);
 });
+it("preserves a Snowball pack edge through allocation stalls and clears it on cancellation", () => {
+  const s = new InputScheduler();
+  s.capture({ pack: true }, 0, true, "snowball");
+  expect(s.allocate(100, 60, 0)).toBeNull();
+  s.capture({}, 17, true, "snowball");
+  expect(s.allocate(101, 101, 17)?.command.pack).toBe(true);
+  expect(s.allocate(102, 102, 34)?.command.pack).toBeUndefined();
+
+  s.capture({ pack: true }, 51, true, "snowball");
+  s.cancelPendingInput();
+  expect(s.allocate(103, 103, 51)?.command).toMatchObject({ cancel: true });
+  expect(s.allocate(104, 104, 68)?.command.pack).toBeUndefined();
+});
 it("increases and decreases lead without rewriting or duplicating slots", () => {
   const s = new InputScheduler();
   expect(s.allocate(10, 10, 0)?.tick).toBe(12);

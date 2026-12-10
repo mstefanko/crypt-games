@@ -1,5 +1,6 @@
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
 import { SNOWBALL_HEALTH } from "../sim/modes/snowball/spec";
+import { headingVector, RULES } from "../sim/rules";
 import {
   AtlasLoader,
   ClipPlayer,
@@ -519,6 +520,7 @@ export class CryptballPresenter {
         p.chargeTicks = 24;
         p.staggerTicks = i === 1 ? 5 : 0;
         p.dashTicks = i === 2 ? 5 : 0;
+        if (scene.snowball && p.dashTicks) p.dashCooldown = RULES.dashReuse;
         if (i === 3)
           p.action = {
             id: 999,
@@ -763,6 +765,20 @@ export class CryptballPresenter {
       if (winter && winterAthlete?.health) {
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: 0xf5faff, width: 4 });
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: accent, width: 2 });
+        if (anim.clip === "dodge-low") {
+          const direction = headingVector(p.dashHeading);
+          const ahead = this.project(p.x / 256 + direction.x / 65536, p.y / 256 + direction.y / 65536);
+          const length = Math.hypot(ahead.x - foot.x, ahead.y - foot.y);
+          const x = (ahead.x - foot.x) / length;
+          const y = (ahead.y - foot.y) / length;
+          const chevron = [
+            foot.x - 22 * x - 4 * y, foot.y - 22 * y + 4 * x,
+            foot.x - 16 * x, foot.y - 16 * y,
+            foot.x - 22 * x + 4 * y, foot.y - 22 * y - 4 * x,
+          ];
+          this.marks.poly(chevron, false).stroke({ color: 0x234560, width: 4 });
+          this.marks.poly(chevron, false).stroke({ color: 0xc4f0ff, width: 2 });
+        }
       }
       let cp = this.clips.get(p.id);
       if (!cp) {
@@ -867,7 +883,7 @@ export class CryptballPresenter {
             .fill({ color: 0xffe7a0, alpha: 0.8 });
         }
       }
-      if ((p.dashTicks > 0 || p.slideTicks > 0) && !reducedMotion) {
+      if (!winter && (p.dashTicks > 0 || p.slideTicks > 0) && !reducedMotion) {
         for (let j = 1; j <= 2; j++) {
           const g = this.project(
               (p.x - p.vx * 0.025 * j) / 256,
@@ -910,7 +926,7 @@ export class CryptballPresenter {
           });
         }
         if (winter) {
-          const y = foot.y - (ducking ? 28 : 42);
+          const y = cp.sprite.y - cp.sampledPivot.y * scale - 5;
           this.polish.poly([foot.x - 6, y - 5, foot.x + 6, y - 5, foot.x, y + 1])
             .fill(0xffec96).stroke({ color: 0x172339, width: 2 });
         }
@@ -924,16 +940,18 @@ export class CryptballPresenter {
             (reducedMotion ? 0 : Math.round(Math.sin(presentationTick * 0.2))),
         ).zIndex = 1000;
         this.sprites.get("control.arrow")!.visible = !winter;
-        if (p.dashCooldown > 0)
+        if (p.dashCooldown > 0) {
+          if (winter) this.marks.circle(foot.x, foot.y, 10).stroke({ width: 2, color: 0x234560 });
           this.marks.moveTo(foot.x, foot.y - 10)
             .arc(
               foot.x,
               foot.y,
               10,
               -Math.PI / 2,
-              -Math.PI / 2 + (1 - p.dashCooldown / 66) * Math.PI * 2,
+              -Math.PI / 2 + (1 - p.dashCooldown / RULES.dashReuse) * Math.PI * 2,
             )
-            .stroke({ width: 1, color: colors[p.team], alpha: 0.8 });
+            .stroke({ width: winter ? 2 : 1, color: winter ? 0xc4f0ff : colors[p.team], alpha: 0.8 });
+        }
         const slideName = s.sportId === "cryptcheck" ? "POKE" : s.sportId === "rift-volley" ? "DIG" : isNewMode(s.sportId) ? "DIVE" : "SLIDE";
         const slideStatus = this.text("slide-ready", p.slideTicks > 0 ? slideName : p.slideRecovery > 0 ? "RECOVER" : p.slideReady > s.tick ? `${slideName} ${Math.ceil((p.slideReady - s.tick) / 60)}s` : touchMode ? `FLICK · ${s.sportId === "cryptcheck" ? "CHECK" : slideName}` : `SHIFT / I · ${slideName}`, VIEW.width - 68, Number(this.stage.canvas.dataset.frameTop ?? 0) + Number(this.stage.canvas.dataset.frameHeight ?? VIEW.height) - 12, 8, colors[p.team]);
         slideStatus.visible = s.phase === "play" && !isNewMode(s.sportId);
@@ -1135,7 +1153,8 @@ export class CryptballPresenter {
       const point = this.project(p.x / 256, p.y / 256);
       if (p.id !== s.controlledId && this.winter?.isCovered(point)) {
         this.polish.ellipse(point.x, point.y, 8, 3)
-          .stroke({ color: 0x252d46, width: 3, alpha: .8 })
+          .stroke({ color: 0x252d46, width: 3, alpha: .8 });
+        this.polish.ellipse(point.x, point.y, 8, 3)
           .stroke({ color: 0xeef5ff, width: 1, alpha: .9 });
       }
       for (let i = 0; i < SNOWBALL_HEALTH; i++)

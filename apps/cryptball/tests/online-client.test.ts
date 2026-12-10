@@ -388,7 +388,7 @@ it("replays a pending Snowball duck and clears it on input release", async () =>
   expect(fake.sent.at(-1)?.[1]).toMatchObject({ command: { cancel: true } });
 });
 
-it("replays a Snowball gather edge once across a duplicate correction", async () => {
+it.each([{ strikePressed: true, strikeHeld: true }, { pack: true }])("replays Snowball gather input %j once across a duplicate correction", async (input) => {
   const authority = new MatchAuthority("room", true, "snowball");
   for (const id of ["p0", "p1"]) {
     authority.join(id, "Guest");
@@ -412,7 +412,7 @@ it("replays a Snowball gather edge once across a duplicate correction", async ()
   deliver(snapshot());
   client.step();
   now += 1000 / 60;
-  client.step({ strikePressed: true, strikeHeld: true });
+  client.step(input);
   const predicted = () => client.rawObserve().snowball!.athletes[playerId];
   expect(predicted().phase).toBe("gather");
   const gatherStart = predicted().actionStart;
@@ -1654,4 +1654,78 @@ it("holds the submitted play frame if a predicted point arrives before the count
     expect(held.score).toEqual(checkpoint.state.score);
     expect(client.presentationTick).toBe(clock);
   }
+});
+
+it.each([true, false])("resolves a dodge timed from the displayed snowball at 100 ms RTT (dodge=%s)", async (dodge) => {
+  const authority = new MatchAuthority("room", true, "snowball");
+  for (const id of ["p0", "p1"]) {
+    authority.join(id, "Guest");
+    authority.ready(id);
+  }
+  authority.start();
+  for (let tick = 0; tick < 245; tick++) authority.advance();
+  for (const id of ["p0", "p1"]) authority.suspend(id, false);
+  const checkpoint = authority.session.capture();
+  const [defender, thrower] = checkpoint.state.players;
+  defender.x = 0;
+  thrower.x = -110 * 256;
+  defender.y = thrower.y = 60 * 256;
+  authority.session.restore(checkpoint);
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball" });
+  await client.connect("quick");
+  fake.messages.get("lobby")!(authority.lobby());
+  const snapshot = () => encodeSnapshot(authority.snapshot("p0", [], undefined, now));
+  fake.messages.get("snapshot")!(snapshot());
+  const interpolation = new FrameInterpolation();
+  const deliveries = new Map<number, (() => void)[]>();
+  const later = (frame: number, deliver: () => void) => {
+    deliveries.set(frame + 3, [...deliveries.get(frame + 3) ?? [], deliver]);
+  };
+  let sent = 0;
+  let sawIncomingShot = false;
+  let dodgeAccepted = false;
+  for (let frame = 0; frame < 90; frame++) {
+    now = frame * 1000 / 60;
+    for (const deliver of deliveries.get(frame) ?? []) deliver();
+    if (frame === 30) {
+      const cp = authority.session.capture();
+      const athlete = cp.state.snowball!.athletes[thrower.id];
+      Object.assign(athlete, { phase: "throw", actionStart: cp.state.tick - 5, actionEnd: cp.state.tick + 1, charge: 30, heading: 0 });
+      authority.session.restore(cp);
+    }
+    authority.advance();
+    if (frame % 3 === 0) {
+      const bytes = snapshot();
+      later(frame, () => fake.messages.get("snapshot")!(bytes));
+    }
+    if (frame % 6 === 0) authority.heartbeat("p1", {
+      epoch: authority.epoch, generation: authority.peers.get("p1")!.generation,
+      revision: authority.session.getControllerRevision("p1")!,
+    });
+    const state = client.observe();
+    const drawn = client.presentFrame(interpolation.draw(state, now, 0.5), state);
+    const shot = drawn.snowball!.shots[0];
+    const distance = shot ? (drawn.players[0].x - shot.x) / 256 : Infinity;
+    const inReach = !sawIncomingShot && distance > 0 && distance <= 33;
+    if (inReach) sawIncomingShot = true;
+    // Move into the incoming throw. Only the overhead rule can clear this shot.
+    client.step(inReach && dodge ? { dash: true, moveX: -1 } : {});
+    while (sent < fake.sent.length) {
+      const [type, value] = fake.sent[sent++];
+      if (type === "input") later(frame, () => {
+        const accepted = authority.receive("p0", value);
+        if ((value as import("../protocol").InputPacket).command.dash) dodgeAccepted = accepted;
+      });
+      if (type === "heartbeat") later(frame, () => { authority.heartbeat("p0", value); });
+      if (type === "ping") later(frame, () => {
+        const pong = { ...value as object, serverTime: now, tick: authority.session.getTick(), epoch: authority.epoch, phase: authority.phase };
+        later(frame + 3, () => fake.messages.get("pong")!(pong));
+      });
+    }
+  }
+  expect(client.diagnostics.rttMs).toBeCloseTo(100);
+  expect(sawIncomingShot).toBe(true);
+  expect(dodgeAccepted).toBe(dodge);
+  expect(authority.session.observe().snowball!.athletes[defender.id].health).toBe(dodge ? 3 : 2);
+  expect(client.observe().snowball!.athletes[defender.id].health).toBe(dodge ? 3 : 2);
 });

@@ -737,6 +737,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
           command.passHeld ||
           command.slide ||
           command.duckHeld ||
+          command.pack ||
           command.check ||
           command.special ||
           command.strikePressed ||

@@ -8,6 +8,7 @@ import type { CommandFrame, SportId } from "../../sim/contract";
 const EDGE_KEYS = [
   "strikePressed",
   "strikeReleased",
+  "pack",
   "pass",
   "dash",
   "special",

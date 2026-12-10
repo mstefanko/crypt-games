@@ -18,6 +18,7 @@ import {
   type SportId,
 } from "./session";
 import { reviveTarget } from "../sim/modes/crypt-guardian/damage";
+import { snowballDodgePhase } from "../sim/modes/snowball/spec";
 import { isNewMode, modeStatus } from "./new-mode-presentation";
 import { CourtTouchControls } from "./touch-controls";
 import { ownControlSwitched, eligibleTouchTeammates } from "./control-events";
@@ -62,7 +63,7 @@ export async function mountCryptball() {
     cryptkick: "Tap to pass in possession or tackle otherwise. Hold / release to shoot; flick to slide.",
     cryptcheck: "Tap to pass with the puck or poke without it. Hold / release to shoot; flick to body-check.",
     "rift-volley": "Tap to serve, set a reachable ball, or dig a low falling ball. Hold / release to attack; flick to dig.",
-    snowball: "Tap the action to gather. When ready, hold and release to throw. Hold Duck behind low cover.",
+    snowball: "Stand still and tap the action to pack. When ready, hold and release to throw. Hold Duck behind low cover.",
     "crypt-dodge": "Empty-handed: touch to catch immediately. Carrying: tap to pass, hold / release to throw. Flick to dive.",
     "crypt-guardian": "Collect an orb; tap to pass, hold / release to throw. Empty-handed: tap to evade, hold to catch. Hold near a downed ally to revive; flick to escape.",
   };
@@ -75,10 +76,18 @@ export async function mountCryptball() {
     "crypt-dodge": "pass while carrying or catch",
     "crypt-guardian": "pass while carrying, hold near a downed ally to revive, or dive",
   };
-  const controlsText = () => touchMode
-    ? `Drag on the ${prefs.leftHanded ? "right" : "left"} half to move. Use the ${prefs.leftHanded ? "left" : "right"} half for actions, even with one finger. ${touchGuidance[sportId]} Drag the action finger to aim. To dash, lift the movement thumb, touch near its starting ring again, and drag quickly. ${sportId === "snowball" ? "" : "Tap an ally ring to pass when playable or switch off-ball."} Tap the score to pause. Lift both fingers together to cancel a charge.`
-    : sportId === "snowball" ? "WASD / arrows move · J / left mouse gathers and throws · Space / L dashes · Hold C to duck · Gamepad: left stick moves, right stick aims, A gathers and throws, RB dashes, LB ducks"
-    : `WASD / arrows move · J / left mouse ${sport().controls.strike.toLowerCase()} · K / middle mouse ${sport().controls.pass.toLowerCase()} · Right-click to ${secondaryGuidance[sportId]} · Shift / I ${sport().controls.slide.toLowerCase()}${sportId === "cryptcheck" ? " · E body-check" : ""} · Space / L ${sport().controls.dash.toLowerCase()} · Q switches`;
+  function controlsText() {
+    if (touchMode) {
+      const sides = `Drag on the ${prefs.leftHanded ? "right" : "left"} half to move. Use the ${prefs.leftHanded ? "left" : "right"} half for actions, even with one finger.`;
+      const actions = `${touchGuidance[sportId]} Drag the action finger to aim.`;
+      if (sportId === "snowball")
+        return `${sides} ${actions} To dodge sideways, lift the movement thumb, touch near its starting ring again, and flick across the shot's path. Tap the score to pause.`;
+      return `${sides} ${actions} To dash, lift the movement thumb, touch near its starting ring again, and drag quickly. Tap an ally ring to pass when playable or switch off-ball. Tap the score to pause. Lift both fingers together to cancel a charge.`;
+    }
+    if (sportId === "snowball")
+      return "WASD / arrows or left stick move. Stand still and press E / gamepad X to pack. J / left mouse / gamepad A also packs. With a snowball, hold and release that action to throw. Aim with the mouse or right stick. Hold C / LB to duck. Move sideways and press Space / L / RB to dodge across a shot's path.";
+    return `WASD / arrows move · J / left mouse ${sport().controls.strike.toLowerCase()} · K / middle mouse ${sport().controls.pass.toLowerCase()} · Right-click to ${secondaryGuidance[sportId]} · Shift / I ${sport().controls.slide.toLowerCase()}${sportId === "cryptcheck" ? " · E body-check" : ""} · Space / L ${sport().controls.dash.toLowerCase()} · Q switches`;
+  }
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-label", "Cryptball court");
   canvas.tabIndex = -1;
@@ -1521,7 +1530,7 @@ export async function mountCryptball() {
     session = createCryptballSession({ mode, sportId, teamIds: localTeams(), seed: guardianSeed, ...(mode === "practice" && sportId === "crypt-guardian" ? {guardianPractice} : {}) });
     canvas.setAttribute("aria-label", `${sport().label} court`);
     practicePrompt =
-      sportId === "snowball" ? "Press J to pack a snowball. Press and release J to throw. Hold C to duck." : sportId === "rift-volley"
+      sportId === "snowball" ? controlsText() : sportId === "rift-volley"
         ? "Move under the ball. K sets high; hold J and release to attack."
         : sportId === "cryptkick"
           ? "Move to the ball to dribble. Hold J, then release to kick."
@@ -1741,7 +1750,10 @@ export async function mountCryptball() {
     game.dataset.phase = state.phase;
     const controlled = state.players.find((p) => p.id === state.controlledId);
     const skater = controlled && state.sportId === "cryptcheck" ? state.hockey?.skaters[controlled.id] : undefined;
-    game.dataset.controlledAction = snowMine ? snowMine.ducking ? "duck" : snowMine.phase : state.dodge?.athletes[state.controlledId]?.ducking ? "duck" : skater?.downTicks ? "knockdown" : skater?.check ? "check" : controlled?.slideTicks ? "slide" : controlled?.slideRecovery ? "slide-recover" : controlled?.action?.kind ?? "idle";
+    const evasion = snowMine && controlled && snowballDodgePhase(controlled);
+    game.dataset.controlledAction = snowMine
+      ? evasion === "recover" ? "dodge-recover" : evasion ? "dodge" : snowMine.ducking ? "duck" : snowMine.phase
+      : state.dodge?.athletes[state.controlledId]?.ducking ? "duck" : skater?.downTicks ? "knockdown" : skater?.check ? "check" : controlled?.slideTicks ? "slide" : controlled?.slideRecovery ? "slide-recover" : controlled?.action?.kind ?? "idle";
     game.dataset.passes = String(state.stats.passes);
     game.dataset.controlledId = state.controlledId;
     game.dataset.charging = String(!!controlled?.charging);
@@ -1758,7 +1770,7 @@ export async function mountCryptball() {
     awayNode.style.backgroundImage = snow ? "none" : `url("${away.icon}")`;
     homeNode.style.color = snow ? "" : home.color; awayNode.style.color = snow ? "" : away.color;
     writeText(homeNode, snow ? `${survivors} LEFT` : state.guardian ? "TWO ALLIES" : `${home.name.toUpperCase()} ${state.score[0]}`);
-    writeText(awayNode, snow ? snowMine ? `${snowMine.hits} HITS` : "SPECTATOR" : state.guardian ? `GUARDIAN ${state.guardian.hp} HP` : `${state.score[1]} ${away.name.toUpperCase()}`);
+    writeText(awayNode, snow ? snowMine ? `${snowMine.hits} ${snowMine.hits === 1 ? "HIT" : "HITS"}` : "SPECTATOR" : state.guardian ? `GUARDIAN ${state.guardian.hp} HP` : `${state.score[1]} ${away.name.toUpperCase()}`);
     const secs = Math.ceil((snow?.clock ?? state.remainingTicks) / 60),
       clock = document.querySelector("#clock")!;
     writeText(
@@ -1788,7 +1800,9 @@ export async function mountCryptball() {
             ? "POINT!"
             : "GOAL!"
           : state.mode === "practice"
-            ? touchMode ? `Move: ${prefs.leftHanded ? "right" : "left"} half · Action: ${prefs.leftHanded ? "left" : "right"} half · Tap: contextual · Hold/release: shoot · Flick: ${sportId === "cryptcheck" ? "body-check" : "dive"}` : practicePrompt
+            ? sportId === "snowball" && touchMode
+              ? "Drag to move · Stand still and tap to pack · Hold and release to throw · Hold Duck behind cover"
+              : touchMode ? `Move: ${prefs.leftHanded ? "right" : "left"} half · Action: ${prefs.leftHanded ? "left" : "right"} half · Tap: contextual · Hold/release: shoot · Flick: ${sportId === "cryptcheck" ? "body-check" : "dive"}` : practicePrompt
             : state.volley
               ? state.volley.serving
                 ? `${TEAMS[state.teamIds[state.volley.serveTeam]].name.toUpperCase()} SERVES · ${touchMode ? "HOLD / RELEASE TO ATTACK" : "J / LEFT MOUSE TO ATTACK"}`
@@ -1818,6 +1832,7 @@ export async function mountCryptball() {
     if (screen !== "play") return;
     const gesture = touch.consume(performance.now());
     const controller = sportId === "snowball" ? pad.sample() : undefined;
+    if (controller?.cancel) online?.releaseInput();
     const dx =
         Number(keys.has("KeyD") || keys.has("ArrowRight")) -
         Number(keys.has("KeyA") || keys.has("ArrowLeft")),
@@ -1853,6 +1868,7 @@ export async function mountCryptball() {
       ...secondaryAction?.held,
       ...(controller?.cancel && { cancel: true }),
       ...(controller?.dash && { dash: true }),
+      ...(controller?.pack && { pack: true }),
       ...(controller?.strikePressed && { strikePressed: true }),
       ...(controller?.strikeReleased && { strikeReleased: true }),
       ...(sportId === "snowball" && { duckHeld: keys.has("KeyC") || duckPointer !== undefined || !!controller?.duckHeld }),
@@ -2011,7 +2027,8 @@ export async function mountCryptball() {
         return;
       }
       if (friendsPanel.querySelector("details")?.open) return;
-      if (screen !== "play" || !playKeys.has(e.code) && !(sportId === "snowball" && e.code === "KeyC") && !(sportId === "cryptcheck" && e.code === "KeyE")) return;
+      const snowballKey = sportId === "snowball" && (e.code === "KeyC" || e.code === "KeyE");
+      if (screen !== "play" || !playKeys.has(e.code) && !snowballKey && !(sportId === "cryptcheck" && e.code === "KeyE")) return;
       if (
         e.target instanceof HTMLElement &&
         e.target.closest("button,input,select,textarea")
@@ -2028,6 +2045,7 @@ export async function mountCryptball() {
       if (sportId !== "snowball" && e.code === "KeyQ") edges.switch = true;
 
       if (sportId === "cryptcheck" && e.code === "KeyE") edges.check = true;
+      if (sportId === "snowball" && e.code === "KeyE") edges.pack = true;
       if (sportId !== "snowball" && ["KeyI", "ShiftLeft", "ShiftRight"].includes(e.code)) edges.slide = true;
     },
     { signal },

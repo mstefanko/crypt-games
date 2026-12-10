@@ -3,9 +3,10 @@ import { expect, it } from "vitest";
 import { AtlasLoader, Container } from "@onepage/game-runtime/pixi";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
-import { SNOW_COVER, SNOW_SPAWNS } from "../sim/modes/snowball/spec";
+import { SNOW_COVER, SNOW_SPAWNS, SNOWBALL_DODGE_CLEARANCE_TICKS, SNOWBALL_DODGE_RECOVERY_TICKS } from "../sim/modes/snowball/spec";
+import { RULES } from "../sim/rules";
 import { TEAM_IDS, TEAMS } from "../sim/team-identities";
-import { athleteAnimation } from "../src/animation";
+import { athleteAnimation, athleteHeading } from "../src/animation";
 import { athleteClipId } from "../src/sport-presentation";
 import { ballVisual } from "../src/ball-presentation";
 import { resolveCourtAction } from "../src/court-intent";
@@ -20,8 +21,9 @@ const atlas = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifes
 const observation = () => createCryptballSession({ sportId: "snowball" }).observe();
 
 it("provides directional winter action art and hand sockets for every skin and accent", () => {
-  const clips = ["idle", "run", "dash", "carry", "carry-run", "duck", "gather", "throw-windup",
-    "throw-release", "throw-follow", "hit-recoil", "knockdown-fall", "knockdown", "get-up"];
+  const clips = ["idle", "run", "carry", "carry-run", "duck", "gather", "throw-windup",
+    "throw-release", "throw-follow", "hit-recoil", "knockdown-fall", "knockdown", "get-up",
+    "dodge-low", "dodge-travel", "dodge-recover"];
   for (const skin of SNOWBALL_SKINS) for (const team of TEAM_IDS)
     for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]) for (const clip of clips) {
       const id = athleteClipId("snowball", TEAMS[team].assetPrefix, "warrior", clip, heading, skin);
@@ -33,6 +35,19 @@ it("provides directional winter action art and hand sockets for every skin and a
     const frame = ballVisual("snowball", travel, 0).frame;
     expect(atlas.frames[frame].pivot).toEqual({ x: 6, y: 6 });
   }
+});
+
+it("uses a low travel silhouette and rising recovery for every winter identity and facing", () => {
+  for (const skin of SNOWBALL_SKINS) for (const team of TEAM_IDS)
+    for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]) {
+      const frames = (clip: string): string[] => atlas.clips[
+        athleteClipId("snowball", TEAMS[team].assetPrefix, "warrior", clip, heading, skin)];
+      const low = frames("dodge-low")[0];
+      expect(frames("duck")).not.toContain(low);
+      expect(atlas.frames[low].height).toBeLessThan(atlas.frames[frames("dodge-travel")[0]].height);
+      const recovery = frames("dodge-recover");
+      expect(atlas.frames[recovery[0]].height).toBeLessThan(atlas.frames[recovery.at(-1)!].height);
+    }
 });
 
 it("matches native-size yard bases to the projected front edge of each solid footprint", () => {
@@ -170,6 +185,33 @@ it("presents readiness, gather progress, duck, release and elimination from FFA 
   expect(eligibleTouchTeammates(s)).toEqual([]);
   expect(resolveCourtAction(s, "commit").press).toEqual({});
   expect(resolveCourtAction(s, "contextual").press).toEqual({});
+});
+
+it("renders an observed dodge using committed travel heading and authoritative phase boundaries", () => {
+  const s = observation();
+  const remote = s.players.find(player => player.id !== s.controlledId)!;
+  Object.assign(remote, { heading: 0, dashHeading: 64, dashCooldown: RULES.dashReuse, dashTicks: RULES.dashTicks - 1 });
+  expect(athleteAnimation(remote, s).clip).toBe("dodge-low");
+  expect(athleteHeading(remote, s)).toBe(64);
+
+  remote.dashCooldown -= SNOWBALL_DODGE_CLEARANCE_TICKS;
+  remote.dashTicks -= SNOWBALL_DODGE_CLEARANCE_TICKS;
+  expect(athleteAnimation(remote, s).clip).toBe("dodge-travel");
+  expect(athleteHeading(remote, s)).toBe(64);
+
+  remote.dashCooldown = RULES.dashReuse - RULES.dashTicks + 1;
+  remote.dashTicks = 0;
+  remote.slideRecovery = SNOWBALL_DODGE_RECOVERY_TICKS;
+  expect(athleteAnimation(remote, s).clip).toBe("dodge-travel");
+  remote.dashCooldown--;
+  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dodge-recover", phase: 0 });
+  remote.slideRecovery--;
+  remote.dashCooldown--;
+  expect(athleteAnimation(remote, s).phase).toBeCloseTo(1 / SNOWBALL_DODGE_RECOVERY_TICKS);
+
+  remote.slideRecovery = 0;
+  expect(athleteAnimation(remote, s).clip).toBe("carry");
+  expect(athleteHeading(remote, s)).toBe(0);
 });
 
 it("binds each touch primary gesture until release, including aim and cancel", () => {

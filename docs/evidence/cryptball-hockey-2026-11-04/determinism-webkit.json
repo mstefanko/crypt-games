@@ -6,25 +6,23 @@
       "humans": false,
       "eventCounts": {
         "whistle": 8,
-        "trap": 154,
-        "possession-lost": 154,
-        "board": 114,
-        "slide": 38,
-        "pass-target": 33,
-        "swing:pass": 33,
-        "slide-contact": 32,
-        "check": 34,
-        "slide-recover": 37,
-        "pass": 15,
-        "swing:strike": 15,
-        "strike": 11,
-        "pass-complete": 10,
-        "special:rams": 4,
-        "special:foxes": 4,
-        "special-success:rams": 2,
-        "post": 5,
+        "trap": 185,
+        "possession-lost": 185,
+        "board": 141,
+        "slide": 29,
+        "pass-target": 30,
+        "swing:pass": 30,
+        "slide-contact": 26,
+        "check": 28,
+        "slide-recover": 29,
+        "pass": 9,
+        "swing:strike": 17,
+        "strike": 12,
+        "pass-complete": 8,
+        "whiff:pass": 5,
         "goal": 7,
-        "whiff:pass": 4,
+        "whiff:strike": 3,
+        "post": 1,
         "match-end": 1
       },
       "maximumHeight": 0,
@@ -33,6 +31,7 @@
         3,
         4
       ],
+      "winnerId": null,
       "ticks": 6006
     },
     {
@@ -40,65 +39,60 @@
       "humans": true,
       "eventCounts": {
         "switch": 16,
-        "whistle": 3,
-        "pass-target": 27,
-        "swing:pass": 27,
+        "whistle": 5,
+        "pass-target": 31,
+        "swing:pass": 31,
         "trap": 19,
-        "charge-ready": 20,
-        "whiff:pass": 18,
-        "swing:strike": 22,
-        "slide": 23,
+        "charge-ready": 15,
+        "whiff:pass": 22,
+        "swing:strike": 17,
+        "slide": 21,
         "possession-lost": 19,
-        "slide-recover": 21,
-        "whiff:strike": 17,
-        "board": 48,
-        "check": 9,
-        "slide-contact": 6,
+        "slide-recover": 19,
+        "whiff:strike": 11,
+        "board": 32,
+        "check": 6,
+        "slide-contact": 4,
         "strike": 4,
-        "goal": 2,
-        "dash": 12,
-        "pass": 3,
-        "pass-complete": 2,
-        "post": 4,
-        "special:foxes": 1,
-        "special:rams": 1
+        "goal": 4,
+        "dash": 10,
+        "pass": 6,
+        "pass-complete": 4,
+        "post": 1
       },
       "maximumHeight": 0,
       "phase": "play",
       "score": [
-        1,
-        1
+        2,
+        2
       ],
+      "winnerId": null,
       "ticks": 2400
     },
     {
       "sportId": "rift-volley",
       "humans": false,
       "eventCounts": {
-        "whistle": 20,
-        "swing:strike": 247,
-        "volley-contact:serve": 20,
-        "pass-target": 110,
-        "swing:pass": 110,
-        "volley-contact:set": 99,
-        "volley-contact:attack": 222,
-        "whiff:strike": 3,
-        "rally-point": 20,
-        "special:foxes": 7,
-        "special:rams": 7,
-        "slide": 1,
-        "volley-contact:dig": 1,
-        "slide-recover": 1,
-        "whiff:pass": 11,
+        "whistle": 11,
+        "swing:strike": 143,
+        "volley-contact:serve": 11,
+        "pass-target": 66,
+        "swing:pass": 66,
+        "volley-contact:set": 58,
+        "volley-contact:attack": 131,
+        "whiff:strike": 1,
+        "rally-point": 11,
+        "whiff:pass": 8,
         "match-end": 1
       },
-      "maximumHeight": 16841,
+      "maximumHeight": 16862,
       "phase": "results",
       "score": [
-        9,
+        0,
         11
       ],
-      "ticks": 11238
+      "winnerId": null,
+      "ticks": 6283
     },
     {
       "sportId": "rift-volley",
@@ -117,8 +111,7 @@
         "whiff:strike": 6,
         "rally-point": 12,
         "dash": 11,
-        "volley-contact:set": 6,
-        "special:foxes": 1
+        "volley-contact:set": 6
       },
       "maximumHeight": 16386,
       "phase": "goal",
@@ -126,6 +119,7 @@
         8,
         4
       ],
+      "winnerId": null,
       "ticks": 2400
     },
     {
@@ -133,36 +127,35 @@
       "humans": false,
       "eventCounts": {
         "whistle": 28,
-        "skate-push": 202,
-        "clash": 265,
-        "trap": 73,
-        "dash": 49,
-        "ice-stop": 233,
+        "skate-push": 195,
+        "clash": 264,
+        "trap": 77,
+        "dash": 51,
+        "ice-stop": 244,
         "check-start": 34,
-        "swing:strike": 68,
-        "possession-lost": 72,
-        "strike": 50,
-        "puck-contact:wrist": 50,
+        "swing:strike": 70,
+        "possession-lost": 76,
+        "strike": 51,
+        "puck-contact:wrist": 51,
         "whiff:check": 30,
         "goal": 27,
-        "slide": 30,
-        "slide-contact": 21,
-        "puck-contact:poke": 21,
-        "slide-recover": 30,
-        "whiff:strike": 18,
-        "board": 20,
+        "slide": 32,
+        "slide-contact": 23,
+        "puck-contact:poke": 23,
+        "slide-recover": 32,
+        "whiff:strike": 19,
+        "board": 19,
         "check": 3,
-        "special:foxes": 4,
-        "special:rams": 4,
         "post": 2,
         "match-end": 1
       },
       "maximumHeight": 0,
       "phase": "results",
       "score": [
-        18,
-        9
+        17,
+        10
       ],
+      "winnerId": null,
       "ticks": 8118
     },
     {
@@ -170,87 +163,89 @@
       "humans": true,
       "eventCounts": {
         "switch": 15,
-        "whistle": 10,
-        "skate-push": 195,
+        "whistle": 11,
+        "skate-push": 142,
         "trap": 18,
         "check-start": 13,
-        "swing:strike": 25,
+        "swing:strike": 23,
         "possession-lost": 18,
-        "strike": 9,
-        "puck-contact:wrist": 9,
-        "check": 3,
+        "strike": 11,
+        "puck-contact:wrist": 11,
+        "check": 2,
         "pass-target": 13,
         "swing:pass": 13,
-        "charge-ready": 15,
+        "charge-ready": 13,
         "whiff:pass": 11,
-        "slide": 14,
-        "board": 15,
-        "slide-recover": 13,
-        "ice-stop": 24,
-        "whiff:strike": 15,
+        "slide": 16,
+        "board": 6,
+        "slide-recover": 14,
+        "ice-stop": 37,
+        "whiff:strike": 10,
         "dash": 24,
         "goal": 10,
-        "whiff:check": 9,
+        "whiff:check": 10,
         "slide-contact": 1,
         "puck-contact:poke": 1,
         "clash": 9,
         "pass": 1,
-        "puck-contact:pass": 1,
-        "special:foxes": 1,
-        "special:rams": 1
+        "puck-contact:pass": 1
       },
       "maximumHeight": 0,
-      "phase": "goal",
+      "phase": "play",
       "score": [
         5,
         5
       ],
+      "winnerId": null,
       "ticks": 2400
     },
     {
       "sportId": "crypt-dodge",
       "humans": false,
       "eventCounts": {
-        "whistle": 2,
-        "dodge-throw": 36,
-        "dodge-catch-ready": 15,
-        "dash": 13,
-        "dodge-catch": 8,
-        "dodge-pass": 9,
-        "pass-complete": 9,
-        "dodge-ding": 21,
-        "dodge-out": 5,
-        "dodge-reset": 1,
-        "dodge-ball-retired": 1,
-        "dodge-round-end": 2,
+        "whistle": 3,
+        "dodge-throw": 82,
+        "dodge-catch-ready": 33,
+        "dash": 54,
+        "dodge-catch": 25,
+        "dodge-ding": 31,
+        "dodge-out": 8,
+        "dodge-reset": 3,
+        "dodge-ball-retired": 2,
+        "dodge-round-end": 3,
+        "slide": 1,
+        "slide-recover": 1,
+        "dodge-pass": 5,
+        "pass-complete": 5,
         "match-end": 1
       },
       "maximumHeight": 4324,
       "phase": "results",
       "score": [
-        2,
-        0
+        1,
+        2
       ],
-      "ticks": 1889
+      "winnerId": null,
+      "ticks": 4400
     },
     {
       "sportId": "crypt-dodge",
       "humans": true,
       "eventCounts": {
-        "switch": 3,
+        "switch": 2,
         "whistle": 1,
-        "dodge-catch-ready": 48,
+        "dodge-catch-ready": 47,
         "slide": 30,
-        "dodge-throw": 24,
+        "dodge-throw": 23,
         "slide-recover": 28,
-        "dash": 32,
+        "dash": 34,
         "dodge-ding": 6,
-        "dodge-reset": 9,
+        "dodge-catch": 6,
+        "dodge-pass": 4,
+        "dodge-reset": 12,
         "dodge-possession-warning": 5,
         "dodge-possession-transfer": 4,
-        "dodge-catch": 9,
-        "dodge-pass": 6,
-        "pass-complete": 2,
+        "pass-complete": 1,
         "dodge-out": 1
       },
       "maximumHeight": 4324,
@@ -259,6 +254,7 @@
         0,
         0
       ],
+      "winnerId": null,
       "ticks": 2400
     },
     {
@@ -303,6 +299,7 @@
         0,
         1
       ],
+      "winnerId": null,
       "ticks": 5424
     },
     {
@@ -310,26 +307,26 @@
       "humans": true,
       "eventCounts": {
         "whistle": 1,
-        "guardian-catch-ready": 46,
+        "guardian-catch-ready": 42,
         "guardian-tell:shot": 17,
         "slide": 28,
         "guardian-lock": 18,
-        "slide-recover": 26,
+        "slide-recover": 27,
         "guardian-release:shot": 17,
-        "guardian-catch": 7,
-        "guardian-ball-reset-tell": 15,
-        "guardian-ball-reset": 14,
-        "charge-ready": 4,
-        "pass-target": 5,
-        "swing:pass": 5,
+        "guardian-catch": 8,
+        "guardian-ball-reset-tell": 10,
+        "guardian-ball-reset": 10,
+        "charge-ready": 5,
+        "pass-target": 6,
+        "swing:pass": 6,
         "guardian-pass": 3,
         "pass-complete": 2,
-        "dash": 16,
-        "swing:strike": 3,
-        "guardian-throw": 3,
-        "guardian-damage": 4,
+        "dash": 15,
+        "swing:strike": 5,
+        "guardian-throw": 5,
+        "guardian-damage": 5,
         "guardian-block": 1,
-        "guardian-hit": 1,
+        "guardian-hit": 2,
         "guardian-cover-crack": 1,
         "guardian-deflect-tell": 1,
         "guardian-deflect": 1,
@@ -342,116 +339,72 @@
         0,
         0
       ],
+      "winnerId": null,
       "ticks": 2400
     },
     {
-      "sportId": "cryptball",
-      "humans": true,
+      "sportId": "snowball",
+      "humans": false,
       "eventCounts": {
-        "special:rams": 1,
-        "pass-target": 2,
-        "swing:pass": 2,
-        "pass": 2,
-        "slide": 2,
-        "pass-complete": 2,
-        "slide-contact": 56,
-        "diagnostic": 12,
-        "slide-recover": 1,
-        "board": 2
+        "whistle": 1,
+        "snowball-windup": 49,
+        "snowball-throw": 43,
+        "dash": 9,
+        "snowball-splat": 43,
+        "snowball-hit": 23,
+        "snowball-gather": 50,
+        "snowball-ready": 44,
+        "snowball-eliminated": 7,
+        "match-end": 1
       },
-      "maximumHeight": 0,
-      "phase": "play",
+      "maximumHeight": 4608,
+      "phase": "results",
       "score": [
         0,
         0
       ],
-      "ticks": 240
+      "winnerId": "player-5",
+      "ticks": 1121
+    },
+    {
+      "sportId": "snowball",
+      "humans": true,
+      "eventCounts": {
+        "whistle": 1,
+        "snowball-windup": 42,
+        "snowball-throw": 40,
+        "dash": 14,
+        "snowball-splat": 39,
+        "snowball-hit": 21,
+        "snowball-gather": 45,
+        "snowball-ready": 36,
+        "snowball-eliminated": 7,
+        "match-end": 1
+      },
+      "maximumHeight": 4608,
+      "phase": "results",
+      "score": [
+        0,
+        0
+      ],
+      "winnerId": "player-5",
+      "ticks": 1083
     },
     {
       "sportId": "cryptball",
       "humans": true,
       "eventCounts": {
-        "special:foxes": 1,
-        "pass-target": 3,
-        "swing:pass": 3,
-        "whiff:pass": 2,
-        "pass": 1,
-        "slide": 2,
-        "board": 2,
-        "slide-recover": 2
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        0,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptball",
-      "humans": true,
-      "eventCounts": {
-        "special:owls": 1,
         "charge-ready": 1,
         "swing:strike": 1,
-        "pass-target": 11,
-        "swing:pass": 11,
         "whiff:strike": 1,
-        "whiff:pass": 9,
-        "pass": 1,
-        "slide": 1,
-        "special-success:owls": 1,
-        "pass-complete": 1,
-        "slide-recover": 1,
-        "board": 69
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        0,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptball",
-      "humans": true,
-      "eventCounts": {
-        "special:gators": 1,
-        "slide-recover": 2,
         "pass-target": 1,
         "swing:pass": 1,
         "pass": 1,
-        "slide": 1,
-        "pass-complete": 1,
-        "board": 1,
-        "goal": 1,
-        "whistle": 1
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        0,
-        1
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptball",
-      "humans": true,
-      "eventCounts": {
-        "special:bats": 1,
-        "special-burst:bats": 1,
-        "pass-target": 3,
-        "swing:pass": 3,
-        "pass": 1,
         "slide": 3,
-        "slide-recover": 3,
+        "slide-recover": 2,
         "board": 3,
-        "whiff:pass": 1,
-        "slide-contact": 55,
-        "diagnostic": 2
+        "slide-contact": 42,
+        "diagnostic": 9
       },
       "maximumHeight": 0,
       "phase": "play",
@@ -459,25 +412,24 @@
         0,
         0
       ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "cryptball",
       "humans": true,
       "eventCounts": {
-        "special:hornets": 1,
         "charge-ready": 1,
-        "special-release:hornets": 1,
         "swing:strike": 1,
         "whiff:strike": 1,
-        "pass-target": 2,
-        "swing:pass": 2,
+        "pass-target": 1,
+        "swing:pass": 1,
         "pass": 1,
         "slide": 3,
         "slide-recover": 2,
-        "board": 4,
-        "whiff:pass": 1,
-        "slide-contact": 1
+        "board": 3,
+        "slide-contact": 42,
+        "diagnostic": 9
       },
       "maximumHeight": 0,
       "phase": "play",
@@ -485,71 +437,119 @@
         0,
         0
       ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptball",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "whiff:strike": 1,
+        "pass-target": 1,
+        "swing:pass": 1,
+        "pass": 1,
+        "slide": 3,
+        "slide-recover": 2,
+        "board": 3,
+        "slide-contact": 42,
+        "diagnostic": 9
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        0,
+        0
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptball",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "whiff:strike": 1,
+        "pass-target": 1,
+        "swing:pass": 1,
+        "pass": 1,
+        "slide": 3,
+        "slide-recover": 2,
+        "board": 3,
+        "slide-contact": 42,
+        "diagnostic": 9
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        0,
+        0
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptball",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "whiff:strike": 1,
+        "pass-target": 1,
+        "swing:pass": 1,
+        "pass": 1,
+        "slide": 3,
+        "slide-recover": 2,
+        "board": 3,
+        "slide-contact": 42,
+        "diagnostic": 9
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        0,
+        0
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptball",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "whiff:strike": 1,
+        "pass-target": 1,
+        "swing:pass": 1,
+        "pass": 1,
+        "slide": 3,
+        "slide-recover": 2,
+        "board": 3,
+        "slide-contact": 42,
+        "diagnostic": 9
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        0,
+        0
+      ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "cryptkick",
       "humans": true,
       "eventCounts": {
-        "special:rams": 1,
         "trap": 2,
-        "possession-lost": 1,
-        "board": 387
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        0,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptkick",
-      "humans": true,
-      "eventCounts": {
-        "special:foxes": 1,
-        "trap": 1,
-        "board": 573
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        0,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptkick",
-      "humans": true,
-      "eventCounts": {
-        "special:owls": 1,
-        "trap": 3,
         "charge-ready": 1,
         "swing:strike": 1,
         "strike": 1,
-        "possession-lost": 2,
-        "board": 630,
-        "special-success:owls": 1
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        0,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptkick",
-      "humans": true,
-      "eventCounts": {
-        "special:gators": 1,
-        "trap": 2,
         "possession-lost": 1,
-        "slide-recover": 1,
-        "board": 350
+        "board": 520
       },
       "maximumHeight": 0,
       "phase": "play",
@@ -557,42 +557,19 @@
         0,
         0
       ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "cryptkick",
       "humans": true,
       "eventCounts": {
-        "special:bats": 1,
-        "trap": 2,
-        "possession-lost": 2,
-        "special-burst:bats": 1,
-        "board": 1,
-        "swing:strike": 1,
-        "strike": 1,
-        "goal": 1,
-        "whistle": 1
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        1,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptkick",
-      "humans": true,
-      "eventCounts": {
-        "special:hornets": 1,
         "trap": 2,
         "charge-ready": 1,
-        "special-release:hornets": 1,
         "swing:strike": 1,
         "strike": 1,
         "possession-lost": 1,
-        "board": 553
+        "board": 520
       },
       "maximumHeight": 0,
       "phase": "play",
@@ -600,45 +577,93 @@
         0,
         0
       ],
+      "winnerId": null,
       "ticks": 240
     },
     {
-      "sportId": "rift-volley",
+      "sportId": "cryptkick",
       "humans": true,
       "eventCounts": {
-        "special:rams": 1,
-        "rally-point": 1,
-        "whistle": 1
+        "trap": 2,
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "strike": 1,
+        "possession-lost": 1,
+        "board": 520
       },
-      "maximumHeight": 20470,
+      "maximumHeight": 0,
       "phase": "play",
       "score": [
         0,
-        1
+        0
       ],
+      "winnerId": null,
       "ticks": 240
     },
     {
-      "sportId": "rift-volley",
+      "sportId": "cryptkick",
       "humans": true,
       "eventCounts": {
-        "special:foxes": 1,
-        "rally-point": 1,
-        "whistle": 1
+        "trap": 2,
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "strike": 1,
+        "possession-lost": 1,
+        "board": 520
       },
-      "maximumHeight": 20470,
+      "maximumHeight": 0,
       "phase": "play",
       "score": [
         0,
-        1
+        0
       ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptkick",
+      "humans": true,
+      "eventCounts": {
+        "trap": 2,
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "strike": 1,
+        "possession-lost": 1,
+        "board": 520
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        0,
+        0
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptkick",
+      "humans": true,
+      "eventCounts": {
+        "trap": 2,
+        "charge-ready": 1,
+        "swing:strike": 1,
+        "strike": 1,
+        "possession-lost": 1,
+        "board": 520
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        0,
+        0
+      ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "rift-volley",
       "humans": true,
       "eventCounts": {
-        "special:owls": 1,
         "charge-ready": 1,
         "rally-point": 1,
         "whistle": 1
@@ -649,47 +674,13 @@
         0,
         1
       ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "rift-volley",
       "humans": true,
       "eventCounts": {
-        "special:gators": 1,
-        "slide-recover": 1,
-        "rally-point": 1,
-        "whistle": 1
-      },
-      "maximumHeight": 20470,
-      "phase": "play",
-      "score": [
-        0,
-        1
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "rift-volley",
-      "humans": true,
-      "eventCounts": {
-        "special:bats": 1,
-        "special-burst:bats": 1,
-        "rally-point": 1,
-        "whistle": 1
-      },
-      "maximumHeight": 20470,
-      "phase": "play",
-      "score": [
-        0,
-        1
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "rift-volley",
-      "humans": true,
-      "eventCounts": {
-        "special:hornets": 1,
         "charge-ready": 1,
         "rally-point": 1,
         "whistle": 1
@@ -700,69 +691,114 @@
         0,
         1
       ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "rift-volley",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "rally-point": 1,
+        "whistle": 1
+      },
+      "maximumHeight": 20470,
+      "phase": "play",
+      "score": [
+        0,
+        1
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "rift-volley",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "rally-point": 1,
+        "whistle": 1
+      },
+      "maximumHeight": 20470,
+      "phase": "play",
+      "score": [
+        0,
+        1
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "rift-volley",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "rally-point": 1,
+        "whistle": 1
+      },
+      "maximumHeight": 20470,
+      "phase": "play",
+      "score": [
+        0,
+        1
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "rift-volley",
+      "humans": true,
+      "eventCounts": {
+        "charge-ready": 1,
+        "rally-point": 1,
+        "whistle": 1
+      },
+      "maximumHeight": 20470,
+      "phase": "play",
+      "score": [
+        0,
+        1
+      ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "cryptcheck",
       "humans": true,
       "eventCounts": {
-        "special:rams": 1,
-        "skate-push": 6,
-        "trap": 3,
-        "possession-lost": 2,
+        "skate-push": 10,
+        "trap": 2,
         "dash": 2,
-        "swing:strike": 1,
-        "strike": 1,
-        "puck-contact:wrist": 1,
-        "goal": 1,
-        "whistle": 1,
-        "ice-stop": 2
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        1,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptcheck",
-      "humans": true,
-      "eventCounts": {
-        "special:foxes": 1,
-        "skate-push": 76,
-        "trap": 2,
-        "possession-lost": 2,
+        "charge-ready": 1,
         "swing:strike": 2,
         "ice-stop": 5,
-        "whiff:strike": 1,
-        "board": 1,
-        "dash": 1,
+        "possession-lost": 1,
         "strike": 1,
         "puck-contact:wrist": 1,
-        "goal": 1
+        "whiff:strike": 1,
+        "goal": 1,
+        "whistle": 1
       },
       "maximumHeight": 0,
-      "phase": "ready",
+      "phase": "play",
       "score": [
         1,
         0
       ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "cryptcheck",
       "humans": true,
       "eventCounts": {
-        "special:owls": 1,
-        "skate-push": 30,
-        "trap": 3,
-        "possession-lost": 2,
-        "charge-ready": 1,
+        "skate-push": 10,
+        "trap": 2,
         "dash": 2,
+        "charge-ready": 1,
+        "swing:strike": 2,
         "ice-stop": 5,
-        "swing:strike": 2,
+        "possession-lost": 1,
         "strike": 1,
         "puck-contact:wrist": 1,
         "whiff:strike": 1,
@@ -775,74 +811,23 @@
         1,
         0
       ],
+      "winnerId": null,
       "ticks": 240
     },
     {
       "sportId": "cryptcheck",
       "humans": true,
       "eventCounts": {
-        "special:gators": 1,
-        "skate-push": 3,
-        "trap": 3,
-        "possession-lost": 2,
-        "slide-recover": 1,
-        "dash": 2,
-        "swing:strike": 1,
-        "strike": 1,
-        "puck-contact:wrist": 1,
-        "goal": 1,
-        "whistle": 1,
-        "ice-stop": 2
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        1,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptcheck",
-      "humans": true,
-      "eventCounts": {
-        "special:bats": 1,
-        "skate-push": 34,
-        "trap": 3,
-        "special-burst:bats": 1,
-        "possession-lost": 2,
-        "dash": 1,
-        "ice-stop": 4,
-        "swing:strike": 1,
-        "strike": 1,
-        "puck-contact:wrist": 1,
-        "goal": 1,
-        "whistle": 1
-      },
-      "maximumHeight": 0,
-      "phase": "play",
-      "score": [
-        1,
-        0
-      ],
-      "ticks": 240
-    },
-    {
-      "sportId": "cryptcheck",
-      "humans": true,
-      "eventCounts": {
-        "special:hornets": 1,
-        "skate-push": 20,
-        "trap": 3,
-        "possession-lost": 2,
+        "skate-push": 10,
+        "trap": 2,
         "dash": 2,
         "charge-ready": 1,
-        "ice-stop": 4,
-        "special-release:hornets": 1,
         "swing:strike": 2,
-        "whiff:strike": 1,
+        "ice-stop": 5,
+        "possession-lost": 1,
         "strike": 1,
         "puck-contact:wrist": 1,
+        "whiff:strike": 1,
         "goal": 1,
         "whistle": 1
       },
@@ -852,6 +837,85 @@
         1,
         0
       ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptcheck",
+      "humans": true,
+      "eventCounts": {
+        "skate-push": 10,
+        "trap": 2,
+        "dash": 2,
+        "charge-ready": 1,
+        "swing:strike": 2,
+        "ice-stop": 5,
+        "possession-lost": 1,
+        "strike": 1,
+        "puck-contact:wrist": 1,
+        "whiff:strike": 1,
+        "goal": 1,
+        "whistle": 1
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        1,
+        0
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptcheck",
+      "humans": true,
+      "eventCounts": {
+        "skate-push": 10,
+        "trap": 2,
+        "dash": 2,
+        "charge-ready": 1,
+        "swing:strike": 2,
+        "ice-stop": 5,
+        "possession-lost": 1,
+        "strike": 1,
+        "puck-contact:wrist": 1,
+        "whiff:strike": 1,
+        "goal": 1,
+        "whistle": 1
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        1,
+        0
+      ],
+      "winnerId": null,
+      "ticks": 240
+    },
+    {
+      "sportId": "cryptcheck",
+      "humans": true,
+      "eventCounts": {
+        "skate-push": 10,
+        "trap": 2,
+        "dash": 2,
+        "charge-ready": 1,
+        "swing:strike": 2,
+        "ice-stop": 5,
+        "possession-lost": 1,
+        "strike": 1,
+        "puck-contact:wrist": 1,
+        "whiff:strike": 1,
+        "goal": 1,
+        "whistle": 1
+      },
+      "maximumHeight": 0,
+      "phase": "play",
+      "score": [
+        1,
+        0
+      ],
+      "winnerId": null,
       "ticks": 240
     }
   ],
@@ -859,74 +923,88 @@
     {
       "sportId": "cryptkick",
       "fixtureTick": 302,
-      "fixtureHash": "538801357:1521552003",
+      "fixtureHash": "3071110261:1586776947",
       "medianMs": 2,
       "p95Ms": 3
     },
     {
       "sportId": "rift-volley",
       "fixtureTick": 302,
-      "fixtureHash": "3513331967:3780015753",
+      "fixtureHash": "237294441:600786383",
       "medianMs": 1,
-      "p95Ms": 2
+      "p95Ms": 1
     },
     {
       "sportId": "cryptcheck",
       "fixtureTick": 302,
-      "fixtureHash": "230307854:135793496",
-      "medianMs": 2,
-      "p95Ms": 3
+      "fixtureHash": "2201829942:2447189920",
+      "medianMs": 1,
+      "p95Ms": 2
     },
     {
       "sportId": "crypt-dodge",
-      "fixtureTick": 323,
-      "fixtureHash": "1487153171:1561909049",
+      "fixtureTick": 327,
+      "fixtureHash": "3835885612:599629910",
       "medianMs": 0,
       "p95Ms": 1
     },
     {
       "sportId": "crypt-guardian",
       "fixtureTick": 303,
-      "fixtureHash": "3548612753:2011130567",
-      "medianMs": 1,
+      "fixtureHash": "1869582015:3326845129",
+      "medianMs": 0,
       "p95Ms": 1
+    },
+    {
+      "sportId": "snowball",
+      "fixtureTick": 302,
+      "fixtureHash": "713613973:2699234923",
+      "medianMs": 4,
+      "p95Ms": 7
     }
   ],
   "nodeProfiles": [
     {
       "sportId": "cryptkick",
       "fixtureTick": 302,
-      "fixtureHash": "538801357:1521552003",
-      "medianMs": 2.1338749999995343,
-      "p95Ms": 2.3578749999978754
+      "fixtureHash": "3071110261:1586776947",
+      "medianMs": 1.7306250000001455,
+      "p95Ms": 2.0315840000002936
     },
     {
       "sportId": "rift-volley",
       "fixtureTick": 302,
-      "fixtureHash": "3513331967:3780015753",
-      "medianMs": 1.010416000000987,
-      "p95Ms": 1.4887909999997646
+      "fixtureHash": "237294441:600786383",
+      "medianMs": 0.7840419999993173,
+      "p95Ms": 1.039042000000336
     },
     {
       "sportId": "cryptcheck",
       "fixtureTick": 302,
-      "fixtureHash": "230307854:135793496",
-      "medianMs": 1.865458000000217,
-      "p95Ms": 2.7385839999988093
+      "fixtureHash": "2201829942:2447189920",
+      "medianMs": 1.7223340000000462,
+      "p95Ms": 2.2107919999998558
     },
     {
       "sportId": "crypt-dodge",
-      "fixtureTick": 323,
-      "fixtureHash": "1487153171:1561909049",
-      "medianMs": 0.19791699999768753,
-      "p95Ms": 0.4123749999998836
+      "fixtureTick": 327,
+      "fixtureHash": "3835885612:599629910",
+      "medianMs": 0.1485419999989972,
+      "p95Ms": 0.24379099999896425
     },
     {
       "sportId": "crypt-guardian",
       "fixtureTick": 303,
-      "fixtureHash": "3548612753:2011130567",
-      "medianMs": 1.2099170000001322,
-      "p95Ms": 1.5586249999978463
+      "fixtureHash": "1869582015:3326845129",
+      "medianMs": 1.0528750000012224,
+      "p95Ms": 1.2932909999999538
+    },
+    {
+      "sportId": "snowball",
+      "fixtureTick": 302,
+      "fixtureHash": "713613973:2699234923",
+      "medianMs": 5.583166999998866,
+      "p95Ms": 7.253957999999329
     }
   ],
   "replayTicks": 12,

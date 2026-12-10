@@ -393,6 +393,7 @@ const FLAGS = [
   "strikePressed",
   "strikeHeld",
   "strikeReleased",
+  "pack",
   "pass",
   "passHeld",
   "dash",
@@ -426,7 +427,7 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
   const c = value as CommandFrame;
   if (
     (sportId === "snowball" && [c.switchTarget, c.switch, c.pass, c.passHeld, c.slide, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
-    (c.duckHeld !== undefined && sportId !== "snowball") ||
+    ((c.duckHeld !== undefined || c.pack !== undefined) && sportId !== "snowball") ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )
     return false;

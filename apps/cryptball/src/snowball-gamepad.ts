@@ -17,7 +17,8 @@ export class SnowballGamepad {
       if (!cancel) return;
       return {
         move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, cancel: true,
-        strikeHeld: false, strikePressed: false, strikeReleased: false, dash: false, duckHeld: false,
+        strikeHeld: false, strikePressed: false, strikeReleased: false,
+        pack: false, dash: false, duckHeld: false,
       };
     }
     this.index = pad.index;
@@ -30,7 +31,7 @@ export class SnowballGamepad {
       cancel: false,
       move: { x: axis(0), y: axis(1) }, aim: { x: axis(2), y: axis(3) },
       strikeHeld: down.has(0), strikePressed: pressed(0), strikeReleased: this.previous.has(0) && !down.has(0),
-      dash: pressed(5), duckHeld: down.has(4),
+      pack: pressed(2), dash: pressed(5), duckHeld: down.has(4),
     };
     this.previous = down;
     return input;

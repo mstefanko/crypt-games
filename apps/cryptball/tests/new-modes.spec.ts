@@ -82,7 +82,7 @@ for(const mode of ['crypt-dodge','crypt-guardian'] as const)test(`${mode} moveme
   await page.waitForTimeout(2500);await screenshot(page,`${mode}-midcombat`);
 });
 
-test('Snowball contestants gather a fresh ball and throw it with a second press', async ({ page }, info) => {
+test('Snowball contestants pack with E and dodge once while holding Space', async ({ page }, info) => {
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();
   await page.getByRole('button', { name: 'Previous character' }).click();
@@ -94,13 +94,28 @@ test('Snowball contestants gather a fresh ball and throw it with a second press'
   await expect(game).toHaveAttribute('data-controlled-action', 'charge');
   await page.keyboard.up('j');
   await expect(game).toHaveAttribute('data-controlled-action', 'empty');
-  await page.keyboard.down('j');
+  await page.keyboard.down('e');
   await expect(game).toHaveAttribute('data-controlled-action', 'gather');
   await page.screenshot({ path: info.outputPath('gather.png') });
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
-  await page.keyboard.up('j');
+  await page.keyboard.up('e');
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
   await page.screenshot({ path: info.outputPath('yard.png') });
+  const actionChanges = game.evaluate(element => new Promise<string[]>(resolve => {
+    const actions: string[] = [];
+    const observer = new MutationObserver(() => {
+      const action = element.getAttribute('data-controlled-action')!;
+      if (actions.at(-1) !== action) actions.push(action);
+    });
+    observer.observe(element, { attributes: true, attributeFilter: ['data-controlled-action'] });
+    setTimeout(() => { observer.disconnect(); resolve(actions); }, 1600);
+  }));
+  await page.keyboard.down('Space');
+  const actions = await actionChanges;
+  await page.keyboard.up('Space');
+  expect(actions.filter(action => action === 'dodge')).toHaveLength(1);
+  expect(actions).toContain('dodge-recover');
+  await expect(game).toHaveAttribute('data-controlled-action', 'ready');
 });
 
 test('Snowball character selection wraps, previews every uniform, and saves the choice', async ({ page }, info) => {

@@ -2,14 +2,14 @@ import { circleSweepCircle } from "@onepage/game-simulation/circle-geometry";
 import { event } from "../../actions";
 import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, headingVector, length, normalized, RULES } from "../../rules";
-import { snowballBot } from "./ai";
+import { snowballBot, type SnowballCommand } from "./ai";
 import { rankSnowball } from "./results";
 import { coverContact, movePastCover, type Point } from "./geometry";
 import {
   SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, SNOW_SPAWNS,
-  SNOWBALL_CLOCK_TICKS, SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT, SNOWBALL_FLIGHT_TICKS,
+  SNOWBALL_CLOCK_TICKS, SNOWBALL_DEAD_ZONE, SNOWBALL_DODGE_RECOVERY_TICKS, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_GATHER_TICKS, SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS,
-  SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
+  SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballDodgePhase, snowballFlightTicks,
 } from "./spec";
 import type { SnowballAthlete, SnowballShot } from "./types";
 
@@ -42,6 +42,7 @@ export function resetSnowball(s: State, seed = 0xc7ba11) {
     p.x = starts[i].x * F;
     p.y = starts[i].y * F;
     p.heading = aimHeading(-p.x, -p.y);
+    p.dashTicks = p.dashCooldown = p.slideRecovery = 0;
     return [p.id, {
       health: SNOWBALL_HEALTH, hits: 0, phase: "ready", actionStart: s.tick,
       actionEnd: s.tick, heading: p.heading, ducking: false, primaryHeld: false,
@@ -80,11 +81,12 @@ export function clearSnowballInput(s: State, p: Player) {
 
 const clamp = (value: number, bound: number) => Math.min(bound, Math.max(-bound, value));
 
-function move(s: State, p: Player, c: CommandFrame, a: SnowballAthlete) {
-  const x = c.moveX ?? 0;
-  const y = c.moveY ?? 0;
+function move(s: State, p: Player, c: SnowballCommand, a: SnowballAthlete) {
+  const x = c.waypoint ? c.waypoint.x - p.x : c.moveX ?? 0;
+  const y = c.waypoint ? c.waypoint.y - p.y : c.moveY ?? 0;
   const moving = x * x + y * y > SNOWBALL_DEAD_ZONE ** 2;
   const n = moving ? normalized(x, y) : { x: 0, y: 0 };
+  if (snowballDodgePhase(p) === "recover") p.slideRecovery--;
   if (p.dashCooldown) p.dashCooldown--;
   if (p.staggerTicks) p.staggerTicks--;
   p.immunityTicks = Math.max(0, a.invulnerableUntil - s.tick);
@@ -93,19 +95,18 @@ function move(s: State, p: Player, c: CommandFrame, a: SnowballAthlete) {
     if (c.aim !== undefined) p.heading = ((Math.round(c.aim) % 256) + 256) % 256;
     else if (moving && a.phase !== "charge") p.heading = aimHeading(x, y);
   }
-  a.ducking = !!c.duckHeld && !p.dashTicks && !p.staggerTicks;
-  if (a.phase === "gather" && (moving || c.dash || a.ducking))
-    phase(a, "empty", s.tick);
-  if (c.dash && !a.ducking && !p.dashCooldown && !p.staggerTicks && a.phase !== "throw") {
-    if (a.phase === "charge") clearSnowballInput(s, p);
+  if (c.dash && !c.cancel && !p.dashCooldown && !p.staggerTicks && a.phase !== "throw") {
+    clearSnowballInput(s, p);
     p.dashTicks = RULES.dashTicks;
     p.dashCooldown = RULES.dashReuse;
-    p.dashHeading = p.heading;
+    p.dashHeading = moving ? aimHeading(x, y) : p.heading;
     event(s, "dash", p, { origin: c.origin });
   }
 
+  a.ducking = !!c.duckHeld && !p.dashTicks && !p.slideRecovery && !p.staggerTicks;
+  if (a.phase === "gather" && (moving || a.ducking)) phase(a, "empty", s.tick);
   const direction = p.dashTicks ? headingVector(p.dashHeading) : null;
-  const scale = p.staggerTicks || a.phase === "gather" ? 0 : a.ducking ? 0.48 :
+  const scale = p.staggerTicks || a.phase === "gather" ? 0 : p.slideRecovery || a.ducking ? 0.48 :
     a.phase === "charge" || a.phase === "throw" ? 0.65 : 1;
   p.vx = Math.round(direction ? direction.x * RULES.dashSpeed / 65536 : n.x * RULES.runSpeed * scale);
   p.vy = Math.round(direction ? direction.y * RULES.dashSpeed / 65536 : n.y * RULES.runSpeed * scale);
@@ -113,12 +114,16 @@ function move(s: State, p: Player, c: CommandFrame, a: SnowballAthlete) {
   const dy = Math.trunc((p.vy + p.ry) / RULES.hz);
   p.rx += p.vx - dx * RULES.hz;
   p.ry += p.vy - dy * RULES.hz;
-  const next = movePastCover({ x: p.x, y: p.y }, { x: dx, y: dy });
+  // Land on short waypoints so the next route can continue around the corner.
+  const motion = c.waypoint && !direction
+    ? { x: clamp(dx, Math.abs(x)), y: clamp(dy, Math.abs(y)) }
+    : { x: dx, y: dy };
+  const next = movePastCover({ x: p.x, y: p.y }, motion);
   const oldX = p.x, oldY = p.y;
   p.x = clamp(next.x, SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS);
   p.y = clamp(next.y, SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS);
   p.distance += Math.floor(length(p.x - oldX, p.y - oldY));
-  if (p.dashTicks) p.dashTicks--;
+  if (p.dashTicks && --p.dashTicks === 0) p.slideRecovery = SNOWBALL_DODGE_RECOVERY_TICKS;
   return moving;
 }
 
@@ -164,6 +169,7 @@ function resolveShots(s: State, start: Map<string, Point>) {
       const a = snow.athletes[p.id];
       if (!a.health || p.id === shot.ownerId)
         continue;
+      if (shot.z > SNOWBALL_DUCK_HEIGHT && snowballDodgePhase(p) === "clearance") continue;
       const old = start.get(p.id)!;
       const relative = { x: motion.x - (p.x - old.x), y: motion.y - (p.y - old.y) };
       const time = circleSweepCircle(shotCircle(from), relative, { ...old, radius: SNOW_BODY_RADIUS });
@@ -212,7 +218,7 @@ function resolveShots(s: State, start: Map<string, Point>) {
     a.invulnerableUntil = s.tick + SNOWBALL_IMMUNITY_TICKS;
     p.immunityTicks = SNOWBALL_IMMUNITY_TICKS;
     p.staggerTicks = SNOWBALL_RECOVERY_TICKS;
-    p.vx = p.vy = p.dashTicks = 0;
+    p.vx = p.vy = p.dashTicks = p.slideRecovery = 0;
     if (a.phase === "throw") phase(a, "empty", s.tick);
     if (a.phase === "gather") phase(a, "empty", s.tick);
     if (a.phase === "charge") phase(a, "ready", s.tick);
@@ -242,7 +248,7 @@ function launch(s: State, p: Player, a: SnowballAthlete) {
   };
   const shot: SnowballShot = {
     ownerId: p.id, sequence: ++a.sequence, spawnTick: s.tick,
-    expiresTick: s.tick + SNOWBALL_FLIGHT_TICKS, launchX: p.x, launchY: p.y, x: p.x + muzzle.x, y: p.y + muzzle.y, z,
+    expiresTick: s.tick + snowballFlightTicks(z), launchX: p.x, launchY: p.y, x: p.x + muzzle.x, y: p.y + muzzle.y, z,
     vx: Math.round(direction.x * speed / 65536), vy: Math.round(direction.y * speed / 65536),
   };
   event(s, "snowball-throw", p, { ...shot, heading: a.heading, origin: a.origin });
@@ -273,8 +279,8 @@ function updateAction(s: State, p: Player, a: SnowballAthlete, c: CommandFrame, 
     }
     return;
   }
-  if (p.staggerTicks || p.dashTicks || c.dash || c.cancel) return;
-  if (fresh && a.phase === "empty" && !moving && !a.ducking) {
+  if (p.staggerTicks || snowballDodgePhase(p) || c.cancel) return;
+  if ((fresh || c.pack) && a.phase === "empty" && !moving && !a.ducking) {
     phase(a, "gather", s.tick, SNOWBALL_GATHER_TICKS);
     p.vx = p.vy = p.rx = p.ry = 0;
     event(s, "snowball-gather", p, { origin: c.origin });
@@ -306,7 +312,7 @@ function finish(s: State) {
     return false;
   Object.assign(snow, rankSnowball(snow));
   for (const p of s.players) {
-    p.vx = p.vy = p.dashTicks = 0;
+    p.vx = p.vy = p.dashTicks = p.slideRecovery = 0;
     clearSnowballInput(s, p);
     const a = snow.athletes[p.id];
     if (a.phase === "throw") phase(a, "empty", s.tick);

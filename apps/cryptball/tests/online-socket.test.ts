@@ -355,20 +355,37 @@ describe("real Colyseus sockets", () => {
     expect(first.lobby!.seats.filter(seat => seat.team === 0)).toHaveLength(sportId === "snowball" ? capacity : capacity / 2);
     await expect(new Client(endpoint).joinById(first.room.roomId, options)).rejects.toThrow();
     if (sportId === "snowball") {
-      for (const [index, peer] of peers.entries()) {
-        const snapshot = peer.snapshot!;
-        const controller = snapshot.checkpoint.state.controllers.find(c => c.id === peer.room.sessionId)!;
-        peer.room.send("input", {
-          epoch: snapshot.epoch,
-          generation: snapshot.generation,
-          revision: controller.revision,
-          seq: 1,
-          tick: snapshot.tick + 12,
-          command: { duckHeld: true, aim: index * 16 },
-        });
+      const keepAlive = setInterval(() => {
+        for (const peer of peers) {
+          const snapshot = peer.snapshot!;
+          peer.room.send("heartbeat", {
+            epoch: snapshot.epoch,
+            generation: snapshot.generation,
+            revision: snapshot.checkpoint.state.controllers.find(c => c.id === peer.room.sessionId)!.revision,
+          });
+        }
+      }, 100);
+      try {
+        await until(() => peers.every(peer => peer.snapshot?.checkpoint.state.phase === "play"));
+        for (const [index, peer] of peers.entries()) {
+          const snapshot = peer.snapshot!;
+          const controller = snapshot.checkpoint.state.controllers.find(c => c.id === peer.room.sessionId)!;
+          const base = { epoch: snapshot.epoch, generation: snapshot.generation, revision: controller.revision };
+          if (peer === first) {
+            // Throw the starting snowball first, then schedule a dedicated pack.
+            peer.room.send("input", { ...base, seq: 1, tick: snapshot.tick + 10, command: { strikePressed: true, strikeHeld: true } });
+            peer.room.send("input", { ...base, seq: 2, tick: snapshot.tick + 11, command: { strikeReleased: true } });
+            peer.room.send("input", { ...base, seq: 3, tick: snapshot.tick + 20, command: { pack: true } });
+          } else peer.room.send("input", { ...base, seq: 1, tick: snapshot.tick + 12, command: { duckHeld: true, aim: index * 16 } });
+        }
+        await until(() => peers.every(peer => peer.snapshot?.terminalSeq === (peer === first ? 3 : 1)));
+        expect(peers.every(peer => peer.snapshot!.feedback.rejections === 0)).toBe(true);
+        const packer = first.lobby!.seats.find(seat => seat.id === first.room.sessionId)!.playerId;
+        await until(() => peers.slice(1).every(peer =>
+          peer.snapshot?.checkpoint.state.snowball?.athletes[packer]?.phase === "gather"));
+      } finally {
+        clearInterval(keepAlive);
       }
-      await until(() => peers.every(peer => peer.snapshot?.terminalSeq === 1));
-      expect(peers.every(peer => peer.snapshot!.feedback.rejections === 0)).toBe(true);
     }
     const originalPlayer = first.lobby!.seats.find(seat => seat.id === returning.room.sessionId)!.playerId;
     expect(

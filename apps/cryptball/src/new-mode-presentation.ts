@@ -1,4 +1,5 @@
 import type { Observation } from './contract';
+import { snowballDodgePhase } from '../sim/modes/snowball/spec';
 
 export const isNewMode = (sport: string) => sport === 'crypt-dodge' || sport === 'crypt-guardian' || sport === 'snowball';
 export function guardianPose(s: Observation): string {
@@ -21,14 +22,17 @@ export function modeStatus(s: Observation, touch = false) {
     if (!mine) return "";
     if (!mine.health) return "OUT · SPECTATING";
     if (s.phase === "ready") return `THROWS IN ${Math.max(1, Math.ceil(s.phaseTicks / 60))}`;
+    const player = s.players.find(p => p.id === s.controlledId);
+    const dodge = player && snowballDodgePhase(player);
+    if (dodge) return dodge === "recover" ? "RECOVERING" : "DODGING";
     if (mine.phase === "gather") {
       const progress = (s.tick - mine.actionStart) / Math.max(1, mine.actionEnd - mine.actionStart);
       return `PACKING ${Math.floor(Math.max(0, Math.min(1, progress)) * 100)}%`;
     }
     if (mine.phase === "charge") return "RELEASE TO THROW";
     if (mine.phase === "throw") return "THROWING";
-    if (mine.phase === "ready") return touch ? "HOLD / RELEASE TO THROW" : "HOLD J / RELEASE TO THROW";
-    return touch ? "TAP TO GATHER" : "PRESS J TO GATHER";
+    if (mine.phase === "ready") return touch ? "HOLD / RELEASE TO THROW" : "HOLD / RELEASE J OR PAD A TO THROW";
+    return touch ? "STAND STILL · TAP TO PACK" : "STAND STILL · E OR PAD X TO PACK";
   }
   if (s.dodge) {
     const d = s.dodge, mine = d.athletes[s.controlledId];

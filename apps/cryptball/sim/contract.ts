@@ -78,6 +78,7 @@ export interface CommandFrame {
   strikePressed?: boolean;
   strikeHeld?: boolean;
   strikeReleased?: boolean;
+  pack?: boolean; // Snowball-only press edge.
   pass?: boolean;
   passHeld?: boolean;
   dash?: boolean;

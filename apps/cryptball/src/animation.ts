@@ -1,8 +1,10 @@
 import type { Player, Observation, CryptballEvent, SportId } from "./contract";
 import { TUNING } from "../sim/spec";
+import { RULES } from "../sim/rules";
 import { projectCourt } from "./projection";
 import { HOCKEY } from "../sim/modes/cryptcheck/spec";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
+import { SNOWBALL_DODGE_RECOVERY_TICKS, snowballDodgePhase } from "../sim/modes/snowball/spec";
 const headings = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"];
 /** Source camera directions are selected from screen facing, never raw world axes. */
 export function spriteHeading(heading: number, sport?: SportId): string {
@@ -17,6 +19,7 @@ export function spriteHeading(heading: number, sport?: SportId): string {
 export function athleteHeading(p: Player, s: Observation): number {
   const winter = s.snowball?.athletes[p.id];
   if (winter && winter.phase === "throw") return winter.heading;
+  if (winter?.health && snowballDodgePhase(p)) return p.dashHeading;
   const dodger = s.sportId === "crypt-dodge" ? s.dodge?.athletes[p.id] : undefined;
   if (dodger?.lives && dodger.downUntil > s.tick) return dodger.downHeading;
   const prepared = s.dodge?.athletes[p.id]?.pendingThrow;
@@ -254,6 +257,13 @@ function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) 
   }
   if (p.staggerTicks > 0) return pose("hit-recoil");
   if (a.phase === "throw") return pose("throw-windup", 0, a.actionStart);
+  const dodge = snowballDodgePhase(p);
+  if (dodge) {
+    const start = s.tick - (RULES.dashReuse - p.dashCooldown);
+    if (dodge === "clearance") return pose("dodge-low", 0, start);
+    if (dodge === "travel") return pose("dodge-travel", 0, start);
+    return pose("dodge-recover", 1 - p.slideRecovery / SNOWBALL_DODGE_RECOVERY_TICKS, start);
+  }
   const release = contact?.type === "snowball-throw" ? Number(contact.presentationTick ?? contact.tick) : -Infinity;
   const sinceRelease = s.tick - release;
   if (sinceRelease >= 0 && sinceRelease < 10 && a.phase === "empty")
@@ -261,7 +271,6 @@ function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) 
   if (a.phase === "gather") return pose("gather", Math.min(1, (s.tick - a.actionStart) / Math.max(1, a.actionEnd - a.actionStart)), a.actionStart);
   if (a.ducking) return pose("duck", 1);
   if (a.phase === "charge") return pose("throw-windup", 0, a.actionStart);
-  if (p.dashTicks > 0) return pose("dash", p.distance / 8192 % 1);
   const moving = Math.hypot(p.vx, p.vy) > 256;
   return pose(moving ? a.phase === "ready" ? "carry-run" : "run" : a.phase === "ready" ? "carry" : "idle",
     moving ? p.distance / (256 * 48) % 1 : 0);

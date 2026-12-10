@@ -9,6 +9,7 @@ import {
   encodeSnapshot,
   heldCommand,
   MAX_PACKET_BYTES,
+  NETWORK_LIMITS,
   validateInput,
 } from "../protocol";
 
@@ -75,6 +76,55 @@ function rescueFixture() {
 }
 
 describe("new mode multiplayer contracts", () => {
+  it("admits a delayed Snowball pack once, broadcasts the result and clears queued packs on suspension", () => {
+    const authority = new MatchAuthority("snowball-pack", true, "snowball");
+    for (const id of ["p0", "p1"]) {
+      authority.join(id, "Player");
+      authority.ready(id);
+    }
+    expect(authority.start()).toBe(true);
+    for (let i = 0; i < 245; i++) authority.advance();
+    const p0 = authority.peers.get("p0")!;
+    const checkpoint = authority.session.capture();
+    const athlete = checkpoint.state.snowball!.athletes[p0.playerId];
+    athlete.phase = "empty";
+    athlete.actionStart = athlete.actionEnd = checkpoint.state.tick;
+    authority.session.restore(checkpoint);
+    authority.suspend("p0", false);
+
+    const pack = {
+      epoch: authority.epoch,
+      generation: p0.generation,
+      revision: authority.session.getControllerRevision("p0")!,
+      seq: 1,
+      tick: authority.session.getTick() + 5,
+      command: { pack: true },
+    };
+    expect(validateInput(pack)).toBeNull();
+    expect(validateInput({ ...pack, command: { pack: 1 } }, "snowball")).toBeNull();
+    expect(validateInput(pack, "snowball")).toEqual(pack);
+    expect(heldCommand(pack.command, "snowball").pack).toBeUndefined();
+    expect(() => createCryptballSession().step(pack.command)).toThrow("Invalid command");
+    // Three in-flight ticks model roughly 50 ms of one-way delay.
+    for (let i = 0; i < 3; i++) authority.advance();
+    expect(authority.receive("p0", pack)).toBe(true);
+    expect(authority.receive("p0", pack)).toBe(false);
+    while (authority.session.getTick() <= pack.tick) authority.advance();
+    const remote = decodeSnapshot(encodeSnapshot(authority.snapshot("p1", [])));
+    expect(remote.checkpoint.state.snowball!.athletes[p0.playerId]).toMatchObject({
+      phase: "gather",
+      actionStart: pack.tick,
+    });
+    expect(p0.effective.pack).toBeUndefined();
+
+    const queued = { ...pack, seq: 2, tick: authority.session.getTick() + NETWORK_LIMITS.maxFutureTicks - 1 };
+    expect(authority.receive("p0", queued)).toBe(true);
+    authority.suspend("p0", true);
+    expect(p0.queue).toHaveLength(0);
+    expect(p0.held.pack).toBeUndefined();
+    expect(authority.receive("p0", queued)).toBe(false);
+  });
+
   it("permits a ready solo guardian seat with one bot, retaining the wake tell", () => {
     const m = start("crypt-guardian", 1);
     expect(m.phase).toBe("playing");

@@ -1,7 +1,11 @@
+import { CIRCLE_LIMITS, circleSweepCircle } from "@onepage/game-simulation/circle-geometry";
 import type { CommandFrame, Player, State } from "../../contract";
-import { aimHeading, FIXED as F, length, normalized } from "../../rules";
+import { aimHeading, FIXED as F, length, normalized, RULES } from "../../rules";
 import { coverTime, routeSnowball, snowballCanStand, type Point } from "./geometry";
-import { SNOWBALL_CLOCK_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOW_HALF_WIDTH, SNOW_COVER } from "./spec";
+import {
+  SNOWBALL_CLOCK_TICKS, SNOWBALL_DODGE_CLEARANCE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
+  SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, snowballDodgePhase,
+} from "./spec";
 
 export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point) {
   const away = normalized(prop.x * F - target.x, prop.y * F - target.y);
@@ -19,10 +23,46 @@ export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point)
     length(q.x - ideal.x, q.y - ideal.y))[0];
 }
 
-export function snowballBot(s: State, p: Player): CommandFrame {
+export type SnowballCommand = CommandFrame & { waypoint?: Point };
+
+function evadeShot(s: State, p: Player, rank: number): SnowballCommand | undefined {
+  if (p.dashCooldown > 1 || p.staggerTicks || s.snowball!.athletes[p.id].invulnerableUntil > s.tick)
+    return;
+  for (const shot of s.snowball!.shots) {
+    if (shot.ownerId === p.id || shot.z !== SNOWBALL_STANDING_HEIGHT) continue;
+    const chance = (shot.sequence * 13 + Number(shot.ownerId.at(-1)) * 17 + rank * 7) % 11;
+    // React to some visible flights after a short delay, using the current
+    // trajectory against the bot's current position.
+    if (chance > 3 || s.tick - shot.spawnTick < 3 + rank % 4) continue;
+    const speed = length(shot.vx, shot.vy);
+    const sweepLimit = Math.floor((CIRCLE_LIMITS.displacement - 1) / speed);
+    const lookahead = Math.min(SNOWBALL_DODGE_CLEARANCE_TICKS - chance, shot.expiresTick - s.tick + 1, sweepLimit);
+    if (lookahead < 1 || (p.x - shot.x) * shot.vx + (p.y - shot.y) * shot.vy <= 0) continue;
+    const motion = { x: shot.vx * lookahead, y: shot.vy * lookahead };
+    const contact = circleSweepCircle({ ...shot, radius: SNOW_SHOT_RADIUS }, motion, { ...p, radius: SNOW_BODY_RADIUS });
+    if (contact === null || coverTime(shot, motion, shot.z) <= contact) continue;
+    const side = normalized(-shot.vy, shot.vx);
+    const dashDistance = RULES.dashSpeed * RULES.dashTicks / RULES.hz;
+    const preferred = chance % 2 ? 1 : -1;
+    for (const sign of [preferred, -preferred]) {
+      const moveX = side.x * sign, moveY = side.y * sign;
+      const travel = { x: Math.round(moveX * dashDistance), y: Math.round(moveY * dashDistance) };
+      if (Math.abs(p.x + travel.x) <= SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS &&
+        Math.abs(p.y + travel.y) <= SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS &&
+        coverTime(p, travel, 0, SNOW_BODY_RADIUS) === Infinity) {
+        return { aim: p.heading, moveX, moveY, dash: true };
+      }
+    }
+  }
+}
+
+export function snowballBot(s: State, p: Player): SnowballCommand {
   const snow = s.snowball!;
   const a = snow.athletes[p.id];
   const rank = snow.tieOrder.indexOf(p.id);
+  if (a.phase === "throw" || snowballDodgePhase(p)) return {};
+  const dodge = evadeShot(s, p, rank);
+  if (dodge) return dodge;
   let target = s.players.find((q) => q.id === a.targetId && snow.athletes[q.id].health);
   if (!target || s.tick >= a.retargetTick) {
     const candidates = s.players.filter((q) => q !== p && snow.athletes[q.id].health);
@@ -33,11 +73,12 @@ export function snowballBot(s: State, p: Player): CommandFrame {
     a.retargetTick = s.tick + 95 + rank * 7;
   }
   if (!target) return {};
-  if (a.phase === "gather" || a.phase === "throw") return {};
+  if (a.phase === "gather") return {};
   if (a.phase !== "charge" && a.primaryHeld) return { strikeReleased: true };
   const delta = { x: target.x - p.x, y: target.y - p.y };
   const distance = length(delta.x, delta.y);
-  const duckHeld = snow.athletes[target.id].ducking;
+  const counter = target.dashCooldown > RULES.dashReuse - 54 && (a.sequence + rank) % 3 === 0;
+  const duckHeld = distance <= 110 * F && (snow.athletes[target.id].ducking || counter);
   const height = duckHeld ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
   const open = coverTime(p, delta, height) === Infinity;
   const aim = aimHeading(delta.x, delta.y);
@@ -58,20 +99,21 @@ export function snowballBot(s: State, p: Player): CommandFrame {
     const goal = snowballHideGoal(nearest, target);
     if (!goal) return {};
     const waypoint = routeSnowball(p, goal);
-    const move = normalized(waypoint.x - p.x, waypoint.y - p.y);
-    return { moveX: move.x, moveY: move.y };
+    // Nearby targets can shift the shelter point each tick. Settle once close
+    // enough to the destination, while still reaching any intervening corner.
+    if (waypoint === goal && length(goal.x - p.x, goal.y - p.y) <= RULES.runSpeed / RULES.hz)
+      return {};
+    return { waypoint };
   }
   if (a.phase === "empty") {
     if (distance > 32 * F || !open || s.tick > a.actionStart + 60)
       return { strikePressed: true };
     const away = normalized(-delta.x, -delta.y);
-    return { moveX: away.x, moveY: away.y, dash: distance < 21 * F };
+    return { moveX: away.x, moveY: away.y };
   }
   // Close the distance in the final duel so repeated long-range exchanges
   // cannot keep both players retreating to the same refuges.
   if (open && distance < (duel ? 85 + rank * 4 : 132 + rank * 7) * F)
     return { aim, duckHeld, strikePressed: true, strikeHeld: true };
-  const waypoint = routeSnowball(p, target);
-  const move = normalized(waypoint.x - p.x, waypoint.y - p.y);
-  return { moveX: move.x, moveY: move.y };
+  return { waypoint: routeSnowball(p, { x: target.x, y: target.y }) };
 }

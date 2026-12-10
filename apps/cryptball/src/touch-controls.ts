@@ -56,6 +56,7 @@ export class CourtTouchControls {
   private previous?: { at: number; anchor: Point };
   private dashEligible = false;
   private edges: CommandFrame = {};
+  private dodgeMove?: Point;
   private edgeAim?: Point;
   private releaseAim?: Point;
   constructor(
@@ -175,6 +176,7 @@ export class CourtTouchControls {
         : { x: 0, y: 0 };
       if (this.dashEligible && n >= TOUCH.flick) {
         this.edges.dash = true;
+        if (this.context.primary) this.dodgeMove = this.move;
         this.dashEligible = false;
       }
     } else {
@@ -272,6 +274,7 @@ export class CourtTouchControls {
     this.aim = undefined;
     this.edgeAim = undefined;
     this.releaseAim = undefined;
+    this.dodgeMove = undefined;
     this.edges = wasShooting ? { cancel: true } : {};
   }
   disarmAction() {
@@ -281,6 +284,7 @@ export class CourtTouchControls {
     if (this.action) this.action.phase = "cancelled";
     this.aim = undefined;
     this.edgeAim = undefined;
+    this.dodgeMove = undefined;
     this.edges = {};
   }
   consume(now: number) {
@@ -289,7 +293,7 @@ export class CourtTouchControls {
       this.finishRelease();
     const result = {
       edges: this.edges,
-      move: this.move,
+      move: this.edges.dash ? this.dodgeMove ?? this.move : this.move,
       aim: this.edgeAim ?? this.aim,
       aiming:
         (!!this.action && this.action.phase !== "cancelled") || !!this.edgeAim,
@@ -299,6 +303,7 @@ export class CourtTouchControls {
     };
     this.edges = {};
     this.edgeAim = undefined;
+    this.dodgeMove = undefined;
     return result;
   }
   get visual() {
