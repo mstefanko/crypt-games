@@ -6,8 +6,9 @@ import { compileScore } from "@onepage/music-core/runtime";
 import { musicObservation, transitionSting, continuousMusic, type MusicObservation, type MusicStamp } from "./audio-music-policy";
 import { eventCue, specialCue, snowballEffectCue, EFFECT_MIX_GAIN, type AudioCue, type CueVoice } from "./audio-effects";
 import { isSnowballEffect, SnowballEffectMix, type SnowballEffectEvent } from "./snowball-effect-mix";
+import garageMittensUrl from "./assets/garage-mittens.wav?url";
 
-/** The app owns only its eight effect voices and music gain automation. The synth
+/** The app owns its eight effect voices, the Garage Mittens loop and music gain automation. The synth
  * remains the sole context/transport owner; M2Audio gates all unlock/mute/lifecycle.
  * Effects connect before the master/protection, never to the post-limiter tap.
  * The shared runtime has no persistent independent music-volume setter, so this
@@ -71,14 +72,22 @@ export class CourtMixer {
   private effects = .8;
   private duckUntil = 0;
   private boundContext: BaseAudioContext | null = null;
+  private garageMittensBuffer: Promise<AudioBuffer> | null = null;
+  private garageMittensLoad: AbortController | null = null;
+  private garageMittensRetry: ReturnType<typeof setTimeout> | undefined;
+  private garageMittensVoice: { source: AudioBufferSourceNode; trim: GainNode } | null = null;
   private readonly contextChanged = () => {
-    if (this.boundContext?.state !== "running") this.clearVoices();
+    if (this.boundContext?.state !== "running") {
+      this.clearVoices();
+      this.stopGarageMittens();
+    }
   };
   private bindGraph() {
     const context = this.synth.readMixTaps().preProtection?.context ?? null;
     if (context === this.boundContext) return;
     this.boundContext?.removeEventListener?.("statechange", this.contextChanged);
     this.clearVoices();
+    this.stopGarageMittens();
     this.boundContext = context;
     context?.addEventListener?.("statechange", this.contextChanged);
   }
@@ -88,21 +97,98 @@ export class CourtMixer {
   voice: CueVoice | null = null;
   constructor(private readonly synth = new AudioEngine()) {}
   get currentTime() { return this.synth.currentTime; }
-  get activeVoiceCount() { this.prune(); return this.synth.activeVoiceCount + this.voices.length; }
+  get activeVoiceCount() { this.prune(); return this.synth.activeVoiceCount + this.voices.length + Number(!!this.garageMittensVoice); }
   get isPlaying() { return this.synth.isPlaying; }
   async enable() { await this.synth.enable(); this.synth.prepareMixCaptureTaps(); this.bindGraph(); this.applyMusic(); }
+  private loadGarageMittens(context: BaseAudioContext) {
+    if (this.garageMittensBuffer) return this.garageMittensBuffer;
+    const load = new AbortController();
+    this.garageMittensLoad = load;
+    this.garageMittensBuffer = (async () => {
+      try {
+        const response = await fetch(garageMittensUrl, { signal: load.signal });
+        if (!response.ok) throw Error(`Garage Mittens download failed (${response.status})`);
+        const bytes = await response.arrayBuffer();
+        load.signal.throwIfAborted();
+        return await context.decodeAudioData(bytes);
+      } catch (error) {
+        this.garageMittensBuffer = null;
+        throw error;
+      } finally {
+        this.garageMittensLoad = null;
+      }
+    })();
+    return this.garageMittensBuffer;
+  }
+  private startGarageMittens(buffer: AudioBuffer, bus: GainNode) {
+    const context = bus.context;
+    const source = context.createBufferSource();
+    const trim = context.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    // The approved mix runs the recording at .075 with the music slider at .7.
+    trim.gain.value = .075 / .7;
+    const origin = this.synth.transportOrigin;
+    const when = Math.max(origin, context.currentTime);
+    source.start(when, (when - origin) % buffer.duration);
+    source.connect(trim);
+    trim.connect(bus);
+    this.garageMittensVoice = { source, trim };
+  }
+  private async joinGarageMittens(bus: GainNode, token: number, attempt = 0) {
+    const active = () => token === this.playGeneration && this.scene === 'snowball'
+      && this.synth.isPlaying && bus.context.state === 'running';
+    try {
+      const buffer = await this.loadGarageMittens(bus.context);
+      if (active()) this.startGarageMittens(buffer, bus);
+    } catch (error) {
+      if (!active()) return;
+      if (attempt < 2) {
+        this.garageMittensRetry = setTimeout(() => {
+          void this.joinGarageMittens(bus, token, attempt + 1);
+        }, attempt === 0 ? 1500 : 6000);
+      } else {
+        console.warn('Garage Mittens backing track unavailable', error);
+      }
+    }
+  }
+  private stopGarageMittens() {
+    clearTimeout(this.garageMittensRetry);
+    const voice = this.garageMittensVoice;
+    if (!voice) return;
+    this.garageMittensVoice = null;
+    voice.source.stop();
+    voice.source.disconnect();
+    voice.trim.disconnect();
+  }
   async play(_score: Score, options?: PlaybackOptions) {
     const token = ++this.playGeneration;
     this.starting = true;
     const score = this.score;
+    const garageMittens = this.scene === 'snowball';
     this.clearVoices();
-    await this.synth.play(score, { ...options, energy: 2 });
-    if (token !== this.playGeneration) return;
-    this.synth.prepareMixCaptureTaps(); this.bindGraph(); this.applyMusic();
-    this.setPressure(this.pressure, true);
-    this.starting = false;
-    const sting = this.pendingSting; this.pendingSting = null;
-    if (sting) this.sting(sting);
+    this.stopGarageMittens();
+    try {
+      await this.synth.play(score, { ...options, energy: 2 });
+      if (token !== this.playGeneration) return;
+      const taps = this.synth.prepareMixCaptureTaps();
+      this.bindGraph(); this.applyMusic();
+      this.setPressure(this.pressurePending?.target ?? this.pressure, true);
+      if (garageMittens && taps.music) void this.joinGarageMittens(taps.music, token);
+      const sting = this.pendingSting;
+      if (sting) this.sting(sting);
+    } catch (error) {
+      if (token === this.playGeneration) {
+        this.stopGarageMittens();
+        this.synth.stop();
+        throw error;
+      }
+    } finally {
+      if (token === this.playGeneration) {
+        this.starting = false;
+        this.pendingSting = null;
+      }
+    }
   }
   setEnergy(_energy: number) { /* All synchronized layers run; pressure uses track gain. */ }
   setVolumes(music: number, effects: number) {
@@ -135,7 +221,7 @@ export class CourtMixer {
       // A major cue may replace the oldest major cue, keeping the hard cap.
       this.voices.splice(victim < 0 ? 0 : victim, 1)[0]!.stop();
     }
-    if (this.synth.activeVoiceCount + this.voices.length >= 32) return null;
+    if (this.activeVoiceCount >= 32) return null;
     const descriptor = this.voice;
     const delay = descriptor?.delay ?? 0;
     const rendered = renderPerformanceVoice(destination.context, destination, patch, pitch,
@@ -146,9 +232,11 @@ export class CourtMixer {
     return () => { item.stop(); this.voices = this.voices.filter(v => v !== item); };
   }
   private clearVoices() { for (const v of this.voices) v.stop(); this.voices = []; }
-  stop() { this.playGeneration++; this.starting = false; this.pendingSting = null; if (this.pressurePending) this.pressure = this.pressurePending.target; this.pressurePending = null; this.clearVoices(); this.duckUntil = 0; this.synth.stop(); }
+  stop() { this.playGeneration++; this.starting = false; this.pendingSting = null; if (this.pressurePending) this.pressure = this.pressurePending.target; this.pressurePending = null; this.clearVoices(); this.stopGarageMittens(); this.duckUntil = 0; this.synth.stop(); }
   async dispose() {
-    this.clearVoices();
+    this.stop();
+    this.garageMittensLoad?.abort();
+    this.garageMittensBuffer = null;
     this.boundContext?.removeEventListener?.("statechange", this.contextChanged);
     this.boundContext = null;
     await this.synth.dispose();

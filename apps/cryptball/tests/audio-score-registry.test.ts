@@ -10,7 +10,7 @@ describe("native Crypt score registry", () => {
       expect(validateScore(score)).toEqual({ valid: true, errors: [] });
       expect(score.title).toBe(title);
       expect(score.bpm).toBe(bpm);
-      expect(score.lengthTicks).toBe((id === "menu" || id === "results" ? 16 : 32) * BAR_TICKS);
+      expect(score.lengthTicks).toBe((["menu", "results", "snowball"].includes(id) ? 16 : 32) * BAR_TICKS);
     }
     for (const kind of CRYPT_STING_KINDS) {
       const score = cryptSting(kind);
@@ -43,7 +43,7 @@ describe("native Crypt score registry", () => {
         if (track.minEnergy === 2 && id !== "menu" && id !== "results") {
           expect(pattern.notes.length).toBeGreaterThan(0);
           expect(Math.floor(pattern.notes[0]!.startTick / BAR_TICKS)).toBe(0);
-          expect(Math.floor(pattern.notes.at(-1)!.startTick / BAR_TICKS)).toBe(31);
+          expect(Math.floor(pattern.notes.at(-1)!.startTick / BAR_TICKS)).toBe(score.lengthTicks / BAR_TICKS - 1);
         }
       }
     }
@@ -68,14 +68,16 @@ describe("native Crypt score registry", () => {
     }
   });
 
-  it("leaves room around Snowball's brush rhythm and mallet phrases", () => {
+  it("loops Garage Mittens in G major and retains Snowball's duel tracks", () => {
     const score = cryptScore("snowball");
-    expect(score.loop).toEqual({ startTick: 0, endTick: score.lengthTicks });
-    const melody = score.patterns.filter(p => p.id === "winter-call" || p.id === "winter-answer");
-    const speakingBars = new Set(melody.flatMap(p => p.notes.map(n => Math.floor(n.startTick / BAR_TICKS))));
-    expect(speakingBars.size).toBeLessThan(32);
-    expect(melody.flatMap(p => p.notes).every(n => n.pitch <= 76)).toBe(true);
-    expect(score.patterns.find(p => p.id === "winter-brush")!.notes.length).toBeLessThan(2 * 32);
+    expect(score).toMatchObject({
+      title: "Garage Mittens",
+      bpm: 144,
+      meter: [4, 4],
+      scale: { root: 7, mode: "major" },
+      playback: "loop",
+      loop: { startTick: 0, endTick: 16 * BAR_TICKS },
+    });
     expect(score.tracks.filter(t => t.minEnergy === 2).map(t => t.id)).toEqual(["pressure-pulse", "pressure-drums"]);
   });
 

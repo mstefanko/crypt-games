@@ -1,9 +1,9 @@
 import { assertScore } from "@onepage/project";
 import type { Patch, Score } from "@onepage/game-runtime/audio";
-import { snowballScore } from "./audio-snowball-score";
+import { GARAGE_MITTENS_BPM, GARAGE_MITTENS_TITLE, snowballScore } from "./audio-snowball-score";
 
-/** Original Crypt Games audition scores. No borrowed melodies or samples.
- * Native score data only; beat positions use 480 PPQ. */
+/** Original Crypt Games scores. Beat positions use 480 PPQ.
+ * Snowball's native score accompanies the Garage Mittens recording. */
 export const CRYPT_SCORE_REGISTRY = [
   ['menu', 'Under the Floodlights', 96, 'menu'],
   ['cryptball', 'Iron Court', 128, 'breaks'],
@@ -12,7 +12,7 @@ export const CRYPT_SCORE_REGISTRY = [
   ['cryptcheck', 'Black Ice', 144, 'drive'],
   ['crypt-dodge', 'Bone Rattle', 136, 'ricochet'],
   ['crypt-guardian', 'The Last Gate', 112, 'boss'],
-  ['snowball', 'Tracks by Lanternlight', 108, 'winter'],
+  ['snowball', GARAGE_MITTENS_TITLE, GARAGE_MITTENS_BPM, 'garage'],
   ['results', 'Still Standing', 96, 'results'],
 ] as const;
 export type CryptScoreId = typeof CRYPT_SCORE_REGISTRY[number][0];
@@ -56,8 +56,8 @@ export function cryptScore(id: CryptScoreId): Score {
   const a = CRYPT_SCORE_REGISTRY.find(a=>a[0]===id);
   if(!a) throw Error('Unknown arrangement '+id);
   const [,title,bpm,style]=a;
-  if (style === 'winter') {
-    const score = snowballScore(title, bpm);
+  if (style === 'garage') {
+    const score = snowballScore();
     assertScore(score);
     return score;
   }

@@ -1,11 +1,38 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compileScore } from "@onepage/music-core/runtime";
 import { validateScore } from "@onepage/project";
 import { cryptballScore, cryptScore, CRYPT_SCORE_REGISTRY, BAR_TICKS } from "../src/audio-score";
 import { effectsAuditionScore, eventCue, specialCue } from "../src/audio-effects";
 import { createCryptballSession, createInitialState } from "../sim/session";
 
-const device = vi.hoisted(() => ({ time: 0, playing: false, renders: [] as { patch: string; pitch: number; gain: number; at: number; stop: ReturnType<typeof vi.fn> }[], starts: 0, scenes: [] as string[], stop: vi.fn(), energy: [] as number[], gain: vi.fn(), trackGain: vi.fn(), running: "running" }));
+const device = vi.hoisted(() => ({ time: 0, origin: 0, playing: false, renders: [] as { patch: string; pitch: number; gain: number; at: number; stop: ReturnType<typeof vi.fn> }[], starts: 0, scenes: [] as string[], stop: vi.fn(), energy: [] as number[], gain: vi.fn(), trackGain: vi.fn(), running: "running" }));
+const recording = vi.hoisted(() => {
+  const buffer = { duration: 16 * 240 / 144 };
+  const events = new EventTarget();
+  const context = {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
+    get state() { return device.running; },
+    get currentTime() { return device.time; },
+    decodeAudioData: vi.fn(async (_bytes: ArrayBuffer) => buffer),
+    createBufferSource: vi.fn(() => ({
+      buffer: null as typeof buffer | null,
+      loop: false,
+      start: vi.fn(),
+      stop: vi.fn(),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    })),
+    createGain: vi.fn(() => ({
+      gain: { value: 1 },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    })),
+  };
+  const music = { context, gain: { cancelScheduledValues() {}, setTargetAtTime: device.gain } };
+  return { buffer, context, music };
+});
 vi.mock("@onepage/music-web-audio", () => ({
   AudioEngine: class {
     get currentTime() { return device.time; }
@@ -13,11 +40,11 @@ vi.mock("@onepage/music-web-audio", () => ({
     get isPlaying() { return device.playing; }
     async enable() {}
     async play(score: { id: string }) { device.starts++; device.scenes.push(score.id); device.playing = true; }
-    get transportOrigin() { return 0; }
+    get transportOrigin() { return device.origin; }
     setTrackGain = device.trackGain;
     setEnergy(energy: number) { device.energy.push(energy); }
-    prepareMixCaptureTaps() {}
-    readMixTaps() { return { music: { context: { state: device.running }, gain: { cancelScheduledValues() {}, setTargetAtTime: device.gain } }, preProtection: { context: { state: device.running } } }; }
+    prepareMixCaptureTaps() { return this.readMixTaps(); }
+    readMixTaps() { return { music: recording.music, preProtection: { context: recording.context } }; }
     stop() { device.playing = false; device.stop(); }
     async dispose() { this.stop(); }
   },
@@ -33,9 +60,13 @@ async function running() {
   await audio.engine.unlock(); await audio.engine.resume();
   return audio;
 }
+const recordingBytes = new Uint8Array([82, 73, 70, 70]);
+const successfulResponse = () => new Response(recordingBytes);
+beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => successfulResponse())));
 afterEach(async () => {
   for (const audio of owned.splice(0)) await audio.engine.dispose();
-  device.time = 0; device.renders.length = 0; device.starts = 0; device.scenes.length = 0; device.playing = false; device.energy.length = 0; vi.clearAllMocks();
+  device.origin = 0; device.time = 0; device.renders.length = 0; device.starts = 0; device.scenes.length = 0; device.playing = false; device.energy.length = 0; vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("original crypt score", () => {
@@ -44,12 +75,17 @@ describe("original crypt score", () => {
     for (const [id] of CRYPT_SCORE_REGISTRY) {
       const score = cryptScore(id);
       expect(validateScore(score)).toEqual({ valid: true, errors: [] });
-      expect(score.lengthTicks).toBe(BAR_TICKS * (id === 'menu' || id === 'results' ? 16 : 32));
       if (id === 'menu' || id === 'results') continue;
       const normal = compileScore(score, { energy: 1 }), full = compileScore(score, { energy: 2 });
       expect(full.length).toBeGreaterThan(normal.length);
       expect(full.filter(n => !n.trackId.startsWith('pressure-'))).toEqual(normal);
-      for (let bar = 0; bar < 32; bar++) expect(normal.some(n => n.startTick >= bar * BAR_TICKS && n.startTick < (bar + 1) * BAR_TICKS)).toBe(true);
+      if (id === 'snowball') {
+        expect(normal).toHaveLength(0);
+      } else {
+        for (let start = 0; start < score.lengthTicks; start += BAR_TICKS) {
+          expect(normal.some(n => n.startTick >= start && n.startTick < start + BAR_TICKS)).toBe(true);
+        }
+      }
     }
   });
   it("exports the exact special descriptors in a valid, bounded listening reel", () => {
@@ -173,7 +209,117 @@ describe('confirmed adaptive score', () => {
     audio.observeMusic({ ...state, overtime: false }, stamp(20, 0), 0);
     expect(device.trackGain).toHaveBeenLastCalledWith('pressure-drums', 1);
   });
-  it('selects Snowball and layers final-duel pressure without restarting its loop', async () => {
+  it.each(['snowball', 'snowball-teams'] as const)('loops Garage Mittens on the music bus in %s', async sportId => {
+    const audio = await running();
+    const state = createCryptballSession({ sportId }).observe();
+    state.phase = 'play';
+    audio.observeMusic(state, stamp(1), 0);
+    await audio.engine.resume();
+    expect(device.scenes.at(-1)).toBe(cryptScore('snowball').id);
+    await vi.waitFor(() => expect(recording.context.createBufferSource).toHaveBeenCalledOnce());
+    expect(recording.context.decodeAudioData).toHaveBeenCalledWith(recordingBytes.buffer);
+    expect(recording.context.createBufferSource).toHaveBeenCalledTimes(1);
+    const source = recording.context.createBufferSource.mock.results[0]!.value;
+    const lane = recording.context.createGain.mock.results[0]!.value;
+    expect(source.buffer).toBe(recording.buffer);
+    expect(source.loop).toBe(true);
+    expect(source.connect).toHaveBeenCalledWith(lane);
+    expect(lane.gain.value * .7).toBeCloseTo(.075);
+    expect(lane.connect).toHaveBeenCalledWith(recording.music);
+    expect(source.start).toHaveBeenCalledTimes(1);
+
+    audio.volumes(0, .8);
+    expect(device.gain).toHaveBeenLastCalledWith(0, 0, .018);
+    expect(source.stop).not.toHaveBeenCalled();
+    audio.titleCue();
+    await audio.engine.resume();
+    expect(source.stop).toHaveBeenCalledTimes(1);
+    expect(source.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays stings immediately and joins a delayed download in the current loop', async () => {
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const mixer = new CourtMixer();
+    try {
+      device.origin = 5;
+      mixer.selectScene('snowball');
+      await mixer.play(cryptScore('snowball'));
+      mixer.cueSting('start');
+      expect(device.renders.length).toBeGreaterThan(0);
+      expect(recording.context.createBufferSource).not.toHaveBeenCalled();
+      device.time = 5 + recording.buffer.duration + 2;
+      finish(successfulResponse());
+      await vi.waitFor(() => expect(recording.context.createBufferSource).toHaveBeenCalledOnce());
+      const source = recording.context.createBufferSource.mock.results[0]!.value;
+      expect(source.start.mock.calls[0]![0]).toBe(device.time);
+      expect(source.start.mock.calls[0]![1]).toBeCloseTo(2);
+    } finally {
+      await mixer.dispose();
+    }
+  });
+
+  it('stops the backing on context suspension and reuses it after resume', async () => {
+    const audio = await running();
+    audio.observeMusic(createCryptballSession({ sportId: 'snowball' }).observe(), stamp(1), 0);
+    await vi.waitFor(() => expect(recording.context.createBufferSource).toHaveBeenCalledOnce());
+    const source = recording.context.createBufferSource.mock.results[0]!.value;
+    device.running = 'suspended';
+    device.playing = false; // AudioEngine stops its transport on context suspension.
+    recording.context.dispatchEvent(new Event('statechange'));
+    expect(source.stop).toHaveBeenCalledOnce();
+    device.running = 'running';
+    await audio.engine.resume();
+    await vi.waitFor(() => expect(recording.context.createBufferSource).toHaveBeenCalledTimes(2));
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('discards a recording load that completes after leaving Snowball', async () => {
+    let resolveResponse!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => { resolveResponse = resolve; });
+    vi.mocked(fetch).mockReturnValue(response);
+    const mixer = new CourtMixer();
+    mixer.selectScene('snowball');
+    const pending = mixer.play(cryptScore('snowball'), { loop: true });
+    try {
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      mixer.stop();
+      mixer.selectScene('menu');
+      await mixer.play(cryptScore('menu'), { loop: true });
+      resolveResponse(successfulResponse());
+      await pending;
+      await vi.waitFor(() => expect(recording.context.decodeAudioData).toHaveBeenCalledOnce());
+      expect(device.scenes.at(-1)).toBe(cryptScore('menu').id);
+      expect(recording.context.createBufferSource).not.toHaveBeenCalled();
+    } finally {
+      resolveResponse(successfulResponse());
+      await mixer.dispose();
+    }
+  });
+
+  it('leaves effects usable and retries Garage Mittens after a failed download', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const onError = vi.fn();
+    const mixer = new CourtMixer();
+    const audio = new CryptballAudio(onError, mixer);
+    owned.push(audio);
+    await audio.engine.unlock();
+    const state = createCryptballSession({ sportId: 'snowball' }).observe();
+    state.phase = 'play';
+    audio.observeMusic(state, stamp(1), 0);
+    await audio.engine.resume();
+    const starts = device.starts;
+    expect(device.playing).toBe(true);
+    expect(recording.context.createBufferSource).not.toHaveBeenCalled();
+    expect(mixer.tryPreviewNote(cryptScore('cryptball').patches[0]!, 60)).not.toBeNull();
+    await vi.waitFor(() => expect(recording.context.createBufferSource).toHaveBeenCalledOnce(), { timeout: 4000 });
+    expect(device.starts).toBe(starts);
+    expect(onError).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(recording.context.createBufferSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('layers Snowball final-duel pressure without restarting Garage Mittens', async () => {
     const audio = await running();
     const state = createCryptballSession({ sportId: 'snowball' }).observe();
     state.phase = 'play';
@@ -181,6 +327,7 @@ describe('confirmed adaptive score', () => {
     audio.observeMusic(state, stamp(1), 0);
     await audio.engine.resume();
     expect(device.scenes.at(-1)).toBe(cryptScore('snowball').id);
+    await vi.waitFor(() => expect(recording.context.createBufferSource).toHaveBeenCalledOnce());
     const starts = device.starts;
     const survivors = state.snowball!.activeIds;
     expect(survivors.length).toBeGreaterThan(2);
@@ -194,6 +341,7 @@ describe('confirmed adaptive score', () => {
     expect(device.trackGain).toHaveBeenCalledWith('pressure-pulse', 1, bar, bar);
     expect(device.trackGain).toHaveBeenCalledWith('pressure-drums', 1, bar, bar);
     expect(device.starts).toBe(starts);
+    expect(recording.context.createBufferSource).toHaveBeenCalledTimes(1);
     expect(device.renders).toHaveLength(0);
   });
   it('uses next-bar fades, replaces unstarted requests and holds audible pressure for two bars', async () => {

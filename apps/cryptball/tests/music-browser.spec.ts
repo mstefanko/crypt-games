@@ -55,6 +55,35 @@ test('real audio track buses ramp pressure, retain transport, and preserve indep
   expect(report.unchanged).toBe(true); expect(report.effectBlocked).toBe(true); expect(report.errors).toEqual([]);
 });
 
+test('plays the Garage Mittens recording before Snowball pressure activates', async ({ page }) => {
+  await harness(page);
+  const recording = page.waitForResponse(response => response.url().includes('garage-mittens') && response.ok());
+  await page.evaluate(async () => {
+    const t = (window as any).musicTest;
+    const state = t.createCryptballSession({ sportId: 'snowball' }).observe();
+    state.phase = 'play';
+    state.snowball.clock = 3600;
+    t.audio.observeMusic(state, { matchId: 'browser', epoch: 1, generation: 0, snapshotSeq: 1 }, 0);
+    await t.audio.engine.resume();
+    const music = t.synth.readMixTaps().music as GainNode;
+    const analyser = music.context.createAnalyser();
+    music.connect(analyser);
+    t.analyser = analyser;
+  });
+  expect((await (await recording).body()).subarray(0, 4).toString()).toBe('RIFF');
+  await expect.poll(() => page.evaluate(() => {
+    const { analyser } = (window as any).musicTest as { analyser: AnalyserNode };
+    const samples = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
+    return samples.some(sample => Math.abs(sample) > .001);
+  })).toBe(true);
+  await page.evaluate(async () => {
+    const t = (window as any).musicTest;
+    if (t.errors.length) throw new Error(t.errors.join(', '));
+    await t.audio.engine.dispose();
+  });
+});
+
 test('two real clients select confirmed sport and retain identity through suspended input and reconnect', async ({ browser }) => {
   const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
   try {
