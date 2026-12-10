@@ -1631,11 +1631,12 @@ it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated s
   expect(client.openingTicksRemaining).toBe(0);
   client.step({ strikeHeld: true, moveX: 1 });
   client.step({ strikeReleased: true, duckHeld: true, moveX: 1 });
-  client.step({ duckHeld: true });
+  client.step({ duckHeld: true, moveX: 1 });
   expect(fake.sent.filter(([type]) => type === "input")).toHaveLength(0);
   // Authority is two ticks behind the client's estimate when input resumes.
   for (let tick = 0; tick < 3; tick++) authority.advance();
-  client.step({});
+  // A held movement key can carry through kickoff as soon as the action is released.
+  client.step({ moveX: 1 });
   now += TICK_MS;
   client.step(heldThrow);
   now += TICK_MS;

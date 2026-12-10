@@ -115,10 +115,7 @@ export function clearSnowTeamInput(s: State, p: Player) {
   a.primaryHeld = false;
   p.charging = false;
   p.chargeTicks = 0;
-  if (s.dodge!.humanOnly) {
-    p.vx = p.vy = p.rx = p.ry = 0;
-    delete p.chargeOrigin;
-  }
+  if (s.dodge!.humanOnly) delete p.chargeOrigin;
 }
 
 function occupied(s: Pick<State, "dodge">, id: string) {

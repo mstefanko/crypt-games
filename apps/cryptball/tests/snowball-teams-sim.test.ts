@@ -108,6 +108,24 @@ describe("online human Snowball teams", () => {
     expect(session.capture().state.dodge!.humanOnly).toBe(true);
   });
 
+  it("retains movement remainders on action cancel and clears them on seat removal", () => {
+    const roster = ["player-1", "player-3", "player-5", "player-7"];
+    const { session } = humanMatch(roster);
+    advance(session, DODGE.countdown);
+    const id = roster[0];
+    session.stepParticipants({ [id]: { moveY: 1 } });
+    const moving = session.capture();
+    const reference = humanMatch(roster).session;
+    reference.restore(moving);
+    reference.stepParticipants({});
+    session.stepParticipants({ [id]: { cancel: true } });
+    const pose = (s: typeof session) => s.observe().players.find(p => p.id === id)!;
+    const { x, y, vy, ry } = pose(reference);
+    expect(pose(session)).toMatchObject({ x, y, vy, ry });
+    session.setParticipants([]);
+    expect(pose(session)).toMatchObject({ vx: 0, vy: 0, rx: 0, ry: 0 });
+  });
+
   it("clears held input, takes hits while idle, and rejoins the same athlete", () => {
     const { session } = humanMatch(["player-1", "player-3", "player-5", "player-7"]);
     const id = "player-5";

@@ -498,7 +498,10 @@ export function createCryptballSession(
         for (const player of state.players) {
           const previous = state.controllers.find((c) => c.playerId === player.id && c.active)?.id;
           const incoming = participants.find((c) => c.playerId === player.id && c.active !== false)?.id;
-          if (previous !== incoming) clear(state, player);
+          if (previous !== incoming) {
+            clear(state, player);
+            if (previous && state.dodge?.humanOnly) player.vx = player.vy = player.rx = player.ry = 0;
+          }
         }
       }
       state.controllers = participants.map((p) => ({
@@ -533,6 +536,7 @@ export function createCryptballSession(
           clearSnowballInput(state, p);
         } else if (state.sportId === "snowball-teams") {
           clearSnowTeamInput(state, p);
+          if (!active && state.dodge!.humanOnly) p.vx = p.vy = p.rx = p.ry = 0;
         } else {
           if (state.sportId !== "cryptcheck" || p.slideTicks)
             p.slideRecovery = state.sportId === "cryptcheck" ? 12 : 15;
