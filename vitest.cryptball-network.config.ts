@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 export default defineConfig({
+  resolve: { alias: { "@onepage/cryptball/sim": new URL("./apps/cryptball/sim/session.ts", import.meta.url).pathname, "@onepage/cryptball/protocol": new URL("./apps/cryptball/protocol.ts", import.meta.url).pathname } },
   test: {
     include: [
       "apps/cryptball/tests/online*.test.ts",
