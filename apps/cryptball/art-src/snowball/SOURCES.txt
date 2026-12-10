@@ -14,4 +14,4 @@ The three woodland-* sprites were generated for the yard sidelines using OpenAI 
 
 The cowboy-poses, pilot-poses, gentleman-poses, witch-poses and captain-poses sheets were generated for Crypt Games with OpenAI ImageGen. Each transparent sheet contains twelve poses in E, SE, S, NE and N facings. The Snowball importer reflects three facings, resizes the poses and recolors their teal uniform material. Selection and victory portraits share the exported SE idle pose.
 
-The Crypt Witch and Pirate Captain poses were cropped by cell, centered in a transparent grid and checked for uniform mask spill.
+The Snow Pilot redraw uses the Lantern Keeper as its proportion reference. The other four costume sheets use the redrawn Pilot for body proportions and action layout. All five sheets were cropped by pose and centered in transparent grids before packing.

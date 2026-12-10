@@ -73,57 +73,23 @@ throw_sockets = {
         6: [(.96, .44), (.94, .45), (.83, .52), (.93, .40), (.93, .41)],
     },
 }
-# Fit the new character silhouettes to the existing athlete scale, including
-# the hats in standing poses and preserving the lower profile of prone poses.
-wardrobe_heights = {
-    "cowboy": (43, 42, 42, 33, 39, 43, 43, 26, 32, 42, 39, 40),
-    "pilot": (42, 40, 40, 34, 35, 40, 41, 24, 29, 37, 32, 36),
-    "gentleman": (44, 43, 42, 34, 39, 42, 42, 24, 34, 43, 37, 41),
-    "witch": (44, 43, 43, 36, 40, 44, 43, 26, 35, 43, 41, 42),
-    "captain": (44, 43, 43, 36, 40, 44, 43, 26, 35, 43, 41, 42),
-}
-# Centers of the visible mittens in the trimmed key poses. The animations
-# with two mittens use the forward one, or the midpoint for a two-handed hold.
-# Use the near silhouette edge where the rear view conceals a mitten.
+wardrobe_skins = ("cowboy", "pilot", "gentleman", "witch", "captain")
+# The five costume sheets share the Pilot's build and action layout.
+wardrobe_heights = (44, 42, 42, 30, 35, 44, 43, 23, 32, 43, 38, 44)
+# Mitten positions in the trimmed E, SE, S, NE and N source poses.
 wardrobe_sockets = {
-    "cowboy": {
-        5: [(.19, .49), (.20, .43), (.18, .48), (.17, .51), (.19, .50)],
-        6: [(.91, .49), (.90, .52), (.85, .56), (.88, .52), (.88, .56)],
-        8: [(.55, .62), (.57, .78), (.52, .82), (.87, .61), (.86, .68)],
-        11: [(.72, .66), (.69, .70), (.50, .77), (.86, .57), (.87, .62)],
-    },
-    "pilot": {
-        5: [(.15, .42), (.17, .38), (.16, .38), (.87, .39), (.88, .40)],
-        6: [(.89, .53), (.87, .51), (.21, .62), (.85, .47), (.88, .49)],
-        8: [(.31, .73), (.31, .76), (.84, .76), (.86, .57), (.89, .72)],
-        11: [(.82, .57), (.78, .64), (.52, .65), (.87, .57), (.89, .67)],
-    },
-    "gentleman": {
-        5: [(.12, .49), (.16, .41), (.16, .39), (.87, .33), (.86, .33)],
-        6: [(.90, .55), (.90, .55), (.15, .65), (.87, .46), (.87, .46)],
-        8: [(.81, .67), (.56, .75), (.51, .79), (.89, .57), (.89, .67)],
-        11: [(.74, .66), (.66, .69), (.52, .67), (.80, .64), (.85, .62)],
-    },
-    "witch": {
-        5: [(.17, .60), (.13, .56), (.12, .56), (.07, .44), (.10, .60)],
-        6: [(.88, .59), (.85, .58), (.85, .59), (.88, .51), (.82, .60)],
-        8: [(.58, .70), (.66, .74), (.50, .77), (.84, .68), (.82, .71)],
-        11: [(.68, .72), (.65, .72), (.52, .73), (.78, .68), (.82, .69)],
-    },
-    "captain": {
-        5: [(.12, .49), (.14, .48), (.14, .53), (.07, .50), (.09, .46)],
-        6: [(.88, .56), (.88, .52), (.85, .57), (.89, .52), (.87, .54)],
-        8: [(.57, .65), (.66, .73), (.50, .75), (.87, .51), (.86, .68)],
-        11: [(.72, .63), (.69, .66), (.51, .71), (.82, .63), (.85, .65)],
-    },
+    5: [(.23, .30), (.18, .29), (.16, .29), (.87, .29), (.87, .28)],
+    6: [(.92, .40), (.92, .40), (.85, .40), (.92, .35), (.91, .37)],
+    8: [(.79, .69), (.68, .69), (.50, .75), (.88, .70), (.90, .67)],
+    11: [(.82, .54), (.79, .54), (.50, .56), (.84, .55), (.88, .56)],
 }
 legacy_skins = ("keeper", "groundskeeper", "knight")
-for skin_index, skin in enumerate((*legacy_skins, *wardrobe_heights)):
-    if skin in wardrobe_heights:
+for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
+    if skin in wardrobe_skins:
         skin_assets = wardrobe_assets
         poses = sheet_cells(f"{skin}-poses.png", 5, 12)
-        heights = wardrobe_heights[skin]
-        sockets = wardrobe_sockets[skin]
+        heights = wardrobe_heights
+        sockets = wardrobe_sockets
     else:
         skin_assets = assets
         cells = sheet_cells(f"{skin}-actions.png", 4, 8)
@@ -134,7 +100,7 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_heights)):
         flipped = direction in ("SW", "W", "NW")
         for row, height in enumerate(heights):
             source_col = 4 if col is None else col
-            if skin in wardrobe_heights:
+            if skin in wardrobe_skins:
                 pose = poses[row * 5 + source_col]
             elif row >= 8:
                 pose = defense[(row - 8) * 5 + source_col]
