@@ -66,12 +66,13 @@ describe("full regulation multiplayer authority", () => {
               const held = d.balls.some(ball => ball.mode.holderId === athlete.id);
               const distance = Math.hypot(opponent.x - athlete.x, opponent.y - athlete.y);
               const inRange = distance < 105 * FIXED && !snowTeamBallLine(athlete, opponent, 12 * FIXED);
-              const waypoint = inRange ? athlete : routeSnowball(athlete, opponent);
+              const waypoint = !held || inRange ? athlete : routeSnowball(athlete, opponent);
               const charge = 8 + i * 2;
               dodgeCommand = {
                 moveX: Math.sign(waypoint.x - athlete.x),
                 moveY: Math.sign(waypoint.y - athlete.y),
                 aim: aimHeading(opponent.x - athlete.x, opponent.y - athlete.y),
+                pack: !held && !d.athletes[athlete.id].packUntil,
                 strikePressed: held && inRange && !athlete.charging && !d.athletes[athlete.id].pendingThrow,
                 strikeHeld: held && inRange && athlete.chargeTicks < charge,
                 strikeReleased: athlete.charging && athlete.chargeTicks >= charge,

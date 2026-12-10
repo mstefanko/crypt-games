@@ -37,6 +37,25 @@ describe("court touch pointer roles", () => {
     });
     expect(c.consume(90)).toMatchObject({ edges: {}, move: { x: 0, y: 0 } });
   });
+  it("packs on touch down in Snowball Teams and lets a new flick dive immediately", () => {
+    const state = createCryptballSession({ sportId: "snowball-teams" }).observe();
+    const c = new CourtTouchControls(intent => resolveCourtAction(state, intent).press);
+    c.setContext({ primary: true, primaryFlick: true, catch: false, revive: false });
+    c.down(10, 400, 100, 0, undefined, "action");
+    expect(c.consume(10)).toMatchObject({ edges: { strikePressed: true }, strikeHeld: true });
+    expect(c.consume(500)).toMatchObject({ edges: {}, strikeHeld: true });
+    c.up(10, 400, 100, 510);
+    expect(c.consume(520)).toMatchObject({ edges: { strikeReleased: true }, strikeHeld: false });
+
+    c.down(11, 400, 100, 530, undefined, "action");
+    expect(c.consume(540).edges).toEqual({ strikePressed: true });
+    c.up(11, 400, 140, 550);
+    expect(c.consume(560)).toMatchObject({
+      edges: { slide: true },
+      aim: { x: 0, y: 40 },
+      strikeHeld: false,
+    });
+  });
   it("owns movement by ID, excludes extra contacts and passes once only after a short second tap", () => {
     const c = setup();
     c.down(20, 400, 100, 20);

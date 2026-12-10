@@ -79,23 +79,29 @@ describe("shared court action policy", () => {
     s.ball.z++;
     expect(resolveCourtAction(s, "contextual").press).toEqual({});
   });
+  it("keeps the Snowball Teams primary press distinct from the secondary quick throw", () => {
+    const s = stateFor("snowball-teams");
+    const ball = s.dodge!.balls.find(ball => ball.mode.holderId === s.controlledId)!;
+    expect(resolveCourtAction(s, "primary").press).toEqual({ strikePressed: true });
+    expect(resolveCourtAction(s, "contextual").press).toEqual({ strikePressed: true, strikeReleased: true });
+    ball.mode.state = "dead-loose";
+    ball.mode.holderId = null;
+    expect(resolveCourtAction(s, "primary").press).toEqual({ strikePressed: true });
+    expect(resolveCourtAction(s, "contextual").press).toEqual({});
+    expect(resolveCourtAction(s, "commit").press).toEqual({ slide: true });
+  });
+
   it("catches immediately empty-handed in dodge and escapes empty-handed in guardian", () => {
-    for (const sport of ["crypt-dodge", "snowball-teams"] as const) {
-      const d = stateFor(sport);
-      for (const b of d.dodge!.balls) {
-        b.mode.holderId = null;
-        b.mode.state = "dead-loose";
-      }
-      expect(resolveCourtAction(d, "contextual").press).toEqual({
-        strikePressed: true,
-      });
-      d.dodge!.balls[1]!.mode.holderId = d.controlledId;
-      d.dodge!.balls[1]!.mode.state = "held";
-      expect(resolveCourtAction(d, "contextual").press).toEqual(
-        sport === "snowball-teams" ? { strikePressed: true, strikeReleased: true } : { pass: true },
-      );
-      expect(resolveCourtAction(d, "commit").press).toEqual({ slide: true });
+    const d = stateFor("crypt-dodge");
+    for (const b of d.dodge!.balls) {
+      b.mode.holderId = null;
+      b.mode.state = "dead-loose";
     }
+    expect(resolveCourtAction(d, "contextual").press).toEqual({ strikePressed: true });
+    d.dodge!.balls[1]!.mode.holderId = d.controlledId;
+    d.dodge!.balls[1]!.mode.state = "held";
+    expect(resolveCourtAction(d, "contextual").press).toEqual({ pass: true });
+    expect(resolveCourtAction(d, "commit").press).toEqual({ slide: true });
     const g = stateFor("crypt-guardian");
     for (const b of g.guardian!.orbs) b.possessionId = null;
     expect(resolveCourtAction(g, "contextual").press).toEqual({ slide: true });

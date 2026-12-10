@@ -27,7 +27,7 @@ export const COURT_ACTIONS: Record<
 };
 export function resolveCourtAction(
   state: Observation,
-  intent: "contextual" | "commit",
+  intent: "contextual" | "commit" | "primary",
 ): CourtAction {
   const policy = COURT_ACTIONS[state.sportId];
   if (intent === "commit") return edge(policy.commit);
@@ -39,9 +39,11 @@ export function resolveCourtAction(
     case "snowball-teams": {
       if (!state.dodge?.athletes[p.id]?.lives) return edge({});
       const held = state.dodge.balls.some(
-        (b) => b.mode.state === "held" && b.mode.holderId === p.id,
+        (b) => !b.retired && b.mode.state === "held" && b.mode.holderId === p.id,
       );
-      return edge(held ? { strikePressed: true, strikeReleased: true } : { strikePressed: true });
+      return edge(intent === "primary"
+        ? { strikePressed: true }
+        : held ? { strikePressed: true, strikeReleased: true } : {});
     }
     case "crypt-dodge":
       return edge(

@@ -69,6 +69,22 @@ describe("Snowball free-for-all", () => {
     expect(athlete.phase).toBe("empty");
   });
 
+  it("discards the pack when a snowball hits on the completion tick", () => {
+    const { s, tick, snow, a, b } = fixture();
+    a.x = -180 * F;
+    a.y = -65 * F;
+    const athlete = snow.athletes[a.id];
+    athlete.phase = "empty";
+    tick({ [a.id]: { pack: true } });
+    for (let i = 1; i < SNOWBALL_GATHER_TICKS; i++) tick();
+    expect(athlete.phase).toBe("gather");
+    fire(s, b.id, -192, -65, SNOWBALL_STANDING_HEIGHT);
+    tick();
+    expect(athlete).toMatchObject({ health: 2, phase: "empty" });
+    for (let i = 0; i < SNOWBALL_GATHER_TICKS; i++) tick();
+    expect(athlete.phase).toBe("empty");
+  });
+
   it("packs again while the first volley remains airborne", () => {
     const { tick, snow, a } = fixture();
     a.x = -180 * F;

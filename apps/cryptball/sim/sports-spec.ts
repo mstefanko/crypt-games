@@ -62,7 +62,7 @@ export const SPORTS: Readonly<Record<SportId, SportDescriptor>> = Object.freeze(
       rules: [
         "Two to eight contestants, three hits each, one winner",
         "Duck behind low cover to block incoming throws",
-        "Stand still for half a second to pack one snowball",
+        "Stand still and tap the action to pack one snowball",
         "Dodge across high throws, then give the dodge ring time to refill",
         "Throw while ducking to hit a dodger at close range",
         "At time, health breaks ties before hits and kickoff order",
@@ -79,18 +79,18 @@ export const SPORTS: Readonly<Record<SportId, SportDescriptor>> = Object.freeze(
     "snowball-teams": {
       id: "snowball-teams",
       label: "Snowball Fight · 4v4",
-      description: "Four per team, three lives per athlete and an automatic snowball supply.",
+      description: "Four per team and three lives per athlete in a snowy cabin yard.",
       rules: [
         "Cross the yard freely and use obstacles for cover",
-        "Start each round packed. A fresh snowball packs automatically after each throw, even on the move",
-        "Press to catch when empty-handed; hold and release to charge a throw",
-        "Catch an enemy throw, then throw within five seconds for an uncatchable fire return",
+        "Start each round packed. Stand still and tap the action to pack another snowball",
+        "Tap to throw or hold and release for a faster throw",
+        "Dive away from incoming throws",
       ],
       controls: {
-        strike: "Catch / throw",
+        strike: "Pack / throw",
         pass: "",
         dash: "Dash",
-        slide: "Diving catch",
+        slide: "Dive",
       },
       scoring: "90-second rounds; first to two round wins",
     },

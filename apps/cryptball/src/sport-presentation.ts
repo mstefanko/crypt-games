@@ -16,8 +16,6 @@ export const SPORT_ART_PROFILES = {
 const WINTER_DODGE_CLIPS: Record<string, string> = {
   dive: "dodge-low",
   "dive-recover": "dodge-recover",
-  "catch-ready": "gather",
-  "catch-contact": "carry",
   "pass-release": "throw-release",
 };
 

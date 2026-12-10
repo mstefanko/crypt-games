@@ -606,6 +606,8 @@ describe("Snowball teams", () => {
     expect(snapshot.checkpoint.state.dodge).toBeTruthy();
     const input = packet(match, "a");
     expect(validateInput({ ...input, command: { slide: true } }, "snowball-teams")).toBeTruthy();
+    expect(validateInput({ ...input, command: { pack: true } }, "snowball-teams")).toBeTruthy();
+    expect(validateInput({ ...input, command: { pack: 1 } }, "snowball-teams")).toBeNull();
     expect(validateInput({ ...input, command: { pass: true, slide: true } }, "snowball-teams")).toBeNull();
     expect(validateInput({ ...input, command: { duckHeld: true } }, "snowball-teams")).toBeNull();
     expect(validateInput({ ...input, command: { switch: true } }, "snowball-teams")).toBeNull();
@@ -632,7 +634,7 @@ describe("Snowball teams", () => {
     expect(match.peers.get("watcher")).toMatchObject({ team: 1, playerId: "player-5", skin: "captain", avatarColor: DEFAULT_TEAM_IDS[1] });
   });
 
-  it("reconnects an eight-player court while throws fly and personal supplies refill", () => {
+  it("reconnects an eight-player court while throws fly and personal supplies pack", () => {
     const match = new MatchAuthority("winter", false, "snowball-teams");
     const ids = Array.from({ length: 8 }, (_, i) => `p${i}`);
     for (const id of ids) {
@@ -655,16 +657,23 @@ describe("Snowball teams", () => {
       const tick = match.session.getTick() + 1;
       expect(match.receive(id, { ...packet(match, id, seq, tick), command: { aim, strikePressed: true, strikeHeld: true } })).toBe(true);
       expect(match.receive(id, { ...packet(match, id, seq + 1, tick + 1), command: { aim, strikeReleased: true } })).toBe(true);
-      expect(match.receive(id, { ...packet(match, id, seq + 2, tick + 4), command: { aim } })).toBe(true);
+      const pack = id === ids[0] ? { pack: true } : id === ids[7] ? { strikePressed: true } : {};
+      expect(match.receive(id, {
+        ...packet(match, id, seq + 2, tick + DODGE.throwTell + 2),
+        command: { aim, ...pack },
+      })).toBe(true);
     }
-    for (let i = 0; i < DODGE.throwTell + 2; i++) match.advance();
+    for (let i = 0; i < DODGE.throwTell + 3; i++) match.advance();
     const before = match.session.capture().state.dodge!;
     expect(before.balls).toHaveLength(8);
     expect(before.balls.map(b => b.mode.state)).toEqual(Array(8).fill("hostile-flight"));
-    expect(Object.values(before.athletes).every(a => a.refillAt! > match.session.getTick())).toBe(true);
-
+    const packingId = match.peers.get(ids[0])!.playerId;
     const returning = match.peers.get(ids[7])!;
     const playerId = returning.playerId;
+    expect(before.athletes[packingId].packUntil).toBeGreaterThan(match.session.getTick());
+    expect(before.athletes[playerId].packUntil).toBe(before.athletes[packingId].packUntil);
+    expect(Object.entries(before.athletes).filter(([id]) => id !== packingId && id !== playerId)
+      .every(([, a]) => a.packUntil === 0)).toBe(true);
     const generation = returning.generation;
     match.drop(returning.id);
     expect(match.reconnect(returning.id)).toMatchObject({ playerId, generation: generation + 1 });
@@ -675,7 +684,8 @@ describe("Snowball teams", () => {
     const decoded = decodeSnapshot(bytes);
     expect(decoded).toEqual(snapshot);
     expect(decoded.checkpoint.state.dodge!.balls).toEqual(before.balls);
-    expect(decoded.checkpoint.state.dodge!.athletes[playerId].refillAt).toBe(before.athletes[playerId].refillAt);
+    expect(decoded.checkpoint.state.dodge!.athletes[packingId].packUntil).toBe(before.athletes[packingId].packUntil);
+    expect(decoded.checkpoint.state.dodge!.athletes[playerId].packUntil).toBe(0);
     const resumed = createCryptballSession({ sportId: "snowball-teams" });
     resumed.restore(decoded.checkpoint);
     expect(resumed.capture()).toEqual(snapshot.checkpoint);

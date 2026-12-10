@@ -28,11 +28,11 @@ import { ballVisual, isBallContact, volleyContactKind } from "./ball-presentatio
 import { predictVolleyLanding } from "../sim/session";
 import { bladeAnchor } from "../sim/modes/cryptcheck/control";
 import type { SportId } from "./contract";
-import { guardianPose, isNewMode, guardianDeflectionCues, maulApproachLift } from "./new-mode-presentation";
+import { guardianPose, isNewMode, guardianDeflectionCues, maulApproachLift, teamPackProgress } from "./new-mode-presentation";
 import { guardianIsGuarding } from "../sim/modes/crypt-guardian/boss";
 import { guardianPassTarget } from "../sim/modes/crypt-guardian/ball";
 import { passReceiver, type DodgeBall } from "../sim/modes/crypt-dodge";
-import { DODGE, SNOW_TEAM_REFILL_TICKS } from "../sim/modes/crypt-dodge/spec";
+import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS } from "../sim/team-identities";
 import { WinterArena, WINTER_ATHLETE_SCALE, WINTER_SIDE_COLORS } from "./winter-arena";
 const assetPrefixes = TEAM_IDS.map((id) => TEAMS[id].assetPrefix);
@@ -900,7 +900,7 @@ export class CryptballPresenter {
         const blade = this.project(anchor.x/256, anchor.y/256);
         this.polish.circle(blade.x,blade.y,2).stroke({color:0x96ffb4,width:1,alpha:.9});
       }
-      if (p.charging && p.chargeTicks >= 24) {
+      if (s.sportId !== "snowball-teams" && p.charging && p.chargeTicks >= 24) {
         // A small silhouette halo stays attached to the actual pose and is
         // visible to both teams from replicated charge state. No extra events.
         const pulse = reducedMotion ? 0.4 : 0.32 + 0.12 * Math.sin(presentationTick * 0.12);
@@ -1022,7 +1022,7 @@ export class CryptballPresenter {
             )
             .fill(0xffe3a0);
         }
-      if (p.charging && p.chargeTicks >= 18) {
+      if (s.sportId !== "snowball-teams" && p.charging && p.chargeTicks >= 18) {
         const h = (p.heading * Math.PI) / 128,
           tip = this.project(
             p.x / 256 + Math.cos(h) * 13,
@@ -1265,20 +1265,16 @@ export class CryptballPresenter {
       const holder = this.positionHeldBall(s, holderId, sprite);
       sprite.zIndex = (holder?.sprite.zIndex ?? point.y) + .02;
       sprite.scale.set(holderId ? .8 : 1);
-      const fire = this.paintDodgeBallCues(s, entry, sprite, visual.frame, tick, reduced);
-      const powered = !holderId && mode.powered;
-      sprite.tint = powered && !fire ? 0xd3f1ff : 0xffffff;
-      if (powered && !fire)
-        this.polish.circle(sprite.x, sprite.y, visual.radius + 2).stroke({ color: 0x3978b0, width: 1.5 });
+      sprite.tint = 0xffffff;
       if (!holderId) {
         const shadow = this.image(`${key}.shadow`, "shadow", this.ground, point.x, point.y + 1);
         shadow.scale.set(visual.shadowScale, .6);
         // Derive the tail from this flight's velocity and age. A reused record
         // never carries points from the previous owner's shot.
-        if (!reduced && !fire) for (let i = 1; i <= Math.min(4, age); i++) {
+        if (!reduced) for (let i = 1; i <= Math.min(4, age); i++) {
           const tail = this.project((b.x - b.vx * i / 60) / 256, (b.y - b.vy * i / 60) / 256);
           this.polish.circle(tail.x, tail.y - height, Math.max(.7, visual.trailRadius - i * .25))
-            .fill({ color: powered ? 0x3978b0 : 0xb5e3ff, alpha: (5 - i) * .13 });
+            .fill({ color: 0xb5e3ff, alpha: (5 - i) * .13 });
         }
       }
       positions.push({ id: entry.id, x: b.x, y: b.y, holder: holderId, throwId: holderId ? null : mode.throwId });
@@ -1311,14 +1307,13 @@ export class CryptballPresenter {
     s: Observation, entry: DodgeBall | undefined, ball: Sprite, ballFrame: string, tick: number, reducedMotion: boolean,
   ) {
     if (!entry || entry.retired) return false;
-    const winter = isSnowballSport(s.sportId);
-    const frame = (winter ? this.winterAtlas : this.newAtlas).manifest?.frames[ballFrame];
+    const frame = this.newAtlas.manifest?.frames[ballFrame];
     if (!frame) return false;
     const x = ball.x + frame.width / 2 - ball.pivot.x;
     const y = ball.y + frame.height / 2 - ball.pivot.y;
     const {mode, physical} = entry;
     const holderId = mode.state === "held" ? mode.holderId : null;
-    if (holderId && s.sportId !== "snowball-teams") {
+    if (holderId) {
       const left = entry.possessionDeadline - s.tick;
       if (left > 0) {
         const fraction = Math.min(1, left / DODGE.possessionTicks);
@@ -1340,11 +1335,6 @@ export class CryptballPresenter {
       const fraction = Math.min(1, readiness / DODGE.fireReturnTicks);
       this.polish.moveTo(x + 10, y).arc(x, y, 10, 0, Math.PI * fraction)
         .stroke({color: 0xff943d, width: 1.5, alpha: .95});
-    }
-    if (winter) {
-      this.polish.circle(x, y, 8).stroke({ color: 0x2679bd, width: 2, alpha: .9 });
-      this.polish.circle(x, y, 10).stroke({ color: 0xf4fdff, width: 1, alpha: .9 });
-      return true;
     }
     const index = reducedMotion ? 0 : (Math.floor(Math.max(0, tick) / 5) + mode.throwId) % 4;
     const flame = this.image(`mode.fire.${entry.id}`, `new.object.fire-${flight ? "flight" : "held"}-${index}`,
@@ -1375,12 +1365,13 @@ export class CryptballPresenter {
         this.polish.ellipse(foot.x,foot.y,11,5).stroke({color:0xc9a2f2,width:1});
         if(a?.reviveTicks) this.polish.arc(foot.x,foot.y-14,9,-Math.PI/2,-Math.PI/2+Math.PI*2*a.reviveTicks/90).stroke({color:0xa8eee1,width:2});
       }
-      if (s.sportId === "snowball-teams" && d?.lives && d.refillAt && s.phase === "play" && s.dodge?.subphase !== "settling") {
-        const progress = Math.max(0, 1 - (d.refillAt - s.tick) / SNOW_TEAM_REFILL_TICKS);
+      const packUntil = d?.packUntil ?? 0;
+      if (s.sportId === "snowball-teams" && d?.lives && packUntil > 0 && s.phase === "play") {
+        const progress = teamPackProgress(packUntil, s.tick);
         this.polish.roundRect(foot.x - 6, foot.y + 8, 12, 4, 2).fill({ color: 0x24344d, alpha: .85 });
         if (progress > 0) this.polish.roundRect(foot.x - 5, foot.y + 9, 10 * progress, 2, 1).fill(0xf5faff);
       }
-      if (d?.catchKind && s.tick-d.catchStart<14) this.polish.ellipse(foot.x,foot.y-17,13,8).stroke({color:0xd5f7f0,width:2,alpha:.8});
+      if (s.sportId !== "snowball-teams" && d?.catchKind && s.tick-d.catchStart<14) this.polish.ellipse(foot.x,foot.y-17,13,8).stroke({color:0xd5f7f0,width:2,alpha:.8});
     }
     const controlled=s.players.find(p=>p.id===s.controlledId);
     const carrying=!!s.dodge?.balls.some(b=>!b.retired && b.mode.holderId===s.controlledId) || !!s.guardian && (s.guardian.orbs?.some(b=>b.possessionId===s.controlledId) ?? s.possessionId===s.controlledId);

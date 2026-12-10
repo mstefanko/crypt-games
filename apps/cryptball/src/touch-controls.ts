@@ -32,12 +32,14 @@ export class CourtTouchControls {
     revive: boolean;
     preparedThrow?: boolean;
     primary?: boolean;
+    primaryFlick?: boolean;
   } = { catch: false, revive: false };
   setContext(context: {
     catch: boolean;
     revive: boolean;
     preparedThrow?: boolean;
     primary?: boolean;
+    primaryFlick?: boolean;
   }) {
     if (
       this.context.catch !== context.catch ||
@@ -61,7 +63,7 @@ export class CourtTouchControls {
   private releaseAim?: Point;
   constructor(
     private readonly resolveAction: (
-      intent: "contextual" | "commit",
+      intent: "contextual" | "commit" | "primary",
     ) => CommandFrame,
   ) {}
   private emit(intent: "contextual" | "commit") {
@@ -120,15 +122,15 @@ export class CourtTouchControls {
       this.previous = undefined;
       this.move = { x: 0, y: 0 };
     } else if (role !== "move" && !this.action) {
+      const primary = !target && this.context.primary;
       this.action = {
         ...contact,
-        phase: "pending",
+        phase: primary ? "primary" : "pending",
         target,
-        contextual: this.resolveAction("contextual"),
+        contextual: this.resolveAction(primary ? "primary" : "contextual"),
       };
       this.aim = undefined;
-      if (!target && this.context.primary) {
-        this.action.phase = "primary";
+      if (primary) {
         Object.assign(this.edges, this.action.contextual);
       } else if (!target && this.context.catch) {
         this.action.phase = "catch";
@@ -184,10 +186,12 @@ export class CourtTouchControls {
       if (
         (a.phase === "pending" ||
           a.phase === "catch" ||
-          a.phase === "revive") &&
+          a.phase === "revive" ||
+          (a.phase === "primary" && this.context.primaryFlick)) &&
         now - a.since < TOUCH.holdMs &&
         a.maximum >= TOUCH.flick
       ) {
+        if (a.phase === "primary") delete this.edges.strikePressed;
         a.phase = "flick";
         this.emit("commit");
         this.edgeAim = { x: x - a.start.x, y: y - a.start.y };

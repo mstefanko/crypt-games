@@ -1321,8 +1321,12 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 #game[data-surface="match"]:has(#overlay[hidden]) #match-status[data-urgent="true"]:not([data-connection="true"]) #notice {
   display: none;
 }
-#game[data-surface="match"] #match-status:has(#notice:not(:empty)):is([data-urgent="false"], [data-connection="true"]) #prompt {
+#game[data-surface="match"]:not([data-sport="snowball-teams"]) #match-status[data-urgent="false"]:has(#notice:not(:empty)) #prompt,
+#game[data-surface="match"] #match-status[data-connection="true"]:has(#notice:not(:empty)) #prompt {
   display: none;
+}
+#game[data-surface="match"][data-sport="snowball-teams"] #match-status[data-urgent="false"]:not([data-connection="true"]):has(#prompt:not(:empty)) #notice:not(:empty) {
+  margin-top: 3px;
 }
 #game[data-surface="match"] #overlay {
   inset: calc(var(--play-top) + var(--score-height, 44px) + 4px) var(--play-right) var(--play-bottom) var(--play-left);
@@ -1379,3 +1383,20 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 .pause-roster { max-width: 100%; font-size: 13px; }
 .pause-roster summary { cursor: pointer; }
 .pause-roster ul { text-align: left; overflow-wrap: anywhere; }
+
+.snow-action-label { display: none; }
+#game[data-menu="play"][data-input="touch"] .snow-action-label:not(:empty) {
+  display: block;
+  position: absolute;
+  top: 70%;
+  right: max(12px, var(--play-right));
+  padding: 3px 7px;
+  border-radius: 3px;
+  background: #151b28df;
+  color: #fff0d3;
+  font-size: 12px;
+}
+#game[data-menu="play"][data-input="touch"][data-left-handed="true"] .snow-action-label:not(:empty) {
+  left: max(12px, var(--play-left));
+  right: auto;
+}

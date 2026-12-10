@@ -5,6 +5,7 @@ import { RULES } from "../sim/rules";
 import { projectCourt } from "./projection";
 import { HOCKEY } from "../sim/modes/cryptcheck/spec";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
+import { teamPackProgress } from "./new-mode-presentation";
 import { SNOWBALL_DODGE_RECOVERY_TICKS, snowballDodgePhase } from "../sim/modes/snowball/spec";
 const headings = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"];
 /** Source camera directions are selected from screen facing, never raw world axes. */
@@ -231,6 +232,7 @@ function knockdownPose(remaining: number, {downFall, downHold, downGetup}: {
 /** Release poses follow authority receipts while possession advances in the simulation. */
 function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
   const d = s.dodge?.athletes[p.id], age = contact ? s.tick - (typeof contact.presentationTick === "number" ? contact.presentationTick : contact.tick) : 999;
+  const packUntil = d?.packUntil ?? 0;
   let clip = "idle", phase = 0, instance = "dodge:idle";
   if (usesDodgeRules(s.sportId) && d?.lives && d.downUntil > s.tick) {
     const pose = knockdownPose(d.downUntil - s.tick, DODGE);
@@ -238,12 +240,17 @@ function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
   }
   if (p.staggerTicks > 0 || d?.lives === 0) { clip = d?.lives === 0 && s.sportId === "snowball-teams" ? "knockdown" : "hit-recoil"; instance = "dodge:hit"; }
   else if (p.slideTicks || p.slideRecovery) { clip = p.slideTicks ? "dive" : "dive-recover"; phase = p.slideTicks ? 1 - p.slideTicks / 18 : 1 - p.slideRecovery / 15; instance = `dodge:dive:${s.tick + p.slideTicks}`; }
-  else if (age >= 0 && age < 12 && ["dodge-catch", "guardian-catch"].includes(contact?.type ?? "")) { clip = "catch-contact"; instance = `dodge:catch:${contact?.tick}`; }
+  else if (s.sportId === "snowball-teams" && packUntil > 0) {
+    clip = "gather";
+    phase = teamPackProgress(packUntil, s.tick);
+    instance = `snowball:pack:${packUntil}`;
+  }
+  else if (s.sportId !== "snowball-teams" && age >= 0 && age < 12 && ["dodge-catch", "guardian-catch"].includes(contact?.type ?? "")) { clip = "catch-contact"; instance = `dodge:catch:${contact?.tick}`; }
   else if (d?.pendingThrow || p.charging) { clip = "throw-windup"; if (s.sportId === "snowball-teams") phase = Math.min(1, p.chargeTicks / 30); instance = "dodge:windup"; }
   else if (age >= 0 && age < 16 && ["dodge-throw", "guardian-throw"].includes(contact?.type ?? "")) { clip = age < 4 ? "throw-release" : "throw-follow"; if (s.sportId === "snowball-teams") phase = Math.max(0, (age - 4) / 12); instance = `dodge:throw:${contact?.tick}`; }
   else if (age >= 0 && age < 10 && ["dodge-pass", "guardian-pass"].includes(contact?.type ?? "")) { clip = "pass-release"; instance = `dodge:pass:${contact?.tick}`; }
   else if (s.guardian?.athletes[p.id].catchUntil && s.guardian.athletes[p.id].catchUntil > s.tick) { clip = "catch-ready"; instance = `guardian:ready:${s.guardian.athletes[p.id].catchUntil}`; }
-  else if (d?.catchKind && s.tick - d.catchStart < 32) { clip = s.tick - d.catchStart < 14 ? "catch-ready" : "catch-contact"; instance = `dodge:ready:${d.catchStart}`; }
+  else if (s.sportId !== "snowball-teams" && d?.catchKind && s.tick - d.catchStart < 32) { clip = s.tick - d.catchStart < 14 ? "catch-ready" : "catch-contact"; instance = `dodge:ready:${d.catchStart}`; }
   else if (s.dodge?.balls.some(ball => !ball.retired && ball.mode.holderId === p.id) || s.guardian?.orbs.some(orb=>orb.possessionId===p.id)) { clip = "carry"; instance = "dodge:carry"; }
   else if (p.dashTicks || Math.hypot(p.vx, p.vy) > 256) { clip = "run"; phase = p.distance / (256 * 48) % 1; instance = "dodge:run"; }
   return { clip, phase, instance, lift: 0 };

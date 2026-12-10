@@ -14,8 +14,8 @@ import { SNOW_TEAM_BALL_LIMIT } from "./sim/modes/crypt-dodge/spec";
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v24 carries personal supplies and active projectiles for Snowball 4v4.
-export const PROTOCOL = 24;
+// v25 uses manual packing and ordinary throws in Snowball 4v4.
+export const PROTOCOL = 25;
 export const REMATCH_TICKS = 1800;
 export const REMATCH_EXPIRED = 4003;
 export const FRIENDS_OBSERVER_CAP = 8;
@@ -461,7 +461,8 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
   if (
     (sportId === "snowball" && [c.switchTarget, c.switch, c.pass, c.passHeld, c.slide, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
     (sportId === "snowball-teams" && (c.switch || c.switchTarget !== undefined || c.pass || c.passHeld)) ||
-    ((c.duckHeld !== undefined || c.pack !== undefined) && sportId !== "snowball") ||
+    (c.duckHeld !== undefined && sportId !== "snowball") ||
+    (c.pack !== undefined && !isSnowballSport(sportId)) ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )
     return false;

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { createCryptballSession } from '../sim/session';
+import { modeStatus } from "../src/new-mode-presentation";
 import { confirmedCombatPresentation } from '../src/online/confirmed-combat';
 import { eligibleTouchTeammates } from '../src/control-events';
 
@@ -135,20 +136,38 @@ it("confirms each Dodge fire trajectory, readiness and victim recovery from the 
   expect(drawn.dodge!.athletes[unhurt]).toMatchObject({ downUntil: 0, downHeading: 0, lives: 3 });
 });
 
-it("draws empty confirmed Snowball supply during refill and rejects a stale recycled pose", () => {
-  const authority = createCryptballSession({ sportId: "snowball-teams" }).observe();
-  const predicted = structuredClone(authority);
+it("draws empty confirmed Snowball supply during packing and rejects a stale recycled pose", () => {
+  const authority = createCryptballSession({ sportId: "snowball-teams", mode: "practice" }).observe();
   const id = authority.controlledId;
   const [reused] = authority.dodge!.balls;
+  const stale = structuredClone(reused);
   authority.dodge!.balls.length = 0;
-  authority.dodge!.athletes[id].refillAt = authority.tick + 30;
+  const predicted = structuredClone(authority);
+  const packUntil = predicted.tick + 30;
+  predicted.dodge!.athletes[id].packUntil = packUntil;
 
   const empty = confirmedCombatPresentation(predicted, authority);
   expect(empty.dodge!.balls).toEqual([]);
   expect(empty.ball).toEqual(authority.ball);
-  expect(empty.dodge!.athletes[id].refillAt).toBe(authority.tick + 30);
+  expect(empty.dodge!.athletes[id].packUntil).toBe(packUntil);
 
-  for (const [ball, throwId, x] of [[reused, 16, 100], [predicted.dodge!.balls[0], 8, 200]] as const) {
+  predicted.dodge!.balls.push(stale);
+  predicted.tick = packUntil;
+  predicted.dodge!.subphase = authority.dodge!.subphase = "live";
+  predicted.dodge!.athletes[id].packUntil = 0;
+  const awaitingBall = confirmedCombatPresentation(predicted, authority);
+  expect(modeStatus(awaitingBall)).toBe("PACKING 100%");
+  expect(awaitingBall.dodge!.balls).toEqual([]);
+  authority.dodge!.balls.push(reused);
+  expect(modeStatus(confirmedCombatPresentation(predicted, authority))).toContain("PACKED");
+  authority.dodge!.balls.length = 0;
+  predicted.dodge!.athletes[id].packUntil = predicted.tick + 30;
+  authority.dodge!.athletes[id].lives = 2;
+  authority.dodge!.athletes[id].downUntil = authority.tick + 12;
+  const hit = confirmedCombatPresentation(predicted, authority);
+  expect(hit.dodge!.athletes[id]).toMatchObject({ lives: 2, packUntil: 0 });
+
+  for (const [ball, throwId, x] of [[reused, 16, 100], [stale, 8, 200]] as const) {
     Object.assign(ball.mode, { state: "hostile-flight", throwId, holderId: null });
     ball.physical.x = x;
   }

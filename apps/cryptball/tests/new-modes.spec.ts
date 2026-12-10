@@ -83,6 +83,7 @@ for(const mode of ['crypt-dodge','crypt-guardian'] as const)test(`${mode} moveme
 });
 
 test('Snowball contestants pack with E and dodge once while holding Space', async ({ page }, info) => {
+  await page.clock.setFixedTime(new Date('2026-12-10T15:00:00Z'));
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();
   await page.getByRole('button', { name: 'Previous character' }).click();
@@ -102,7 +103,7 @@ test('Snowball contestants pack with E and dodge once while holding Space', asyn
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
   await page.screenshot({ path: info.outputPath('yard.png') });
   const actionChanges = game.evaluate(element => new Promise<string[]>(resolve => {
-    const actions: string[] = [];
+    const actions: string[] = [element.getAttribute('data-controlled-action')!];
     const observer = new MutationObserver(() => {
       const action = element.getAttribute('data-controlled-action')!;
       if (actions.at(-1) !== action) actions.push(action);
@@ -198,25 +199,111 @@ test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', asy
   expect(errors).toEqual([]);
 });
 
-test.describe('4v4 personal supply on touch', () => {
-  test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
-  test('tapping quick-throws, then the next snowball packs automatically', async ({ page }, info) => {
-    await page.goto('/games/cryptball/?sport=snowball');
-    await page.getByRole('button', { name: 'Single player', exact: true }).click();
-    await page.getByRole('button', { name: '4v4', exact: true }).click();
-    await page.getByRole('button', { name: 'Begin', exact: true }).click();
-    const prompt = page.locator('#prompt');
+async function startWinterCourt(page: Page, mode: 'snowball' | 'snowball-teams') {
+  // Keep the eight-player spawn and bot decisions repeatable across browser runs.
+  await page.clock.setFixedTime(new Date('2026-12-10T15:00:00Z'));
+  await page.goto('/games/cryptball/?sport=snowball');
+  await page.getByRole('button', { name: 'Single player', exact: true }).click();
+  if (mode === 'snowball-teams') await page.getByRole('button', { name: '4v4', exact: true }).click();
+  await page.getByRole('button', { name: 'Begin', exact: true }).click();
+  await active(page);
+  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-players', '8');
+}
+
+const packing = /PACKING \d+%/;
+const empty = /STAND STILL.*PACK/;
+
+for (const mode of ['snowball', 'snowball-teams'] as const) {
+  const ready = mode === 'snowball' ? /HOLD \/ RELEASE.*THROW/ : /PACKED/;
+
+  test(`${mode} desktop movement cancels a held pack and a click starts a new one`, async ({ page }, info) => {
+    await startWinterCourt(page, mode);
     const canvas = page.locator('canvas');
-    await expect(prompt).toHaveText(/YOU: RAMS · THROWS IN/);
-    await expect(canvas).toHaveAttribute('data-rendered-balls', '8');
-    await page.screenshot({ path: info.outputPath('snowball-teams-touch-countdown.png') });
-    await active(page);
-    await expect(prompt).toHaveText(/PACKED · TAP TO THROW/);
-    const bounds = (await canvas.boundingBox())!;
-    await page.touchscreen.tap(bounds.x + bounds.width * .73, bounds.y + bounds.height * .54);
-    await expect(prompt).toHaveText(/PACKING · TOUCH TO CATCH/);
-    await expect(prompt).toHaveText(/PACKED · TAP TO THROW/);
-    await expect(page.locator('#game')).toHaveAttribute('data-passes', '0');
-    await page.screenshot({ path: info.outputPath('snowball-teams-touch-play.png') });
+    const game = page.locator('#game');
+    const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+    await page.keyboard.press('j');
+    await expect(prompt).toHaveText(empty);
+
+    await page.keyboard.down('j');
+    await expect(prompt).toHaveText(packing);
+    const yBefore = await game.getAttribute('data-player-y');
+    await page.keyboard.down('ArrowDown');
+    await expect(prompt).toHaveText(empty);
+    await expect.poll(() => game.getAttribute('data-player-y')).not.toBe(yBefore);
+    await page.keyboard.up('ArrowDown');
+    await page.waitForTimeout(650);
+    await expect(prompt).toHaveText(empty);
+    await page.keyboard.up('j');
+
+    await canvas.click({ position: { x: 620, y: 340 } });
+    await expect(prompt).toHaveText(packing);
+    await page.screenshot({ path: info.outputPath('desktop-packing.png') });
+    await expect(prompt).toHaveText(ready);
+    await expect(game).toHaveAttribute('data-charging', 'false');
+    await page.screenshot({ path: info.outputPath('desktop-ready.png') });
   });
-});
+
+  test(`${mode} desktop evasion cancels packing and a held primary press packs only once`, async ({ page }) => {
+    await startWinterCourt(page, mode);
+    const game = page.locator('#game');
+    const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+    await page.keyboard.press('j');
+    await expect(prompt).toHaveText(empty);
+
+    await page.keyboard.press('e');
+    await expect(prompt).toHaveText(packing);
+    await page.keyboard.press(mode === 'snowball' ? 'Space' : 'Shift');
+    await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
+    await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'empty' : 'idle');
+    await expect(prompt).toHaveText(empty);
+
+    await page.keyboard.down('j');
+    await expect(prompt).toHaveText(packing);
+    await expect(prompt).toHaveText(ready);
+    await expect(game).toHaveAttribute('data-charging', 'false');
+    await page.keyboard.up('j');
+    await page.waitForTimeout(200);
+    await expect(prompt).toHaveText(ready);
+  });
+
+  test.describe(`${mode} personal supply on touch`, () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+    test('action taps pack and a direct movement drag interrupts progress', async ({ page, browserName }, info) => {
+      test.skip(browserName !== 'chromium', 'Uses CDP touch input for a movement drag');
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await startWinterCourt(page, mode);
+      const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+      const game = page.locator('#game');
+      const bounds = (await page.locator('canvas').boundingBox())!;
+      const actionTap = () => page.touchscreen.tap(bounds.x + bounds.width * .73, bounds.y + bounds.height * .54);
+
+      const label = page.locator('.snow-action-label');
+      await expect(label).toBeVisible();
+      await expect(label).toHaveText('Throw');
+      await actionTap();
+      await expect(prompt).toHaveText(empty);
+      await expect(label).toHaveText('Pack');
+
+      await actionTap();
+      await expect(prompt).toHaveText(packing);
+      const move = { id: 1, x: bounds.x + bounds.width * .18, y: bounds.y + bounds.height * .55 };
+      const yBefore = await game.getAttribute('data-player-y');
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [move] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...move, y: move.y + 70 }] });
+      await expect.poll(() => game.getAttribute('data-player-y')).not.toBe(yBefore);
+      await expect(prompt).toHaveText(empty);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(650);
+      await expect(prompt).toHaveText(empty);
+
+      await actionTap();
+      await expect(prompt).toHaveText(packing);
+      await page.screenshot({ path: info.outputPath('touch-packing.png') });
+      await expect(prompt).toHaveText(ready);
+      await expect(game).toHaveAttribute('data-charging', 'false');
+      await expect(label).toHaveText('Throw');
+      await page.screenshot({ path: info.outputPath('touch-ready.png') });
+    });
+  });
+}

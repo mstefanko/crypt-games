@@ -44,6 +44,7 @@ import { resetSport, stepSport, advanceSportPhase } from "./sports";
 import { configureGuardianPractice } from "./modes/crypt-guardian/index";
 import type { GuardianWeapon } from "./modes/crypt-guardian/types";
 import { isSportId, isSnowballSport, sportTeamSize, isCooperativeSport, sportHasSpecials, sportPlayerCount, supportsPassControlTransfer, usesDodgeRules } from "./sports-spec";
+import { clearSnowTeamInput } from "./modes/crypt-dodge";
 import { clearSnowballInput, isSnowballId } from "./modes/snowball";
 export * from "./modes/snowball/spec";
 export type * from "./modes/snowball/types";
@@ -225,7 +226,8 @@ export function stepState(
       !frame ||
       typeof frame !== "object" ||
       Array.isArray(frame) ||
-      ((frame.duckHeld !== undefined || frame.pack !== undefined) && s.sportId !== "snowball") ||
+      (frame.duckHeld !== undefined && s.sportId !== "snowball") ||
+      (frame.pack !== undefined && !isSnowballSport(s.sportId)) ||
       Object.keys(frame).some((key) => !allowed.includes(key))
     )
       throw Error("Invalid command");
@@ -484,11 +486,12 @@ export function createCryptballSession(
           !state.players.some((q) => q.id === p.playerId && q.team === p.team)
         )
           throw Error("Invalid participant ownership");
-      if (state.sportId === "snowball") {
+      if (isSnowballSport(state.sportId)) {
+        const clear = state.sportId === "snowball" ? clearSnowballInput : clearSnowTeamInput;
         for (const player of state.players) {
           const previous = state.controllers.find((c) => c.playerId === player.id && c.active)?.id;
           const incoming = participants.find((c) => c.playerId === player.id && c.active !== false)?.id;
-          if (previous !== incoming) clearSnowballInput(state, player);
+          if (previous !== incoming) clear(state, player);
         }
       }
       state.controllers = participants.map((p) => ({
@@ -521,6 +524,8 @@ export function createCryptballSession(
         p.buffer = null;
         if (state.sportId === "snowball") {
           clearSnowballInput(state, p);
+        } else if (state.sportId === "snowball-teams") {
+          clearSnowTeamInput(state, p);
         } else {
           if (state.sportId !== "cryptcheck" || p.slideTicks)
             p.slideRecovery = state.sportId === "cryptcheck" ? 12 : 15;

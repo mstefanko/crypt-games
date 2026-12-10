@@ -63,17 +63,35 @@ export function confirmedCombatPresentation(
         possessionDeadline: a.possessionDeadline,
         transferAt: a.transferAt,
         athletes: Object.fromEntries(
-          Object.entries(p.athletes).map(([id, athlete]) => [
-            id,
-            {
-              ...athlete,
-              lives: a.athletes[id].lives,
-              ...(predicted.sportId === "snowball-teams" && { refillAt: a.athletes[id].refillAt }),
-              fireReturnUntil: a.athletes[id].fireReturnUntil,
-              downUntil: a.athletes[id].downUntil,
-              downHeading: a.athletes[id].downHeading,
-            },
-          ]),
+          Object.entries(p.athletes).map(([id, athlete]) => {
+            const known = a.athletes[id];
+            const predictsPack = id === predicted.controlledId &&
+              p.round === a.round && p.subphase === a.subphase &&
+              known.lives > 0 && known.lives === athlete.lives &&
+              known.downUntil <= predicted.tick;
+            let packUntil = known.packUntil;
+            if (predicted.sportId === "snowball-teams" && predictsPack) {
+              packUntil = athlete.packUntil;
+              // Inventory is confirmed. Keep the meter full between the predicted
+              // completion and the snapshot that actually puts the ball in hand.
+              if (!packUntil && p.balls.some(b => b.mode.holderId === id) &&
+                  !balls.some(b => b.mode.holderId === id))
+                packUntil = predicted.tick;
+            }
+            return [
+              id,
+              {
+                ...athlete,
+                lives: known.lives,
+                ...(predicted.sportId === "snowball-teams" && {
+                  packUntil,
+                }),
+                fireReturnUntil: known.fireReturnUntil,
+                downUntil: known.downUntil,
+                downHeading: known.downHeading,
+              },
+            ];
+          }),
         ),
       },
       players: predicted.players.map((player) => {
