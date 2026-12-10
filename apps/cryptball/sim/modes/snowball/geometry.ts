@@ -32,11 +32,11 @@ function crossesPaddedBox(start: Point, motion: Point, padding: number, rect: Bl
   return enter <= leave;
 }
 
-export function coverContact(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS) {
+export function coverContact(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS, endHeight = height) {
   const segments = Math.max(1, Math.ceil(length(motion.x, motion.y) / (CIRCLE_LIMITS.displacement - 2)));
   if (segments > 1) {
     const blockers = SNOW_BLOCKERS.filter(({ height: top, rect }) =>
-      height <= top && crossesPaddedBox(start, motion, radius + 1, rect));
+      Math.min(height, endHeight) <= top && crossesPaddedBox(start, motion, radius + 1, rect));
     if (!blockers.length) return null;
     let previous = start;
     for (let i = 1; i <= segments; i++) {
@@ -44,20 +44,33 @@ export function coverContact(start: Point, motion: Point, height: number, radius
         x: start.x + Math.trunc(motion.x * i / segments),
         y: start.y + Math.trunc(motion.y * i / segments),
       };
-      const contact = sweepCover(previous, { x: next.x - previous.x, y: next.y - previous.y }, height, radius, blockers);
+      const contact = sweepCover(previous, { x: next.x - previous.x, y: next.y - previous.y },
+        height + (endHeight - height) * (i - 1) / segments,
+        height + (endHeight - height) * i / segments, radius, blockers);
       if (contact) return { id: contact.id, time: ((i - 1) * 65536 + contact.time) / segments };
       previous = next;
     }
     return null;
   }
-  return sweepCover(start, motion, height, radius);
+  return sweepCover(start, motion, height, endHeight, radius);
 }
 
-function sweepCover(start: Point, motion: Point, height: number, radius: number, blockers = SNOW_BLOCKERS) {
+function sweepCover(start: Point, motion: Point, height: number, endHeight: number, radius: number, blockers = SNOW_BLOCKERS) {
   let first: { id: string; time: number } | null = null;
   for (const blocker of blockers) {
-    if (height > blocker.height || !nearSweep(start, motion, radius, blocker.rect)) continue;
-    const time = circleSweepRect({ ...start, radius }, motion, blocker.rect);
+    const top = blocker.height;
+    if (Math.min(height, endHeight) > top || !nearSweep(start, motion, radius, blocker.rect)) continue;
+    // Clip to the part of the path at or below the prop top. Starting this
+    // sweep inside the footprint catches a shot descending onto the prop.
+    const enter = height > top ? (top - height) / (endHeight - height) : 0;
+    const leave = endHeight > top ? (top - height) / (endHeight - height) : 1;
+    const x = start.x + Math.trunc(motion.x * enter), y = start.y + Math.trunc(motion.y * enter);
+    const delta = {
+      x: start.x + Math.trunc(motion.x * leave) - x,
+      y: start.y + Math.trunc(motion.y * leave) - y,
+    };
+    const hit = circleSweepRect({ x, y, radius }, delta, blocker.rect);
+    const time = hit === null ? null : enter * 65536 + hit * (leave - enter);
     if (time !== null && (!first || time < first.time)) first = { id: blocker.id, time };
   }
   return first;

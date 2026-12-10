@@ -29,7 +29,7 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    ![16, 17, 18, 19, 20, 21, 22, 23, CHECKPOINT_VERSION].includes(checkpoint.version) ||
+    ![16, 17, 18, 19, 20, 21, 22, 23, 24, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
@@ -46,6 +46,10 @@ export function validateCheckpoint(
   }
   if (checkpoint.version < 23 && s.sportId === "snowball")
     throw Error("Incompatible Snowball movement checkpoint");
+  // Older snow trajectories cannot resume in flight or replay under the
+  // new rules. Kickoff and finished checkpoints have no active flights.
+  if (checkpoint.version < 25 && isSnowballSport(s.sportId) && s.phase === "play")
+    throw Error("Incompatible Snowball flight checkpoint");
   validateMatchConfig(s.config);
   validateTeamSelection(s.teamIds);
   const bounded = (n: unknown, min: number, max: number) => {

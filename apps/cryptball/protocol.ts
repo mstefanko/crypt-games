@@ -9,13 +9,13 @@ import type {
 } from "./sim/contract";
 import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
 import { isSnowballSport, isSportId, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sim/sports-spec";
-import { isSnowballId, SNOWBALL_MAX_SHOTS } from "./sim/modes/snowball/spec";
+import { isSnowballId, SNOWBALL_MAX_SHOTS, SNOWBALL_MAX_SHOTS_PER_OWNER } from "./sim/modes/snowball/spec";
 import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster } from "./sim/modes/crypt-dodge/spec";
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v27 carries the fixed, human-only roster for an online Snowball team match.
-export const PROTOCOL = 27;
+// v28 changes authoritative Snowball flight and charge timing in both modes.
+export const PROTOCOL = 28;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -416,6 +416,12 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
         !Array.isArray(snowball.shots) || snowball.shots.length > SNOWBALL_MAX_SHOTS ||
         snowball.shots.some(shot => !shot || !snowball.activeIds.includes(shot.ownerId)))
       throw Error("Invalid Snowball roster or projectiles");
+    const shotsByOwner = new Map<string, number>();
+    for (const { ownerId } of snowball.shots) {
+      const count = (shotsByOwner.get(ownerId) ?? 0) + 1;
+      if (count > SNOWBALL_MAX_SHOTS_PER_OWNER) throw Error("Invalid Snowball roster or projectiles");
+      shotsByOwner.set(ownerId, count);
+    }
     if (
       !Array.isArray(controllers) ||
       controllers.length > sportPlayerCount(s.sportId) ||

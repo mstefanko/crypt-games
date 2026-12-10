@@ -187,11 +187,9 @@ describe("online human Snowball teams", () => {
     session.restore(session.capture());
   });
 
-  it("continues legacy v23 four-a-side checkpoints with local bot behavior", () => {
+  it("continues a legacy v23 kickoff and rejects active legacy snow flight rules", () => {
     const original = createCryptballSession({ sportId: "snowball-teams", seed: 123 });
     original.setParticipants([]);
-    advance(original, DODGE.countdown + 180);
-    original.drainEvents();
     const legacy = { ...original.capture(), version: 23 };
     const resumed = createCryptballSession({ sportId: "snowball-teams" });
     resumed.restore(legacy);
@@ -200,6 +198,10 @@ describe("online human Snowball teams", () => {
     expect(resumed.capture()).toEqual(original.capture());
     expect(resumed.drainEvents()).toEqual(original.drainEvents());
     expect(resumed.observe().dodge!.throwSerial).toBeGreaterThan(0);
+    const current = resumed.capture();
+    for (const version of [23, 24])
+      expect(() => resumed.restore({ ...current, version })).toThrow(/Incompatible Snowball flight checkpoint/);
+    expect(resumed.capture()).toEqual(current);
   });
 });
 

@@ -454,6 +454,54 @@ describe("sport-specific online authority", () => {
     ).toThrow("Invalid checkpoint envelope");
   });
 
+  it.each(["snowball", "snowball-teams"] as const)("rejects a stale %s authority build or checkpoint", sportId => {
+    const match = playing(sportId === "snowball" ? 2 : 4, sportId);
+    const snapshot = match.snapshot("p0", []);
+    expect(() => decodeSnapshot(encodeSnapshot({ ...snapshot, build: "stale-build" }))).toThrow();
+    const legacy = { ...snapshot.checkpoint, version: 24 };
+    expect(() => decodeSnapshot(encodeSnapshot({ ...snapshot, checkpoint: legacy as typeof snapshot.checkpoint })))
+      .toThrow("Invalid checkpoint envelope");
+  });
+
+  it.each(["snowball", "snowball-teams"] as const)("restores a full-charge %s flight after reconnect", sportId => {
+    const match = playing(sportId === "snowball" ? 2 : 4, sportId);
+    const shooterId = match.peers.get("p0")!.playerId;
+    const checkpoint = match.session.capture();
+    for (const [i, player] of checkpoint.state.players.entries()) {
+      Object.assign(player, player.id === shooterId
+        ? { x: -230 * 256, y: 65 * 256 }
+        : { x: (195 + i * 12) * 256, y: -70 * 256 });
+    }
+    match.session.restore(checkpoint);
+    for (let elapsed = 0; elapsed <= 45; elapsed++) {
+      const input = packet(match, "p0", elapsed + 1);
+      expect(match.receive("p0", {
+        ...input, command: {
+          aim: 0, strikePressed: elapsed === 0, strikeHeld: elapsed < 45, strikeReleased: elapsed === 45,
+        },
+      })).toBe(true);
+      match.advance();
+      if (elapsed < 45)
+        expect(match.session.observe().players.find(p => p.id === shooterId)?.chargeTicks).toBe(Math.min(elapsed, 30));
+    }
+    for (let i = 0; i < 52; i++) {
+      expect(match.receive("p0", { ...packet(match, "p0", 47 + i), command: { aim: 0 } })).toBe(true);
+      match.advance();
+    }
+    const before = match.session.capture().state;
+    const flight = before.snowball?.shots[0] ?? before.dodge?.balls.find(b => b.mode.state === "hostile-flight");
+    expect(flight).toBeDefined();
+    const generation = match.peers.get("p1")!.generation;
+    match.drop("p1");
+    expect(match.reconnect("p1")?.generation).toBe(generation + 1);
+    const snapshot = decodeSnapshot(encodeSnapshot(match.snapshot("p1", [])));
+    const resumed = createCryptballSession({ sportId });
+    resumed.restore(snapshot.checkpoint);
+    expect(resumed.capture()).toEqual(snapshot.checkpoint);
+    expect(resumed.observe().snowball?.shots[0] ??
+      resumed.observe().dodge?.balls.find(b => b.mode.state === "hostile-flight")).toEqual(flight);
+  });
+
   it("validates Snowball seats, inputs, and checkpoints through a full roster rally", () => {
     const match = playing(8, "snowball");
     const ids = match.lobby().seats.map((seat) => seat.id);
@@ -523,6 +571,9 @@ describe("sport-specific online authority", () => {
     expect(fullLedgerBytes.byteLength).toBeLessThan(MAX_SNOWBALL_PACKET_BYTES);
     expect(decodeSnapshot(fullLedgerBytes)).toEqual(fullLedger);
     snow.shots.push(snow.shots[0]);
+    expect(() => decodeSnapshot(encodeSnapshot(fullLedger))).toThrow("Invalid Snowball roster or projectiles");
+    snow.shots.pop();
+    snow.shots[snow.shots.length - 1] = snow.shots[0];
     expect(() => decodeSnapshot(encodeSnapshot(fullLedger))).toThrow("Invalid Snowball roster or projectiles");
     for (let i = 0; i < 11; i++) match.advance();
     expect(match.snapshot("p7", []).remote.p7).toEqual({ cancel: true });

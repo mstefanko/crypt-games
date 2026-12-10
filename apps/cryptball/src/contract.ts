@@ -1,2 +1,9 @@
+import type { Observation as SimObservation } from "../sim/contract";
+
 /** Compatibility export; game rules live in the headless simulation. */
 export * from "../sim/contract";
+
+export interface Observation extends SimObservation {
+  /** Drawing samples can be between simulation ticks or use an older confirmed pose. */
+  snowballAges?: Readonly<Record<string, number>>;
+}

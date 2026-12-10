@@ -5,7 +5,7 @@ import {
   createInitialState,
   stepState,
 } from "../sim/session";
-import type { CommandFrame, State } from "../sim/contract";
+import { CHECKPOINT_VERSION, type CommandFrame, type State } from "../sim/contract";
 import { FIXED as F, headingVector, length } from "../sim/rules";
 import { groundBallPhysics } from "../sim/sports-spec";
 import { dragBall, moveBall } from "../sim/ball";
@@ -396,7 +396,7 @@ describe("Cryptcheck faceoffs and authority", () => {
   it("restores future-affecting hockey state atomically and rejects invalid ownership or receipts", () => {
     const session = createCryptballSession({ sportId: "cryptcheck" });
     const cp = session.capture();
-    expect(cp.version).toBe(24);
+    expect(cp.version).toBe(CHECKPOINT_VERSION);
     session.restore(cp);
     for (const mutate of [
       (s: State) => {

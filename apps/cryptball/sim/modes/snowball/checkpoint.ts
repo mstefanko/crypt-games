@@ -2,10 +2,11 @@ import { circleOverlapsRect } from "@onepage/game-simulation/circle-geometry";
 import { validSnowballDiveTiming } from "./movement";
 import { rankSnowball } from "./results";
 import type { State } from "../../contract";
-import { FIXED as F } from "../../rules";
+import { snowballChargeFromSpeed, snowballHeightAt, snowballSpeed } from "./flight";
+import { FIXED as F, RULES, length } from "../../rules";
 import {
-  SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH,
-  SNOWBALL_CLOCK_TICKS,
+  SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
+  SNOWBALL_CHARGE_TICKS, SNOWBALL_CLOCK_TICKS,
   SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS,
   SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_MAX_SHOTS, SNOWBALL_MAX_SHOTS_PER_OWNER,
   SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballFlightTicks,
@@ -80,18 +81,25 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
     const owner = shot && snow.athletes[shot.ownerId];
     const last = shot && previous.get(shot.ownerId);
     const flight = shot && shot.expiresTick - shot.spawnTick;
-    if (!shot || !ids.includes(shot.ownerId) || !owner ||
+    if (!shot || !integer(shot.vx, -1494, 1494) || !integer(shot.vy, -1494, 1494))
+      throw Error("Invalid Snowball checkpoint");
+    const charge = snowballChargeFromSpeed(shot.vx, shot.vy, RULES.hz);
+    if (!ids.includes(shot.ownerId) || !owner ||
       !integer(shot.sequence, (last?.sequence ?? 0) + 1, owner.sequence) ||
       !integer(shot.spawnTick, Math.max(1, s.tick - flight + 1,
         last ? last.spawnTick + SNOWBALL_GATHER_TICKS + SNOWBALL_THROW_TICKS : 1), s.tick) ||
-      flight !== snowballFlightTicks(shot.z) ||
+      !integer(charge, 0, SNOWBALL_CHARGE_TICKS) ||
+      Math.abs(length(shot.vx, shot.vy) - snowballSpeed(charge) / RULES.hz) > 2 ||
+      flight !== snowballFlightTicks(shot.z, charge) ||
       !integer(shot.x, -SNOW_HALF_LENGTH * F + 1, SNOW_HALF_LENGTH * F - 1) ||
       !integer(shot.y, -SNOW_HALF_WIDTH * F + 1, SNOW_HALF_WIDTH * F - 1) ||
       ![SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT].includes(shot.z) ||
-      !integer(shot.vx, -1494, 1494) || !integer(shot.vy, -1494, 1494) ||
       shot.vx ** 2 + shot.vy ** 2 < 895 ** 2 || shot.vx ** 2 + shot.vy ** 2 > 1495 ** 2 ||
       (last?.count ?? 0) >= SNOWBALL_MAX_SHOTS_PER_OWNER ||
       (owner.eliminatedTick !== null && shot.spawnTick >= owner.eliminatedTick)) fail();
+    if (SNOW_BLOCKERS.some(({ height, rect }) =>
+      snowballHeightAt(shot.z, flight, s.tick - shot.spawnTick) <= height &&
+      circleOverlapsRect({ ...shot, radius: SNOW_SHOT_RADIUS - 1 }, rect))) fail();
     if (shot.spawnTick === s.tick) {
       if (shot.launchX === undefined || shot.launchY === undefined ||
         !integer(shot.launchX, -SNOW_HALF_LENGTH * F + SNOW_BODY_RADIUS, SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS) ||

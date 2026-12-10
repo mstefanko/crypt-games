@@ -98,7 +98,7 @@ describe("Snowball free-for-all", () => {
     release();
     for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) tick();
     expect(snow.shots.map((shot) => shot.sequence)).toEqual([1, 2]);
-    expect(SNOWBALL_MAX_SHOTS).toBe(16);
+    expect(SNOWBALL_MAX_SHOTS).toBe(24);
   });
 
   it("packs only while empty and standing, without queuing a moving press", () => {
@@ -436,7 +436,12 @@ describe("Snowball free-for-all", () => {
     const splat = s.events.find((e) => e.type === "snowball-splat");
     expect(splat).toBeDefined();
     expect(splat?.coverId).toBe(coverId);
-    expect(splat?.z).toBe(coverId === "yard-crib" ? SNOWBALL_DUCK_HEIGHT : z);
+    if (coverId === "yard-crib" && z === SNOWBALL_STANDING_HEIGHT) {
+      expect(splat?.z).toBe(SNOWBALL_DUCK_HEIGHT);
+    } else {
+      expect(splat?.z).toBeGreaterThan(z);
+      expect(splat?.z).toBeLessThan((z === SNOWBALL_DUCK_HEIGHT ? 11 : 22) * F);
+    }
   });
 
   it("blocks a close muzzle behind a trunk and hits an exposed body within muzzle reach", () => {
@@ -522,9 +527,11 @@ describe("Snowball free-for-all", () => {
     expect(athlete.health).toBe(2);
   });
 
-  it("loads v16 through v19 checkpoints for unaffected sports", () => {
+  it("loads older checkpoints for unaffected sports", () => {
     const session = createCryptballSession();
     const expected = session.capture();
+    session.restore({ ...expected, version: 24 });
+    expect(session.capture()).toEqual(expected);
     for (const version of [16, 17, 18, 19]) {
       const { snowball: _snowball, ...legacyState } = expected.state;
       session.restore({ ...expected, version, state: legacyState });

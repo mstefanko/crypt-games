@@ -1,4 +1,5 @@
 import { Container, Graphics, Sprite, Texture, type AtlasFrame, type AtlasLoader } from "@onepage/game-runtime/pixi";
+import { SNOW_TEAM_BALL_LIMIT } from "../sim/modes/crypt-dodge/spec";
 import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
 import { VIEW, projectCourt, unprojectCourt } from "./projection";
 import { TilingSprite } from "pixi.js";
@@ -164,7 +165,7 @@ export class WinterArena {
       sprite.zIndex = front.y;
       this.coverSprites.push({ sprite, frame: this.yardFrame(prop.kind) });
     }
-    for (let i = 0; i < SNOWBALL_MAX_SHOTS * 2; i++) {
+    for (let i = 0; i < Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT) * 2; i++) {
       const splash = this.add(actors, "splat-1", 0, 0);
       splash.visible = false;
       this.snowSplats.push(splash);

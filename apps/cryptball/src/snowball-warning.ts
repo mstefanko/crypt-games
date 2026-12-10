@@ -1,5 +1,5 @@
-import { coverTime, snowballShelterContact } from "../sim/modes/snowball/geometry";
-import { SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, SNOWBALL_DUCK_HEIGHT } from "../sim/modes/snowball/spec";
+import type { SportId } from "../sim/contract";
+import { snowballHeightAt, snowballThreat, type SnowballFlight } from "../sim/modes/snowball/flight";
 import type { SnowballShot } from "../sim/modes/snowball/types";
 import { projectCourt } from "./projection";
 import type { ViewportRect } from "./viewport";
@@ -12,34 +12,36 @@ export function incomingSnowball(
   shots: readonly SnowballShot[], player: { id: string; x: number; y: number },
   tick: number, view: ViewportRect, exclusions: readonly ViewportRect[] = [],
   defense?: { ducking: boolean; invulnerableUntil: number },
+  sampleAge = (shot: SnowballShot) => tick - shot.spawnTick,
+) {
+  return incomingSnowballFlight(shots.map(shot => ({
+    ...shot,
+    age: sampleAge(shot),
+    duration: shot.expiresTick - shot.spawnTick,
+    launch: shot.launchX === undefined ? undefined : { x: shot.launchX, y: shot.launchY! },
+  })), player, tick, "snowball", view, exclusions, defense);
+}
+
+export function incomingSnowballFlight(
+  shots: readonly (SnowballFlight & { ownerId: string })[], player: { id: string; x: number; y: number },
+  tick: number, sport: SportId, view: ViewportRect, exclusions: readonly ViewportRect[],
+  defense?: { ducking: boolean; invulnerableUntil: number },
 ) {
   let warning: { x: number; y: number; angle: number; time: number } | undefined;
   for (const shot of shots) {
     if (shot.ownerId === player.id) continue;
-    const point = projectCourt(shot.x / 256, shot.y / 256, "snowball");
-    point.y -= shot.z / 256;
+    const point = projectCourt(shot.x / 256, shot.y / 256, sport);
+    point.y -= snowballHeightAt(shot.z, shot.duration, shot.age) / 256;
     if (point.x >= view.x && point.x <= view.x + view.width &&
         point.y >= view.y && point.y <= view.y + view.height) continue;
-    const dx = player.x - shot.x, dy = player.y - shot.y;
-    const speedSquared = shot.vx ** 2 + shot.vy ** 2;
-    if (!speedSquared) continue;
-    const closest = (dx * shot.vx + dy * shot.vy) / speedSquared;
-    const miss = (dx - closest * shot.vx) ** 2 + (dy - closest * shot.vy) ** 2;
-    const radius = SNOW_SHOT_RADIUS + SNOW_BODY_RADIUS;
-    if (closest <= 0 || miss > radius ** 2) continue;
-    const time = closest - Math.sqrt((radius ** 2 - miss) / speedSquared);
-    if (time > Math.min(WARNING_TICKS, shot.expiresTick - tick) || warning && warning.time <= time) continue;
-    const travel = Math.max(0, time);
-    const motion = { x: Math.round(shot.vx * travel), y: Math.round(shot.vy * travel) };
-    if (tick + Math.ceil(travel) < (defense?.invulnerableUntil ?? 0)) continue;
-    if (coverTime(shot, motion, shot.z) <= 65536) continue;
-    if (defense?.ducking && shot.z > SNOWBALL_DUCK_HEIGHT &&
-        snowballShelterContact({ x: shot.x + motion.x, y: shot.y + motion.y }, { x: shot.vx, y: shot.vy },
-          Math.sqrt(speedSquared) * (travel + Math.max(0, tick - shot.spawnTick)))) continue;
+    const threat = snowballThreat(shot, player, WARNING_TICKS);
+    if (!threat || (defense?.ducking && threat.shelter)) continue;
+    const time = threat.ticks;
+    if ((warning && warning.time <= time) || tick + Math.max(1, Math.ceil(time)) < (defense?.invulnerableUntil ?? 0)) continue;
     const left = view.x + 12, right = view.x + view.width - 12;
     const top = view.y + 12, bottom = view.y + view.height - 12;
     if (left > right || top > bottom) continue;
-    const foot = projectCourt(player.x / 256, player.y / 256, "snowball");
+    const foot = projectCourt(player.x / 256, player.y / 256, sport);
     const fromX = Math.max(left, Math.min(right, foot.x));
     const fromY = Math.max(top, Math.min(bottom, foot.y - 12));
     const x = point.x - fromX, y = point.y - fromY;

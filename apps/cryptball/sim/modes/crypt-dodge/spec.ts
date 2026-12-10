@@ -1,5 +1,5 @@
 import { sportTeamSize } from "../../sports-spec";
-import { isSnowballId, SNOWBALL_MAX_SHOTS } from "../snowball/spec";
+import { isSnowballId, SNOWBALL_GATHER_TICKS, SNOWBALL_MAX_FLIGHT_TICKS, SNOWBALL_SEATS, SNOWBALL_THROW_TICKS } from "../snowball/spec";
 
 export const SNOWBALL_TEAMS_MIN_PER_SIDE = 2;
 export function validSnowTeamRoster(ids: unknown): ids is string[] {
@@ -50,5 +50,8 @@ export const DODGE = Object.freeze({
 
 export const DODGE_DOWN_TICKS = DODGE.downFall + DODGE.downHold + DODGE.downGetup;
 
-// Each athlete can hold or throw a second ball while their first remains in flight.
-export const SNOW_TEAM_BALL_LIMIT = SNOWBALL_MAX_SHOTS;
+// Packing starts on the tick after launch. Expired and dead records are
+// removed before completed packs claim a slot. In the shortest cycle a newer
+// held ball can coexist with two older flights, or all three can be in flight.
+const snowTeamSupplyCycle = SNOWBALL_GATHER_TICKS + SNOWBALL_THROW_TICKS + 1;
+export const SNOW_TEAM_BALL_LIMIT = SNOWBALL_SEATS * Math.ceil(SNOWBALL_MAX_FLIGHT_TICKS / snowTeamSupplyCycle);

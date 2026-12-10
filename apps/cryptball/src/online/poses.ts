@@ -10,6 +10,7 @@ export type EntityPose = {
   /** Fixed-coordinate displacement per 60 Hz simulation tick. */
   speed: number;
   heading?: number;
+  snowballAge?: number;
 };
 /** Generations contain only primitive lifecycle markers; compare without serializing. */
 export function sameGeneration(a: EntityPose, b: EntityPose): boolean {
@@ -23,7 +24,7 @@ export type PoseFrame = {
   key: string;
   entities: Map<string, EntityPose>;
 };
-const snowballPoseId = (shot: { ownerId: string; sequence: number }) =>
+export const snowballPoseId = (shot: { ownerId: string; sequence: number }) =>
   `snowball:${shot.ownerId}:${shot.sequence}`;
 
 const sceneKey = (s: Observation) =>
@@ -53,6 +54,7 @@ export function extractPoses(s: Observation): PoseFrame {
       vy?: number;
       vz?: number;
       heading?: number;
+      snowballAge?: number;
     },
     generation: EntityPose["generation"],
     owner?: string | null,
@@ -66,6 +68,7 @@ export function extractPoses(s: Observation): PoseFrame {
       owner,
       speed: Math.hypot(value.vx ?? 0, value.vy ?? 0, value.vz ?? 0) / 60,
       heading: value.heading,
+      snowballAge: value.snowballAge,
     });
   for (const p of s.players)
     add(`player:${p.id}`, p, [
@@ -76,7 +79,7 @@ export function extractPoses(s: Observation): PoseFrame {
     ]);
   const ball = (
     id: string,
-    b: Ball,
+    b: Ball & { snowballAge?: number },
     markers: EntityPose["generation"],
     owner?: string | null,
   ) =>
@@ -95,13 +98,17 @@ export function extractPoses(s: Observation): PoseFrame {
       owner,
     );
   if (s.snowball) {
-    for (const shot of s.snowball.shots)
-      add(snowballPoseId(shot), { ...shot, vx: shot.vx * 60, vy: shot.vy * 60 }, [shot.spawnTick]);
+    for (const shot of s.snowball.shots) {
+      const id = snowballPoseId(shot);
+      add(id, { ...shot, vx: shot.vx * 60, vy: shot.vy * 60, snowballAge: s.snowballAges?.[id] ?? s.tick - shot.spawnTick }, [shot.spawnTick]);
+    }
   } else if (s.dodge)
     for (const b of s.dodge.balls)
       ball(
         `ball:${b.id}`,
-        b.physical,
+        s.sportId === "snowball-teams" && b.mode.state === "hostile-flight"
+          ? { ...b.physical, snowballAge: s.snowballAges?.[`ball:${b.id}`] ?? s.tick - b.mode.releaseTick }
+          : b.physical,
         [
           b.retired,
           b.mode.state,
@@ -145,6 +152,12 @@ export function extractPoses(s: Observation): PoseFrame {
   }
   return { tick: s.tick, key: sceneKey(s), entities };
 }
+export function interpolatedSnowballAge(previous: EntityPose, next: EntityPose, fraction: number) {
+  return previous.snowballAge !== undefined && next.snowballAge !== undefined
+    ? previous.snowballAge + (next.snowballAge - previous.snowballAge) * fraction
+    : next.snowballAge;
+}
+
 /** Copy only modified drawing branches. Authoritative resources and timing are untouched. */
 export function applyPoses(
   s: Observation,
@@ -163,7 +176,7 @@ export function applyPoses(
       ...b,
       x: holder && original ? b.x + holder.x - original.x : v.x,
       y: holder && original ? b.y + holder.y - original.y : v.y,
-      z: v.z,
+      z: v.snowballAge === undefined ? v.z : b.z,
     };
   };
   const dodge = s.dodge && {
@@ -200,9 +213,12 @@ export function applyPoses(
     shots: s.snowball.shots.map((shot) => {
       const pose = poses.get(snowballPoseId(shot));
       return pose && pose.generation[0] === shot.spawnTick
-        ? { ...shot, x: pose.x, y: pose.y, z: pose.z }
+        ? { ...shot, x: pose.x, y: pose.y }
         : shot;
     }),
   };
-  return { ...s, players, ball, dodge, guardian, snowball };
+  const snowballAges = s.snowball || s.sportId === "snowball-teams"
+    ? Object.fromEntries([...poses].flatMap(([id, pose]) => pose.snowballAge === undefined ? [] : [[id, pose.snowballAge]]))
+    : undefined;
+  return { ...s, players, ball, dodge, guardian, snowball, ...(snowballAges && { snowballAges }) };
 }

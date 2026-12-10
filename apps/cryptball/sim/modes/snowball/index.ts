@@ -6,8 +6,12 @@ import { snowballBot, type SnowballCommand } from "./ai";
 import { rankSnowball } from "./results";
 import { coverContact, movePastCover, snowballShelterContact, type Point } from "./geometry";
 import {
+  snowballBoundaryTime, snowballContactHeight, snowballHeightAt, snowballLaunch,
+  snowballPointAt as pointAt, snowballStepCover,
+} from "./flight";
+import {
   SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, SNOW_SPAWNS,
-  SNOWBALL_CLOCK_TICKS, SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT,
+  SNOWBALL_CHARGE_TICKS, SNOWBALL_CLOCK_TICKS, SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_GATHER_TICKS, SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS,
   SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballDodgePhase, snowballFlightTicks,
 } from "./spec";
@@ -137,22 +141,6 @@ function emitSplat(s: State, shot: SnowballShot, point: Point, coverId?: string,
   });
 }
 
-function pointAt(start: Point, motion: Point, time: number): Point {
-  return {
-    x: start.x + Math.trunc(motion.x * time / 65536),
-    y: start.y + Math.trunc(motion.y * time / 65536),
-  };
-}
-
-function boundaryTime(start: Point, motion: Point) {
-  let first = Infinity;
-  for (const [axis, limit] of [["x", SNOW_HALF_LENGTH * F], ["y", SNOW_HALF_WIDTH * F]] as const) {
-    if (Math.abs(start[axis] + motion[axis]) >= limit && motion[axis])
-      first = Math.min(first, Math.floor((Math.sign(motion[axis]) * limit - start[axis]) * 65536 / motion[axis]));
-  }
-  return first;
-}
-
 /** Contact uses pre-damage eligibility. Cover wins ties, followed by kickoff order. */
 function resolveShots(s: State, start: Map<string, Point>) {
   const snow = s.snowball!;
@@ -160,11 +148,18 @@ function resolveShots(s: State, start: Map<string, Point>) {
   const contacts: { shot: SnowballShot; target: Player; time: number }[] = [];
   snow.shots = snow.shots.filter((shot) => {
     const from = { x: shot.launchX ?? shot.x, y: shot.launchY ?? shot.y };
-    const motion = { x: shot.x + shot.vx - from.x, y: shot.y + shot.vy - from.y };
+    const muzzle = { x: shot.x, y: shot.y };
+    const endPoint = { x: shot.x + shot.vx, y: shot.y + shot.vy };
+    const motion = { x: endPoint.x - from.x, y: endPoint.y - from.y };
+    const firstStep = shot.launchX !== undefined;
+    const age = s.tick - shot.spawnTick;
+    const duration = shot.expiresTick - shot.spawnTick;
+    const before = snowballHeightAt(shot.z, duration, age - 1);
+    const after = snowballHeightAt(shot.z, duration, age);
     delete shot.launchX;
     delete shot.launchY;
-    const cover = coverContact(from, motion, shot.z);
-    const boundary = boundaryTime(from, motion);
+    const cover = snowballStepCover(from, muzzle, endPoint, before, after, firstStep);
+    const boundary = snowballBoundaryTime(from, motion);
     let stop = Math.min(cover?.time ?? Infinity, boundary);
     let coverId = cover?.time === stop ? cover.id : undefined;
     let shelterPoint: Point | undefined;
@@ -181,8 +176,8 @@ function resolveShots(s: State, start: Map<string, Point>) {
         target = p;
         coverId = undefined;
         shelterPoint = undefined;
-        // High throws can reach a crouching athlete in open snow. A low wall
-        // intercepts the downward part of a throw directed into its shelter.
+        // A crouched body intercepts in open snow. Aligned low cover grants
+        // shelter even when the standing arc clears the prop itself.
         if (a.ducking && shot.z > SNOWBALL_DUCK_HEIGHT) {
           const contact = pointAt(from, motion, time);
           const speed = length(shot.vx, shot.vy);
@@ -202,7 +197,9 @@ function resolveShots(s: State, start: Map<string, Point>) {
     shot.y = end.y;
     if (target) contacts.push({ shot, target, time: stop });
     if (stop !== Infinity || s.tick >= shot.expiresTick) {
-      emitSplat(s, shot, shelterPoint ?? end, coverId, shelterPoint ? SNOWBALL_DUCK_HEIGHT : shot.z);
+      const height = shelterPoint ? SNOWBALL_DUCK_HEIGHT :
+        stop === Infinity ? 0 : snowballContactHeight(from, muzzle, endPoint, before, after, stop, firstStep);
+      emitSplat(s, shot, shelterPoint ?? end, coverId, height);
       return false;
     }
     return true;
@@ -241,23 +238,27 @@ function resolveShots(s: State, start: Map<string, Point>) {
 const shotCircle = (p: Point) => ({ x: p.x, y: p.y, radius: SNOW_SHOT_RADIUS });
 
 function launch(s: State, p: Player, a: SnowballAthlete) {
-  const direction = headingVector(a.heading);
-  const speed = (210 + Math.round(140 * a.charge / 30)) * F / RULES.hz;
+  const { muzzle, velocity } = snowballLaunch(a.heading, a.charge, RULES.hz);
   const z = a.releaseHeight;
-  const muzzle = {
-    x: Math.round(direction.x * 11 * F / 65536),
-    y: Math.round(direction.y * 11 * F / 65536),
-  };
   const shot: SnowballShot = {
     ownerId: p.id, sequence: ++a.sequence, spawnTick: s.tick,
-    expiresTick: s.tick + snowballFlightTicks(z), launchX: p.x, launchY: p.y, x: p.x + muzzle.x, y: p.y + muzzle.y, z,
-    vx: Math.round(direction.x * speed / 65536), vy: Math.round(direction.y * speed / 65536),
+    expiresTick: s.tick + snowballFlightTicks(z, a.charge),
+    launchX: p.x, launchY: p.y, x: p.x + muzzle.x, y: p.y + muzzle.y, z,
+    vx: velocity.x, vy: velocity.y,
   };
   event(s, "snowball-throw", p, { ...shot, heading: a.heading, origin: a.origin });
   const cover = coverContact(p, muzzle, z);
-  const stop = Math.min(cover?.time ?? Infinity, boundaryTime(p, muzzle));
+  const stop = Math.min(cover?.time ?? Infinity, snowballBoundaryTime(p, muzzle));
   if (stop !== Infinity) {
-    emitSplat(s, shot, pointAt(p, muzzle, stop), cover?.time === stop ? cover.id : undefined);
+    const bodyFirst = s.players.some(q => q !== p && s.snowball!.athletes[q.id].health &&
+      (circleSweepCircle(shotCircle(p), muzzle, { ...q, radius: SNOW_BODY_RADIUS }) ?? Infinity) < stop);
+    if (bodyFirst) {
+      // Keep the launch-side pose until the moving-body sweep can resolve it.
+      Object.assign(shot, pointAt(p, muzzle, Math.max(0, stop - 1)));
+      s.snowball!.shots.push(shot);
+    } else {
+      emitSplat(s, shot, pointAt(p, muzzle, stop), cover?.time === stop ? cover.id : undefined);
+    }
   } else {
     s.snowball!.shots.push(shot);
   }
@@ -295,7 +296,7 @@ function updateAction(s: State, p: Player, a: SnowballAthlete, c: CommandFrame, 
     return;
   }
   p.charging = true;
-  p.chargeTicks = Math.min(30, s.tick - a.actionStart);
+  p.chargeTicks = Math.min(SNOWBALL_CHARGE_TICKS, s.tick - a.actionStart);
   if (c.strikeReleased) {
     a.charge = p.chargeTicks;
     a.heading = p.heading;

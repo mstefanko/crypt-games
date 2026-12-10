@@ -4,6 +4,7 @@ import { SPORT_BALL_PROFILES } from "../../sim/sports-spec";
 import {
   applyPoses,
   extractPoses,
+  interpolatedSnowballAge,
   sameGeneration,
   type EntityPose,
   type PoseFrame,
@@ -150,6 +151,7 @@ export class FrameInterpolation {
         );
       poses.set(id, {
         ...next,
+        snowballAge: continuous ? interpolatedSnowballAge(previous, next, t) : next.snowballAge,
         x: mix("x"),
         y: mix("y"),
         z: Math.max(

@@ -1,6 +1,6 @@
 import { TICK_MS } from "../../protocol";
 import type { Observation } from "../contract";
-import { applyPoses, extractPoses, sameGeneration, type PoseFrame } from "./poses";
+import { applyPoses, extractPoses, interpolatedSnowballAge, sameGeneration, type PoseFrame } from "./poses";
 
 type Sample = { state: Observation; poses: PoseFrame; at: number };
 
@@ -66,7 +66,8 @@ export class CoveredViewBuffer {
       // until the new authoritative sample is reached.
       if (!next || !sameGeneration(previous, next)) continue;
       const mix = (axis: "x" | "y" | "z") => Math.round(previous[axis] + (next[axis] - previous[axis]) * t);
-      poses.set(id, { ...previous, x: mix("x"), y: mix("y"), z: mix("z") });
+      poses.set(id, { ...previous, x: mix("x"), y: mix("y"), z: mix("z"),
+        snowballAge: interpolatedSnowballAge(previous, next, t) });
     }
     return { state: applyPoses(a.state, poses), tick: this.cursor };
   }

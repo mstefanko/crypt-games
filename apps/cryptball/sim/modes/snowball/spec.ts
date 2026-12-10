@@ -9,11 +9,13 @@ export const SNOWBALL_SEATS = 8;
 export const SNOWBALL_GATHER_TICKS = 30;
 export const SNOWBALL_CLOCK_TICKS = 5400;
 export const SNOWBALL_THROW_TICKS = 6;
+export const SNOWBALL_CHARGE_TICKS = 30;
 export const SNOWBALL_FLIGHT_TICKS = 60;
+export const SNOWBALL_MAX_FLIGHT_TICKS = 84;
 export const SNOWBALL_LOW_FLIGHT_TICKS = SNOWBALL_FLIGHT_TICKS / 2;
 // At most one launch every gather period plus the throw tell.
 export const SNOWBALL_MAX_SHOTS_PER_OWNER = Math.ceil(
-  SNOWBALL_FLIGHT_TICKS / (SNOWBALL_GATHER_TICKS + SNOWBALL_THROW_TICKS),
+  SNOWBALL_MAX_FLIGHT_TICKS / (SNOWBALL_GATHER_TICKS + SNOWBALL_THROW_TICKS),
 );
 export const SNOWBALL_MAX_SHOTS = SNOWBALL_SEATS * SNOWBALL_MAX_SHOTS_PER_OWNER;
 export const SNOWBALL_HEALTH = 3;
@@ -31,8 +33,9 @@ export function snowballDodgePhase(p: Pick<Player, "slideTicks" | "slideRecovery
   return p.slideRecovery ? "recover" : null;
 }
 
-export function snowballFlightTicks(height: number) {
-  return height === SNOWBALL_DUCK_HEIGHT ? SNOWBALL_LOW_FLIGHT_TICKS : SNOWBALL_FLIGHT_TICKS;
+export function snowballFlightTicks(posture: number, charge = 0) {
+  return posture === SNOWBALL_DUCK_HEIGHT ? SNOWBALL_LOW_FLIGHT_TICKS :
+    SNOWBALL_FLIGHT_TICKS + Math.floor(24 * Math.max(0, charge - 15) / 15);
 }
 export const SNOW_SPAWNS = [
   { x: -205, y: 0 }, { x: 205, y: 0 },

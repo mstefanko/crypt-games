@@ -16,7 +16,9 @@ import {
 import type { Observation, CryptballEvent } from "./contract";
 import { VIEW, projectCourt } from "./projection";
 import { ArenaPerimeter } from "./arena-perimeter";
-import { incomingSnowball } from "./snowball-warning";
+import { incomingSnowball, incomingSnowballFlight } from "./snowball-warning";
+import { snowballHeightAt, teamSnowballFlight, type SnowballFlight } from "../sim/modes/snowball/flight";
+import { snowballPoseId } from "./online/poses";
 import type { ViewportInsets, ViewportRect } from "./viewport";
 import { athleteClipId } from "./sport-presentation";
 import { athleteAnimation, athleteHeading, SNOWBALL_DIVE_LAND_TICK, snowballDiveElapsed, spriteHeading } from "./animation";
@@ -1237,44 +1239,58 @@ export class CryptballPresenter {
       held.scale.set(.8);
       positions.push({ id: `held:${p.id}`, x: p.x, y: p.y, holder: p.id });
     }
+    const sampleAge = (shot: typeof match.shots[number]) =>
+      Math.max(0, s.snowballAges?.[snowballPoseId(shot)] ?? s.tick - shot.spawnTick);
     for (const [slot, shot] of match.shots.entries()) {
-      const point = this.project(shot.x / 256, shot.y / 256), lift = shot.z / 256;
-      const traveled = Math.max(0, tick - shot.spawnTick) * Math.hypot(shot.vx, shot.vy) / 256;
+      const point = this.project(shot.x / 256, shot.y / 256);
+      const age = sampleAge(shot);
+      const duration = shot.expiresTick - shot.spawnTick;
+      const lift = snowballHeightAt(shot.z, duration, age) / 256;
+      const traveled = age * Math.hypot(shot.vx, shot.vy) / 256;
       const visual = ballVisual("snowball", traveled, tick, undefined, reduced);
       const sprite = this.image(`ball.extra.shot.${slot}`, visual.frame, this.actors, point.x, point.y - lift);
       sprite.zIndex = point.y + .02;
       const shadow = this.image(`ball.extra.shot.${slot}.shadow`, "shadow", this.ground, point.x, point.y);
       shadow.scale.set(visual.shadowScale, .6);
-      if (!reduced) for (let i = 1; i <= 4 && i <= tick - shot.spawnTick; i++) {
+      if (!reduced) for (let i = 1; i <= 4 && i <= age; i++) {
         const tail = this.project((shot.x - shot.vx * i) / 256, (shot.y - shot.vy * i) / 256);
-        this.polish.circle(tail.x, tail.y - lift, Math.max(.7, visual.trailRadius - i * .3))
+        const tailLift = snowballHeightAt(shot.z, duration, age - i) / 256;
+        this.polish.circle(tail.x, tail.y - tailLift, Math.max(.7, visual.trailRadius - i * .3))
           .fill({ color: 0xb5e3ff, alpha: (5 - i) * .1 });
       }
       positions.push({ id: `${shot.ownerId}:${shot.sequence}`, x: shot.x, y: shot.y, holder: null });
     }
-    const warning = this.following && local && incomingSnowball(match.shots, local, s.tick, this.safeView, this.exclusions, match.athletes[local.id]);
-    if (warning) {
-      const { x, y, angle } = warning;
-      const points = [[9, 0], [-5, 6], [-3, 0], [-5, -6]].flatMap(([u, v]) => [
-        x + u * Math.cos(angle) - v * Math.sin(angle), y + u * Math.sin(angle) + v * Math.cos(angle),
-      ]);
-      this.polish.poly(points).fill(0xf5faff).stroke({ color: 0x24324a, width: 2 });
-    }
+    const warning = this.following && local && incomingSnowball(
+      match.shots, local, s.tick, this.safeView, this.exclusions, match.athletes[local.id], sampleAge,
+    );
+    if (warning) this.paintSnowballWarning(warning);
     this.stage.canvas.dataset.ballPositions = JSON.stringify(positions);
     this.stage.canvas.dataset.renderedBalls = String(positions.length);
     this.stage.canvas.dataset.ballFrame = "winter.snowball";
     this.stage.canvas.dataset.ballRadius = String(ballVisual("snowball", 0, tick).radius);
   }
 
+  private paintSnowballWarning({ x, y, angle }: { x: number; y: number; angle: number }) {
+    const points = [[9, 0], [-5, 6], [-3, 0], [-5, -6]].flatMap(([u, v]) => [
+      x + u * Math.cos(angle) - v * Math.sin(angle), y + u * Math.sin(angle) + v * Math.cos(angle),
+    ]);
+    this.polish.poly(points).fill(0xf5faff).stroke({ color: 0x24324a, width: 2 });
+  }
+
   private paintTeamSnowballs(s: Observation, tick: number, reduced: boolean) {
     const positions = [];
+    const threats: (SnowballFlight & { ownerId: string })[] = [];
+    const local = s.players.find(p => p.id === s.controlledId && s.dodge!.athletes[p.id].lives);
     for (const entry of s.dodge!.balls) {
       if (entry.retired) continue;
       const { mode, physical: b } = entry;
       const holderId = mode.state === "held" ? mode.holderId : null;
       const point = this.project(b.x / 256, b.y / 256);
-      const height = Math.max(0, b.z / 256);
-      const age = Math.max(0, s.tick - mode.releaseTick);
+      const age = Math.max(0, s.snowballAges?.[`ball:${entry.id}`] ?? s.tick - mode.releaseTick);
+      const flight = holderId ? undefined : teamSnowballFlight(b, age, { x: mode.lastX, y: mode.lastY });
+      const height = (flight ? snowballHeightAt(b.z, flight.duration, age) : b.z) / 256;
+      if (this.following && local && flight && mode.attackingTeam !== local.team && mode.passerId)
+        threats.push({ ...flight, ownerId: mode.passerId });
       const speed = Math.hypot(b.vx, b.vy) / (60 * 256);
       const visual = ballVisual(s.sportId, holderId ? 0 : age * speed, tick, undefined, reduced);
       const key = `ball.extra.team.${entry.id}`;
@@ -1283,18 +1299,26 @@ export class CryptballPresenter {
       sprite.zIndex = (holder?.sprite.zIndex ?? point.y) + .02;
       sprite.scale.set(holderId ? .8 : 1);
       sprite.tint = 0xffffff;
-      if (!holderId) {
+      if (flight) {
         const shadow = this.image(`${key}.shadow`, "shadow", this.ground, point.x, point.y + 1);
         shadow.scale.set(visual.shadowScale, .6);
         // Derive the tail from this flight's velocity and age. A reused record
         // never carries points from the previous owner's shot.
         if (!reduced) for (let i = 1; i <= Math.min(4, age); i++) {
           const tail = this.project((b.x - b.vx * i / 60) / 256, (b.y - b.vy * i / 60) / 256);
-          this.polish.circle(tail.x, tail.y - height, Math.max(.7, visual.trailRadius - i * .25))
+          const tailLift = snowballHeightAt(b.z, flight.duration, age - i) / 256;
+          this.polish.circle(tail.x, tail.y - tailLift, Math.max(.7, visual.trailRadius - i * .25))
             .fill({ color: 0xb5e3ff, alpha: (5 - i) * .13 });
         }
       }
       positions.push({ id: entry.id, x: b.x, y: b.y, holder: holderId, throwId: holderId ? null : mode.throwId });
+    }
+    if (this.following && local) {
+      const warning = incomingSnowballFlight(threats, local, s.tick, s.sportId, this.safeView, this.exclusions, {
+        ducking: !!s.dodge!.athletes[local.id].ducking,
+        invulnerableUntil: s.tick + local.immunityTicks,
+      });
+      if (warning) this.paintSnowballWarning(warning);
     }
     this.stage.canvas.dataset.ballPositions = JSON.stringify(positions);
     this.stage.canvas.dataset.renderedBalls = String(positions.length);

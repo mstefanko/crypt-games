@@ -1,6 +1,11 @@
 import type { Observation } from "../contract";
 
 type DodgeMode = NonNullable<Observation["dodge"]>["ball"];
+type DodgeBallPose = NonNullable<Observation["dodge"]>["balls"][number]["physical"];
+
+function sameSnowballLaunch(a: DodgeBallPose, b: DodgeBallPose) {
+  return a.z === b.z && a.vx === b.vx && a.vy === b.vy;
+}
 
 function usePredictedBallPose(local: DodgeMode, known: DodgeMode) {
   if (
@@ -75,14 +80,20 @@ export function confirmedCombatPresentation(
         predicted.players.some((player, i) => player.id !== authority.players[i].id)))
       return structuredClone(authority);
     const predictedBalls = new Map(p.balls.map((ball) => [ball.id, ball]));
+    const snowballAges: Record<string, number> = {};
     const balls = a.balls.map((known) => {
       const local = predictedBalls.get(known.id);
-      const physical =
-        local &&
+      const useLocal = local &&
         local.retired === known.retired &&
-        usePredictedBallPose(local.mode, known.mode)
-          ? local.physical
-          : known.physical;
+        usePredictedBallPose(local.mode, known.mode) &&
+        (!winter || known.mode.state !== "hostile-flight" || sameSnowballLaunch(local.physical, known.physical));
+      const physical = useLocal ? local.physical : known.physical;
+      if (winter && known.mode.state === "hostile-flight") {
+        const key = `ball:${known.id}`;
+        snowballAges[key] = useLocal
+          ? predicted.snowballAges?.[key] ?? predicted.tick - known.mode.releaseTick
+          : authority.tick - known.mode.releaseTick;
+      }
       return {
         ...known,
         mode: { ...known.mode },
@@ -91,6 +102,7 @@ export function confirmedCombatPresentation(
     });
     return {
       ...predicted,
+      ...(winter && { snowballAges }),
       possessionId: authority.possessionId,
       ball: balls[0]?.physical ?? { ...authority.ball },
       dodge: {
@@ -264,6 +276,7 @@ export class DodgeFlightPresentation {
       vx: number;
       vy: number;
       tick: number;
+      snowballAge?: number;
     }
   >();
   reset() {
@@ -287,6 +300,7 @@ export class DodgeFlightPresentation {
       this.scene = scene;
     }
     let changed = false;
+    const snowballAges = { ...state.snowballAges };
     const present = new Set<string>();
     const knownBalls = new Map(authority?.dodge?.balls.map((ball) => [ball.id, ball]));
     const balls = state.dodge.balls.map((ball) => {
@@ -318,7 +332,8 @@ export class DodgeFlightPresentation {
           (known &&
             known.mode.throwId === ball.mode.throwId &&
             (known.mode.fireReturn !== ball.mode.fireReturn ||
-              known.physical.vx * prior.vx + known.physical.vy * prior.vy < 0)))
+              known.physical.vx * prior.vx + known.physical.vy * prior.vy < 0 ||
+              (state.sportId === "snowball-teams" && !sameSnowballLaunch(known.physical, prior.physical)))))
       )
         prior = undefined;
       if (
@@ -328,6 +343,7 @@ export class DodgeFlightPresentation {
           0
       ) {
         changed = true;
+        if (prior.snowballAge !== undefined) snowballAges[`ball:${ball.id}`] = prior.snowballAge;
         return { ...ball, physical: { ...prior.physical } };
       }
       this.flights.set(ball.id, {
@@ -336,6 +352,7 @@ export class DodgeFlightPresentation {
         vx: prior?.key === key ? prior.vx : p.vx,
         vy: prior?.key === key ? prior.vy : p.vy,
         tick: state.tick,
+        snowballAge: state.snowballAges?.[`ball:${ball.id}`],
       });
       return ball;
     });
@@ -343,6 +360,7 @@ export class DodgeFlightPresentation {
     return changed
       ? {
           ...state,
+          ...(state.snowballAges && { snowballAges }),
           ball: { ...balls[0].physical },
           dodge: { ...state.dodge, balls },
         }

@@ -1,11 +1,11 @@
-import { CIRCLE_LIMITS, circleSweepCircle } from "@onepage/game-simulation/circle-geometry";
 import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, length, normalized, RULES } from "../../rules";
-import { coverTime, routeSnowball, snowballCanStand, snowballShelterContact, type Point } from "./geometry";
+import { coverTime, routeSnowball, snowballCanStand, type Point } from "./geometry";
 import {
   SNOWBALL_CLOCK_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
-  SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, snowballDodgePhase,
+  SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, snowballDodgePhase,
 } from "./spec";
+import { snowballAttack, snowballThreat } from "./flight";
 import { canSnowballDive, SNOWBALL_DIVE_DISTANCE } from "./movement";
 
 export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point) {
@@ -35,13 +35,11 @@ function evadeShot(s: State, p: Player, rank: number): SnowballCommand | undefin
     // React to some visible flights after a short delay, using the current
     // trajectory against the bot's current position.
     if (chance > 3 || s.tick - shot.spawnTick < 3 + rank % 4) continue;
-    const speed = length(shot.vx, shot.vy);
-    const sweepLimit = Math.floor((CIRCLE_LIMITS.displacement - 1) / speed);
-    const lookahead = Math.min(SNOWBALL_DIVE_TICKS - chance, shot.expiresTick - s.tick + 1, sweepLimit);
-    if (lookahead < 1 || (p.x - shot.x) * shot.vx + (p.y - shot.y) * shot.vy <= 0) continue;
-    const motion = { x: shot.vx * lookahead, y: shot.vy * lookahead };
-    const contact = circleSweepCircle({ ...shot, radius: SNOW_SHOT_RADIUS }, motion, { ...p, radius: SNOW_BODY_RADIUS });
-    if (contact === null || coverTime(shot, motion, shot.z) <= contact) continue;
+    const threat = snowballThreat({
+      ...shot, age: s.tick - 1 - shot.spawnTick, duration: shot.expiresTick - shot.spawnTick,
+      launch: shot.launchX === undefined ? undefined : { x: shot.launchX, y: shot.launchY! },
+    }, p, SNOWBALL_DIVE_TICKS - chance);
+    if (!threat || (s.snowball!.athletes[p.id].ducking && threat.shelter)) continue;
     const side = normalized(-shot.vy, shot.vx);
     const preferred = chance % 2 ? 1 : -1;
     for (const sign of [preferred, -preferred]) {
@@ -83,19 +81,15 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   const distance = length(delta.x, delta.y);
   const duckHeld = distance <= 110 * F && snow.athletes[target.id].ducking &&
     coverTime(p, delta, SNOWBALL_DUCK_HEIGHT) === Infinity;
-  const height = duckHeld ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
-  const contactDistance = Math.max(0, distance - SNOW_BODY_RADIUS - SNOW_SHOT_RADIUS);
-  const contact = distance ? {
-    x: Math.round(p.x + delta.x * contactDistance / distance),
-    y: Math.round(p.y + delta.y * contactDistance / distance),
-  } : p;
-  const shelter = !duckHeld && snow.athletes[target.id].ducking &&
-    snowballShelterContact(contact, delta, contactDistance);
-  const open = !shelter && coverTime(p, delta, height) === Infinity;
+  const posture = duckHeld ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
   const aim = aimHeading(delta.x, delta.y);
+  const charge = 4 + (rank % 4) * 4;
+  const elapsedCharge = s.tick - a.actionStart;
+  const open = snowballAttack(p, target, aim, a.phase === "charge" ? Math.max(charge, elapsedCharge) : charge,
+    posture, snow.athletes[target.id].ducking);
   if (a.phase === "charge") {
     if (!open || distance > 225 * F) return { cancel: true };
-    return s.tick - a.actionStart >= 4 + (rank % 4) * 4
+    return elapsedCharge >= charge
       ? { aim, duckHeld, strikeReleased: true }
       : { aim, duckHeld, strikeHeld: true };
   }

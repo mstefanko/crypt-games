@@ -7,7 +7,7 @@ import {
   stepState,
   supportsPassControlTransfer,
 } from "../sim/session";
-import type { CommandFrame, SportId, State, Team } from "../sim/contract";
+import { CHECKPOINT_VERSION, type CommandFrame, type SportId, type State, type Team } from "../sim/contract";
 import { FIXED as F, headingVector } from "../sim/rules";
 
 const random = () =>
@@ -67,7 +67,7 @@ describe("shared sport identity and checkpoints", () => {
     const session = createCryptballSession();
     expect(session.observe().sportId).toBe("cryptball");
     expect(session.observe().ball.z).toBe(0);
-    expect(session.capture().version).toBe(24);
+    expect(session.capture().version).toBe(CHECKPOINT_VERSION);
     expect(() =>
       createCryptballSession({ sportId: "bogus" as SportId }),
     ).toThrow();
