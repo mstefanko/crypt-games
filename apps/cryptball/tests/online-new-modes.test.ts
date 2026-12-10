@@ -10,6 +10,8 @@ import {
   heldCommand,
   MAX_PACKET_BYTES,
   NETWORK_LIMITS,
+  MULTIPLAYER_LOBBY_TICKS,
+  MULTIPLAYER_OPENING_TICKS,
   validateInput,
 } from "../protocol";
 
@@ -24,16 +26,15 @@ function start(
     authority.ready(`p${i}`);
   }
   if (humans < authority.capacity) expect(authority.start()).toBe(true);
-  for (let i = 0; i < 180; i++) authority.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS; i++) authority.advance();
   return authority;
 }
 
 function rescueFixture() {
   const authority = start("crypt-guardian", 2, "guardian-rescue-network");
+  for (let i = 0; i < MULTIPLAYER_OPENING_TICKS; i++) authority.advance();
   const checkpoint = authority.session.capture(),
     state = checkpoint.state;
-  state.phase = "play";
-  state.phaseTicks = 0;
   state.guardian!.nextAttack = 1000000;
   const rescuer = state.players.find(
     (p) => p.id === authority.peers.get("p0")!.playerId,
@@ -83,7 +84,7 @@ describe("new mode multiplayer contracts", () => {
       authority.ready(id);
     }
     expect(authority.start()).toBe(true);
-    for (let i = 0; i < 245; i++) authority.advance();
+    for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) authority.advance();
     const p0 = authority.peers.get("p0")!;
     const checkpoint = authority.session.capture();
     const athlete = checkpoint.state.snowball!.athletes[p0.playerId];
@@ -181,8 +182,8 @@ describe("new mode multiplayer contracts", () => {
     m.phase = "results";
     m.rematch("p0");
     expect(m.session.observe().guardian!.descriptor).toEqual(descriptor);
-    expect(m.lobby()).toMatchObject({ phase: "countdown", countdown: 180 });
-    for (let i = 0; i < 180; i++) m.advance();
+    expect(m.lobby()).toMatchObject({ phase: "countdown", countdown: MULTIPLAYER_LOBBY_TICKS });
+    for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS; i++) m.advance();
     expect(m.session.observe().guardian!.descriptor).toEqual(descriptor);
     const other = start("crypt-guardian", 1, "guardian-other");
     expect(other.session.observe().guardian!.descriptor.seed).not.toBe(
@@ -311,7 +312,7 @@ it.each([
     match.join(`p${i}`, `Player ${i}`);
   }
   expect(match.start("p0")).toBe(true);
-  for (let i = 0; i < 180; i++) match.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) match.advance();
 
   const seeded = match.session.capture();
   const { state } = seeded;

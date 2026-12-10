@@ -11,7 +11,7 @@ import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { Client, type Room } from "@colyseus/sdk";
 import { SPORT_IDS } from "../sim/session";
-import type { Lobby, Snapshot } from "../protocol";
+import { MULTIPLAYER_OPENING_TICKS, type Lobby, type Snapshot } from "../protocol";
 import { DEFAULT_TEAM_IDS } from "../sim/team-identities";
 import { snowballSeatColor } from "../sim/snowball-colors";
 let BUILD: string,
@@ -198,7 +198,9 @@ describe("real Colyseus sockets", () => {
       a.room.send("start");
       await until(
         () =>
-          a.lobby?.phase === "playing" && !!a.snapshot && a.snapshot.tick > 3,
+          a.lobby?.phase === "playing" &&
+          !!a.snapshot &&
+          a.snapshot.tick > MULTIPLAYER_OPENING_TICKS + 3,
       );
       a.room.send("suspend");
       await until(
@@ -245,7 +247,10 @@ describe("real Colyseus sockets", () => {
     await until(() => a.lobby?.seats.every((p) => p.ready) === true);
     a.room.send("start");
     await until(
-      () => a.lobby?.phase === "playing" && !!a.snapshot && a.snapshot.tick > 3,
+      () =>
+        a.lobby?.phase === "playing" &&
+        !!a.snapshot &&
+        a.snapshot.tick > MULTIPLAYER_OPENING_TICKS + 3,
     );
     expect(a.lobby!.seats.map((s) => s.team)).toEqual([0, 1]);
     expect(a.snapshot!.tick).toBe(a.snapshot!.checkpoint.state.tick);
@@ -270,7 +275,7 @@ describe("real Colyseus sockets", () => {
     for (const peer of [a, b]) peer.room.send("ready");
     await until(() => a.lobby?.seats.every(seat => seat.ready) === true);
     a.room.send("start");
-    await until(() => a.lobby?.phase === "playing" && !!a.snapshot && !!b.snapshot);
+    await until(() => [a, b].every(peer => peer.snapshot?.checkpoint.state.phase === "play"));
     const snapshot = a.snapshot!, controller = snapshot.checkpoint.state.controllers.find(c => c.id === a.room.sessionId)!;
     const before = snapshot.checkpoint.state.specials.map(s => ({ ...s }));
     a.room.send("input", { epoch: snapshot.epoch, generation: snapshot.generation,
@@ -349,8 +354,9 @@ describe("real Colyseus sockets", () => {
     for (const peer of peers) peer.room.send("ready");
     await until(() => first.lobby?.phase === "playing", 10000);
     expect(first.lobby!.capacity).toBe(capacity);
-    expect(first.snapshot!.checkpoint.state.players).toHaveLength(capacity);
     await until(() => peers.every(peer => peer.snapshot?.phase === "playing"));
+    expect(first.snapshot!.checkpoint.state.players).toHaveLength(capacity);
+    await until(() => peers.every(peer => peer.snapshot?.checkpoint.state.phase === "play"));
     const ids = first.lobby!.seats.map(seat => seat.playerId);
     expect(new Set(ids).size).toBe(capacity);
     expect(first.lobby!.seats.filter(seat => seat.team === 0)).toHaveLength(sportId === "snowball" ? capacity : capacity / 2);
@@ -367,7 +373,6 @@ describe("real Colyseus sockets", () => {
         }
       }, 100);
       try {
-        await until(() => peers.every(peer => peer.snapshot?.checkpoint.state.phase === "play"));
         for (const [index, peer] of peers.entries()) {
           const snapshot = peer.snapshot!;
           const controller = snapshot.checkpoint.state.controllers.find(c => c.id === peer.room.sessionId)!;
@@ -446,7 +451,11 @@ describe("real Colyseus sockets", () => {
         for (const peers of matches)
           for (const peer of peers) {
             const snapshot = peer.snapshot;
-            if (!snapshot || peer.lobby?.phase !== "playing") continue;
+            if (
+              !snapshot ||
+              snapshot.tick < MULTIPLAYER_OPENING_TICKS ||
+              peer.lobby?.phase !== "playing"
+            ) continue;
             let cursor = state.get(peer.room);
             if (!cursor) {
               cursor = {
@@ -547,7 +556,8 @@ it("runs four real browser adapters through an ordered 150ms RTT TCP proxy", asy
       adapters.forEach((adapter, i) => clocks[i].advance(now, adapter.predictionRate));
     }, 8);
     await until(
-      () => adapters.every((adapter) => adapter.lobby?.phase === "playing"),
+      () => adapters.every(adapter =>
+        adapter.lobby?.phase === "playing" && adapter.diagnostics.terminalSeq > 0),
       12000,
     );
     if (traceEnabled) phases.push({ at: performance.now(), phase: "all-playing", metrics: await metrics(), diagnostics: adapters.map(a => a.diagnostics) });
@@ -648,7 +658,8 @@ it.skipIf(globalThis.process.env.CRYPTBALL_CAPACITY !== "1")(
           for (const adapter of adapters) adapter.start();
           await until(
             () =>
-              adapters.every((adapter) => adapter.lobby?.phase === "playing"),
+              adapters.every(adapter =>
+                adapter.lobby?.phase === "playing" && adapter.diagnostics.terminalSeq > 0),
             12000,
           );
           await pause(2000);

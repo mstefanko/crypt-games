@@ -3,7 +3,6 @@ import {
   sportTeamSize,
   snowballSeatColor,
   isSnowballSport,
-  usesDodgeRules,
   createCryptballSession,
   supportsPassControlTransfer,
   isTeamId,
@@ -24,6 +23,8 @@ import {
   FRIENDS_OBSERVER_CAP,
   type Observer,
   NETWORK_LIMITS,
+  MULTIPLAYER_LOBBY_TICKS,
+  MULTIPLAYER_OPENING_TICKS,
   emptyRejectionReasons,
   type InputDisposition,
   type InputFeedback,
@@ -352,7 +353,7 @@ export class MatchAuthority {
   }
   private beginCountdown() {
     this.phase = "countdown";
-    this.countdown = 180;
+    this.countdown = MULTIPLAYER_LOBBY_TICKS;
   }
   private reconcileCountdown() {
     if (this.phase !== "countdown") return;
@@ -569,6 +570,15 @@ export class MatchAuthority {
       this.terminal(p, v.seq, "revision");
       return false;
     }
+    if (this.inOpeningHold() &&
+        (v.tick <= MULTIPLAYER_OPENING_TICKS ||
+          this.session.getTick() + NETWORK_LIMITS.lateGraceTicks < MULTIPLAYER_OPENING_TICKS)) {
+      p.ledger.push({ seq: v.seq, requestedTick: v.tick, status: "accepted" });
+      this.terminal(p, v.seq, "inactive");
+      return false;
+    }
+    // Near the release boundary a client clock can lead authority slightly.
+    // Only post-release slots are queued, and the hold never executes them.
     const margin = v.tick - next;
     p.margins.push(margin);
     if (p.margins.length > 60) p.margins.shift();
@@ -766,6 +776,10 @@ export class MatchAuthority {
     checkpoint.state.epoch = this.epoch;
     this.session.restore(checkpoint);
   }
+  private inOpeningHold() {
+    return this.session.getTick() < MULTIPLAYER_OPENING_TICKS && this.session.getPhase() === "ready";
+  }
+
   advance() {
     this.tick++;
     if (this.phase === "countdown" && --this.countdown <= 0) {
@@ -793,13 +807,11 @@ export class MatchAuthority {
       );
       const checkpoint = this.session.capture();
       checkpoint.state.epoch = this.epoch;
-      // New modes retain their opening possession/guardian wake tells.
-      if (
-        !usesDodgeRules(this.sportId) && !["cryptcheck", "crypt-guardian", "snowball"].includes(this.sportId)
-      ) {
-        checkpoint.state.phase = "play";
-        checkpoint.state.phaseTicks = 0;
-      }
+      // Preserve the Guardian's wake interval measured from the first live tick.
+      if (checkpoint.state.guardian)
+        checkpoint.state.guardian.nextAttack += MULTIPLAYER_OPENING_TICKS - checkpoint.state.phaseTicks;
+      checkpoint.state.phase = "ready";
+      checkpoint.state.phaseTicks = MULTIPLAYER_OPENING_TICKS;
       this.session.restore(checkpoint);
       this.result = {
         epoch: this.epoch,
@@ -827,10 +839,20 @@ export class MatchAuthority {
         p.held = {};
         p.effective = {};
       }
+      return;
     }
     if (this.phase !== "playing") {
       if (this.phase === "results" && this.resultsTicksRemaining === 0)
         this.tryRematch(true);
+      return;
+    }
+    if (this.inOpeningHold()) {
+      this.session.stepParticipants({});
+      if (this.session.getTick() === MULTIPLAYER_OPENING_TICKS) {
+        // The lobby's connected seats get the ordinary liveness window once
+        // they can send controls, even if rendering the stadium takes time.
+        for (const p of this.peers.values()) p.lastInput = p.lastControl = this.tick;
+      }
       return;
     }
     const commands: Record<string, CommandFrame> = {};

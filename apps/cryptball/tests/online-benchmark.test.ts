@@ -2,7 +2,13 @@ import { expect, it } from "vitest";
 import { performance } from "node:perf_hooks";
 import { writeFileSync } from "node:fs";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { decodeSnapshot, encodeSnapshot, heldCommand } from "../protocol";
+import {
+  MULTIPLAYER_LOBBY_TICKS,
+  MULTIPLAYER_OPENING_TICKS,
+  decodeSnapshot,
+  encodeSnapshot,
+  heldCommand,
+} from "../protocol";
 import { createCryptballSession, SPORT_IDS } from "../sim/session";
 
 it("measures simulation decode/restore/replay/event intake at bounded horizons with a real clock", () => {
@@ -22,7 +28,9 @@ it("measures simulation decode/restore/replay/event intake at bounded horizons w
       authority.ready(id);
     }
     authority.start();
-    for (let tick = 0; tick < 240; tick++) authority.advance();
+    const sampleTick = MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS + 60;
+    for (let tick = 0; tick < sampleTick; tick++) authority.advance();
+    expect(authority.session.getPhase()).toBe("play");
     const bytes = encodeSnapshot(
       authority.snapshot("p0", authority.session.drainEvents()),
     );

@@ -12,7 +12,7 @@ vi.mock("@colyseus/sdk", async (original) => ({
 }));
 import { createOnlineSession } from "../src/online/session";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { encodeSnapshot, PROTOCOL } from "../protocol";
+import { encodeSnapshot, PROTOCOL, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS } from "../protocol";
 import { SPORT_IDS } from "../sim/session";
 import { FixedScheduler } from "../../../packages/game-runtime/src/scheduler";
 afterEach(() => {
@@ -81,7 +81,7 @@ for (const sport of SPORT_IDS)
         authority.ready(`p${i}`);
       }
       authority.start();
-      for (let i = 0; i < 180; i++) authority.advance();
+      for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) authority.advance();
       const originalTerminal = (authority as any).terminal.bind(authority);
       let actionExecuted = 0;
       const actions = new Set<string>();

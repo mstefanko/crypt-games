@@ -24,6 +24,7 @@ function usePredictedBallPose(local: DodgeMode, known: DodgeMode) {
 export function confirmedCombatPresentation(
   predicted: Observation,
   authority: Observation,
+  scheduledOpening = false,
 ): Observation {
   if (predicted.sportId !== authority.sportId) return predicted;
   if (predicted.dodge && authority.dodge) {
@@ -50,7 +51,7 @@ export function confirmedCombatPresentation(
       ball: balls[0]?.physical ?? { ...authority.ball },
       dodge: {
         ...p,
-        subphase: a.subphase,
+        subphase: scheduledOpening ? "live" : a.subphase,
         round: a.round,
         openingTeam: a.openingTeam,
         roundWinner: a.roundWinner,

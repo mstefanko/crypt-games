@@ -1,7 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
 import { createCryptballSession, SPORT_IDS, isSnowballSport, usesDodgeRules } from "../sim/session";
-import { MAX_PACKET_BYTES, MAX_SNOWBALL_PACKET_BYTES, encodeSnapshot, decodeSnapshot } from "../protocol";
+import {
+  MAX_PACKET_BYTES,
+  MAX_SNOWBALL_PACKET_BYTES,
+  MULTIPLAYER_LOBBY_TICKS,
+  MULTIPLAYER_OPENING_TICKS,
+  encodeSnapshot,
+  decodeSnapshot,
+} from "../protocol";
 import type { CommandFrame } from "../sim/contract";
 import { aimHeading, FIXED } from "../sim/rules";
 import { routeSnowball } from "../sim/modes/snowball/geometry";
@@ -22,11 +29,14 @@ describe("full regulation multiplayer authority", () => {
           authority.ready(`p${i}`);
         }
         if (humans < authority.capacity) expect(authority.start()).toBe(true);
-        for (let tick = 0; tick < 180; tick++) authority.advance();
+        const countdownTicks = MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS;
+        for (let tick = 0; tick < countdownTicks; tick++) authority.advance();
         expect(authority.phase).toBe("playing");
+        expect(authority.session.getPhase()).toBe("play");
+        expect(authority.session.getTick()).toBe(MULTIPLAYER_OPENING_TICKS);
         const replica = createCryptballSession({ seed: 999 });
         const sequences = Array(humans).fill(0);
-        let lastTick = 0,
+        let lastTick = MULTIPLAYER_OPENING_TICKS,
           samples = 0,
           maximumBytes = 0;
         for (
@@ -122,7 +132,7 @@ describe("full regulation multiplayer authority", () => {
             ).toBe(true);
           }
           authority.advance();
-          expect(authority.session.observe().tick).toBe(lastTick + 2); // countdown completion already applies tick one
+          expect(authority.session.observe().tick).toBe(lastTick + 1);
           lastTick++;
           const events = authority.session.drainEvents();
           if (tick % 120 === 0 || authority.lobby().phase === "results") {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { decodeSnapshot, encodeSnapshot } from "../protocol";
+import { decodeSnapshot, encodeSnapshot, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS } from "../protocol";
 function fixture() {
   const m = new MatchAuthority("receipts");
   for (const id of ["a", "b"]) {
@@ -8,7 +8,7 @@ function fixture() {
     m.ready(id);
   }
   m.start();
-  for (let i = 0; i < 180; i++) m.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) m.advance();
   return m;
 }
 function input(m: MatchAuthority, seq: number, tick: number, command = {}) {
@@ -301,7 +301,7 @@ it("resets arrival feedback identity across rematch generations", () => {
   m.ready("a");
   m.ready("b");
   m.start();
-  for (let i = 0; i < 180; i++) m.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) m.advance();
   expect(m.receive("a", input(m, 1, m.session.getTick() + 2))).toBe(true);
   expect(m.snapshot("a", []).feedback).toMatchObject({
     sampleSeq: 1,
@@ -341,7 +341,7 @@ it("bounds worst retained receipt payloads with every available special and play
     m.join(id, id);
     m.ready(id);
   }
-  for (let i = 0; i < 180; i++) m.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) m.advance();
   const cp = m.session.capture();
   // Specials are team-owned: this four-player game has exactly two simultaneous slots.
   for (let team = 0; team < 2; team++)

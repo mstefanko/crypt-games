@@ -16,6 +16,12 @@ export { isSnowballSport, isSportId };
 export type { SnowballColor };
 // v25 uses manual packing and ordinary throws in Snowball 4v4.
 export const PROTOCOL = 25;
+export const MULTIPLAYER_LOBBY_TICKS = 60;
+export const MULTIPLAYER_OPENING_TICKS = 180;
+export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
+  return state.phase === "ready" && state.phaseTicks > 0 &&
+    state.tick + state.phaseTicks === MULTIPLAYER_OPENING_TICKS;
+}
 export const REMATCH_TICKS = 1800;
 export const REMATCH_EXPIRED = 4003;
 export const FRIENDS_OBSERVER_CAP = 8;

@@ -51,8 +51,11 @@ vi.mock("@colyseus/sdk", () => {
 import { createOnlineSession } from "../src/online/session";
 import { FrameInterpolation } from "../src/online/frame-interpolation";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { encodeSnapshot, PROTOCOL, REMATCH_EXPIRED } from "../protocol";
+import { encodeSnapshot, PROTOCOL, REMATCH_EXPIRED, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS, TICK_MS } from "../protocol";
 import { createCryptballSession, SPORT_IDS } from "../sim/session";
+function advanceToPlay(match: MatchAuthority) {
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) match.advance();
+}
 let now = 0;
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
@@ -81,7 +84,7 @@ it("corrects and replays an in-flight hockey carry turn and dash from canonical 
     authority.ready(id);
   }
   authority.start();
-  for (let tick = 0; tick < 180; tick++) authority.advance();
+  advanceToPlay(authority);
   const cp = authority.session.capture();
   cp.state.phase = "play";
   cp.state.phaseTicks = 0;
@@ -152,7 +155,7 @@ it("predicts and corrects an actual check through victim knockdown and recovery"
     authority.ready(id);
   }
   authority.start();
-  for (let t = 0; t < 180; t++) authority.advance();
+  advanceToPlay(authority);
   const cp = authority.session.capture();
   cp.state.phase = "play";
   cp.state.phaseTicks = 0;
@@ -447,7 +450,7 @@ it("waits for authoritative rally confirmation before displaying a predicted poi
     authority.ready(id);
   }
   authority.start();
-  for (let tick = 0; tick < 180; tick++) authority.advance();
+  advanceToPlay(authority);
   const checkpoint = authority.session.capture();
   checkpoint.state.ball.x = -100 * 256;
   checkpoint.state.ball.y = 0;
@@ -476,7 +479,7 @@ it.each([[false, "expiry"], [true, "confirmation"], [true, "reduced"], [true, "o
   const authority = new MatchAuthority("room", true, "rift-volley");
   for (const id of ["p0", "p1"]) { authority.join(id, "Guest"); authority.ready(id); }
   authority.start();
-  for (let tick = 0; tick < 180; tick++) authority.advance();
+  advanceToPlay(authority);
   const checkpoint = authority.session.capture();
   Object.assign(checkpoint.state.ball, { x: -100 * 256, y: 0, z: 20 * 256, vx: 0, vy: 0, vz: -240 * 256 });
   checkpoint.state.volley!.serving = false;
@@ -825,7 +828,7 @@ it("predicts local dash once and confirms only the server action origin", async 
   authority.ready("p0");
   authority.ready("p1");
   authority.start();
-  for (let t = 0; t < 180; t++) authority.advance();
+  advanceToPlay(authority);
   const playable=authority.session.capture(); playable.state.phase="play"; playable.state.phaseTicks=0; authority.session.restore(playable);
   const client = createOnlineSession({
     endpoint: "ws://test",
@@ -872,7 +875,7 @@ it("uses restored neutral controls when a lead correction creates prediction gap
   authority.ready("p0");
   authority.ready("p1");
   authority.start();
-  for (let t = 0; t < 180; t++) authority.advance();
+  advanceToPlay(authority);
   const client = createOnlineSession({ endpoint: "ws://test" });
   await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
@@ -1069,7 +1072,7 @@ it.each(["manual", "pass", "forced"] as const)("preserves a predicted %s switch 
   const authority = new MatchAuthority("room", true, sportId);
   for (const id of ["p0", "p1"]) { authority.join(id, "Guest"); authority.ready(id); }
   authority.start();
-  for (let n = 0; n < 180; n++) authority.advance();
+  advanceToPlay(authority);
   const initial = authority.session.capture(); initial.state.phase = "play"; initial.state.phaseTicks = 0;
   if (kind === "pass") {
     const controller = initial.state.controllers.find(c => c.id === "p0")!;
@@ -1171,7 +1174,7 @@ it.each(["manual", "pass", "forced"] as const)("preserves a predicted %s switch 
 it.each([false, true])("handles an intermediate revision with the second predicted switch rejected=%s", async (rejected) => {
   const authority = new MatchAuthority("room", true);
   for (const id of ["p0", "p1"]) { authority.join(id,"Guest"); authority.ready(id); }
-  authority.start(); for (let n=0;n<180;n++) authority.advance();
+  authority.start(); advanceToPlay(authority);
   const client = createOnlineSession({endpoint:"ws://test"});
   await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
@@ -1211,7 +1214,7 @@ it.each([false, true])("handles an intermediate revision with the second predict
 it("neutralizes unmatched authoritative player identity even at equal controller revision", async () => {
   const authority = new MatchAuthority("room", true);
   for (const id of ["p0", "p1"]) { authority.join(id,"Guest"); authority.ready(id); }
-  authority.start(); for(let n=0;n<180;n++) authority.advance();
+  authority.start(); advanceToPlay(authority);
   const client=createOnlineSession({endpoint:"ws://test"}); await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
   fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0",[])));
@@ -1230,7 +1233,7 @@ it("neutralizes unmatched authoritative player identity even at equal controller
 it("neutralizes a rejected first predicted switch while confirmed revision remains unchanged", async () => {
   const authority = new MatchAuthority("room", true);
   for (const id of ["p0","p1"]) { authority.join(id,"Guest"); authority.ready(id); }
-  authority.start(); for(let n=0;n<180;n++) authority.advance();
+  authority.start(); advanceToPlay(authority);
   const client=createOnlineSession({endpoint:"ws://test"}); await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
   fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0",[])));
@@ -1285,7 +1288,7 @@ it("waits for a matching playing checkpoint before assigning the first input aft
   fake.messages.get("pong")!({...ping,epoch:authority.epoch,serverTime:75,tick:0,phase:"countdown"});
   expect(client.diagnostics.rttMs).toBe(150);
   now=3000; authority.countdown=1;
-  for(let n=0;n<5;n++) authority.advance();
+  for(let n=0;n<=MULTIPLAYER_OPENING_TICKS+4;n++) authority.advance();
   fake.messages.get("lobby")!(authority.lobby());
   const liveSnapshot=encodeSnapshot(authority.snapshot("p0",[],undefined,now));
   client.step({moveX:1});
@@ -1305,7 +1308,7 @@ it("waits for a matching playing checkpoint before assigning the first input aft
 it.each(["cryptball","cryptkick","rift-volley","cryptcheck","crypt-dodge"] as const)("preserves connection clock offset across an aged %s rematch checkpoint without a fresh pong", async (sportId) => {
   const authority=new MatchAuthority("room",true,sportId);
   for(const id of ["p0","p1"]) { authority.join(id,"Guest"); authority.ready(id); }
-  authority.start(); for(let n=0;n<180;n++) authority.advance();
+  authority.start(); advanceToPlay(authority);
   const client=createOnlineSession({endpoint:"ws://test",sportId}); await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
   fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0",[],undefined,now)));
@@ -1347,7 +1350,7 @@ it("reasserts suspended lobby intent at kickoff and rematch without auto-resumin
   authority.suspend("p0", true);
   authority.ready("p0"); authority.ready("p1"); authority.start();
   deliver();
-  for (let i = 0; i < 180; i++) authority.advance();
+  advanceToPlay(authority);
   fake.sent.length = 0;
   deliver();
   expect(fake.sent.at(-1)?.[0]).toBe("suspend");
@@ -1372,7 +1375,7 @@ it("cancels held charge on visible blur while retaining active control", async (
   const authority = new MatchAuthority("room", false, "crypt-dodge");
   for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
   authority.start();
-  for (let i = 0; i < 180; i++) authority.advance();
+  advanceToPlay(authority);
   const client = createOnlineSession({ endpoint: "ws://test", sportId: "crypt-dodge" });
   await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
@@ -1398,7 +1401,7 @@ it("renders covered authority on its delayed cursor and leaves active prediction
   const authority = new MatchAuthority("room", false, "crypt-dodge");
   for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
   authority.start();
-  for (let i = 0; i < 180; i++) authority.advance();
+  advanceToPlay(authority);
   const client = createOnlineSession({ endpoint: "ws://test", sportId: "crypt-dodge" });
   await client.connect("quick");
   const deliver = () => fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
@@ -1430,7 +1433,7 @@ it("does not reset a playing checkpoint or send control messages on duplicate re
   const authority = new MatchAuthority("room", false, "crypt-dodge");
   for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
   authority.start();
-  for (let i = 0; i < 180; i++) authority.advance();
+  advanceToPlay(authority);
   const client = createOnlineSession({ endpoint: "ws://test", sportId: "crypt-dodge" });
   await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
@@ -1458,7 +1461,7 @@ it("renders shared spectator checkpoints without control or outbound play traffi
   const authority = new MatchAuthority("room", true, "cryptball", false, true);
   authority.join("a", "A"); authority.join("b", "B");
   authority.start("a");
-  for (let i = 0; i < 180; i++) authority.advance();
+  advanceToPlay(authority);
   authority.admit("p0", "Viewer", undefined, "watch");
   const client = createOnlineSession({ endpoint: "ws://test" });
   await client.connect("quick");
@@ -1480,7 +1483,7 @@ it("renders shared spectator checkpoints without control or outbound play traffi
 
   const next = new MatchAuthority("room", true, "cryptball", false, true);
   next.join("p0", "Viewer"); next.join("b", "B"); next.start("p0");
-  for (let i = 0; i < 180; i++) next.advance();
+  advanceToPlay(next);
   fake.messages.get("lobby")!(next.lobby());
   fake.messages.get("snapshot")!(encodeSnapshot(next.snapshot("p0", [])));
   expect(client.spectator).toBe(false);
@@ -1491,7 +1494,7 @@ it("a rejected destination reservation leaves the independent source session pla
   const authority = new MatchAuthority("room", true);
   authority.join("p0", "Player"); authority.join("b", "Other");
   authority.ready("p0"); authority.ready("b");
-  authority.start(); for (let i = 0; i < 180; i++) authority.advance();
+  authority.start(); advanceToPlay(authority);
   const source = createOnlineSession({ endpoint: "ws://test" });
   await source.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
@@ -1561,7 +1564,7 @@ it.each(["cryptkick", "rift-volley"] as const)("%s renders movement after a conf
   const authority = new MatchAuthority("room", true, sportId);
   for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
   authority.start();
-  for (let tick = 0; tick < 180; tick++) authority.advance();
+  advanceToPlay(authority);
   const checkpoint = authority.session.capture();
   checkpoint.state.phase = "ready";
   checkpoint.state.phaseTicks = 2;
@@ -1590,11 +1593,139 @@ it.each(["cryptkick", "rift-volley"] as const)("%s renders movement after a conf
   expect(moved.volley?.rally).toBe(checkpoint.state.volley?.rally);
 });
 
+it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated server tick and discards a held opening throw", async sportId => {
+  const authority = new MatchAuthority("room", true, sportId);
+  for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
+  authority.start("p0");
+  for (let tick = 0; tick < MULTIPLAYER_LOBBY_TICKS; tick++) authority.advance();
+  const client = createOnlineSession({ endpoint: "ws://test", sportId });
+  await client.connect("quick");
+  fake.messages.get("lobby")!(authority.lobby());
+  const deliver = () => fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [], undefined, authority.session.getTick() * TICK_MS)));
+  deliver();
+  expect(client.openingTicksRemaining).toBe(MULTIPLAYER_OPENING_TICKS);
+  client.update();
+  const ping = fake.sent.find(([type]) => type === "ping")![1] as { id: number; sent: number };
+  now = 100;
+  fake.messages.get("pong")!({ ...ping, epoch: authority.epoch, serverTime: 50, tick: 3, phase: "playing" });
+
+  for (let tick = 0; tick < MULTIPLAYER_OPENING_TICKS - 5; tick++) authority.advance();
+  now = (MULTIPLAYER_OPENING_TICKS - 1.75) * TICK_MS;
+  deliver();
+  const spawn = client.observe();
+  expect(spawn.phase).toBe("ready");
+  expect(client.openingTicksRemaining).toBe(2);
+  const heldThrow = { strikePressed: true, strikeHeld: true, moveX: 1 };
+  client.step(heldThrow);
+  expect(fake.sent.filter(([type]) => type === "input")).toHaveLength(0);
+
+  now = (MULTIPLAYER_OPENING_TICKS + 0.25) * TICK_MS;
+  const released = client.observe();
+  expect(released).toMatchObject({ tick: MULTIPLAYER_OPENING_TICKS, phase: "play", phaseTicks: 0,
+    players: spawn.players, remainingTicks: spawn.remainingTicks });
+  if (sportId === "snowball-teams") expect(released.dodge?.subphase).toBe("live");
+  expect(client.openingTicksRemaining).toBe(0);
+  client.step({ strikeHeld: true, moveX: 1 });
+  client.step({ strikeReleased: true, moveX: 1 });
+  expect(fake.sent.filter(([type]) => type === "input")).toHaveLength(0);
+  // Authority is two ticks behind the client's estimate when input resumes.
+  for (let tick = 0; tick < 3; tick++) authority.advance();
+  client.step({});
+  now += TICK_MS;
+  client.step(heldThrow);
+  const [neutral, fresh] = fake.sent.filter(([type]) => type === "input")
+    .map(([, packet]) => packet as import("../protocol").InputPacket);
+  expect(neutral.command.strikePressed).toBeFalsy();
+  expect(neutral.command.strikeHeld).toBeFalsy();
+  expect(fresh.command).toMatchObject(heldThrow);
+  expect(authority.receive("p0", neutral)).toBe(true);
+  expect(authority.receive("p0", fresh)).toBe(true);
+  while (authority.session.getTick() < fresh.tick) authority.advance();
+  const applied = authority.snapshot("p0", []);
+  expect(applied.terminalSeq).toBe(2);
+  expect(applied.feedback.rejectionReasons["sequence-gap"]).toBe(0);
+});
+
+it("rejoins the same Snowball opening and controls the original athlete on release", async () => {
+  const authority = new MatchAuthority("room", true, "snowball");
+  for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
+  expect(authority.start("p0")).toBe(true);
+  for (let tick = 0; tick < MULTIPLAYER_LOBBY_TICKS + 30; tick++) authority.advance();
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball" });
+  await client.connect("quick");
+  const deliver = () => {
+    fake.messages.get("lobby")!(authority.lobby());
+    fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [], undefined, now)));
+  };
+  deliver();
+  expect(client.openingTicksRemaining).toBe(MULTIPLAYER_OPENING_TICKS - 30);
+  const original = authority.peers.get("p0")!;
+  const generation = original.generation;
+  const spawn = client.observe().players.find(player => player.id === original.playerId)!;
+  const epoch = authority.epoch;
+
+  authority.drop("p0");
+  fake.signals.get("drop")!();
+  expect(client.openingTicksRemaining).toBe(0);
+  while (authority.session.getTick() < MULTIPLAYER_OPENING_TICKS - 12) authority.advance();
+  now = (MULTIPLAYER_OPENING_TICKS - 42) * TICK_MS;
+  authority.reconnect("p0");
+  fake.signals.get("reconnect")!();
+  deliver();
+  expect(client.openingTicksRemaining).toBe(12);
+  expect(fake.sent.at(-1)?.[0]).toBe("resume");
+  authority.suspend("p0", false);
+  deliver();
+  expect(authority.peers.get("p0")).toMatchObject({ generation: generation + 1, active: true });
+  expect(client.observe().controlledId).toBe(spawn.id);
+
+  while (authority.session.getTick() < MULTIPLAYER_OPENING_TICKS) authority.advance();
+  now += 12 * TICK_MS;
+  deliver();
+  client.step({});
+  now += TICK_MS;
+  const moveX = spawn.x < 0 ? 1 : -1;
+  client.step({ moveX });
+  const commands = fake.sent.filter(([type]) => type === "input")
+    .map(([, packet]) => packet as import("../protocol").InputPacket);
+  expect(commands).toHaveLength(2);
+  expect(commands.at(-1)).toMatchObject({ epoch, generation: generation + 1, command: { moveX } });
+  for (const packet of commands) expect(authority.receive("p0", packet)).toBe(true);
+  while (authority.session.getTick() < commands.at(-1)!.tick) authority.advance();
+  const moved = authority.session.observeFor("p0").players.find(player => player.id === spawn.id)!;
+  expect(moved.x).not.toBe(spawn.x);
+});
+
+it("shows the remaining opening from a spectator's late checkpoint without enabling control", async () => {
+  const authority = new MatchAuthority("room", true, "snowball-teams", false, true);
+  authority.join("a", "A");
+  authority.join("b", "B");
+  authority.ready("a");
+  authority.ready("b");
+  expect(authority.start("a")).toBe(true);
+  const startTick = MULTIPLAYER_OPENING_TICKS - 10;
+  for (let tick = 0; tick < MULTIPLAYER_LOBBY_TICKS + startTick; tick++) authority.advance();
+  authority.admit("p0", "Viewer", undefined, "watch");
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball-teams" });
+  await client.connect("quick");
+  fake.messages.get("lobby")!(authority.lobby());
+  now = startTick * TICK_MS;
+  fake.messages.get("snapshot")!(encodeSnapshot(authority.observerSnapshot([], undefined, now)));
+  expect(client.openingTicksRemaining).toBe(10);
+  expect(client.observe()).toMatchObject({ phase: "ready", controlledId: "" });
+  expect(client.coveredObservation(now)).toBeNull();
+  now += 11 * TICK_MS;
+  expect(client.observe()).toMatchObject({ phase: "play", controlledId: "", dodge: { subphase: "live" } });
+  expect(client.openingTicksRemaining).toBe(0);
+  client.step({ moveX: 1 });
+  expect(fake.sent.some(([type]) => type === "input")).toBe(false);
+});
+
 it("keeps other sports behind authoritative phase confirmation at ready expiry", async () => {
   const authority = new MatchAuthority("room", true, "cryptball");
   for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
   authority.start();
-  for (let tick = 0; tick < 180; tick++) authority.advance();
+  advanceToPlay(authority);
   const checkpoint = authority.session.capture();
   checkpoint.state.phase = "ready";
   checkpoint.state.phaseTicks = 1;
@@ -1616,7 +1747,7 @@ it("holds the submitted play frame if a predicted point arrives before the count
   const authority = new MatchAuthority("room", true, "rift-volley");
   for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
   authority.start();
-  for (let tick = 0; tick < 180; tick++) authority.advance();
+  advanceToPlay(authority);
   const checkpoint = authority.session.capture();
   checkpoint.state.phase = "ready";
   checkpoint.state.phaseTicks = 1;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { decodeSnapshot, encodeSnapshot } from "../protocol";
+import { MULTIPLAYER_LOBBY_TICKS, decodeSnapshot, encodeSnapshot } from "../protocol";
 import { isSnowballSport, SPORT_IDS } from "../sim/session";
 describe("authoritative club choice", () => {
   it("honors Foxes over an unclaimed default and preserves readiness for unchanged fallback", () => {
@@ -42,7 +42,8 @@ describe("authoritative club choice", () => {
     m.reconnect("a"); expect(m.teamIds).toEqual(["owls", "foxes"]);
     m.ready("a"); m.ready("b"); m.start();
     expect(m.selectTeam("a", "bats")).toBe(false);
-    for(let i=0;i<180;i++) m.advance();
+    for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS; i++) m.advance();
+    expect(m.phase).toBe("playing");
     expect(decodeSnapshot(encodeSnapshot(m.snapshot("a", []))).checkpoint.state.teamIds).toEqual(["owls", "foxes"]);
     m.phase="results";m.rematch("a");m.rematch("b");
     expect(m.lobby().teamIds).toEqual(["owls", "foxes"]);

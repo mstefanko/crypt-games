@@ -25,6 +25,8 @@ import {
   REMATCH_EXPIRED,
   HISTORY_LIMIT,
   NETWORK_LIMITS,
+  MULTIPLAYER_OPENING_TICKS,
+  isMultiplayerOpening,
   decodeSnapshot,
   heldCommand,
   quantizeCommand,
@@ -546,12 +548,26 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   }
   function confirmedReadyStart(view: Observation): boolean {
     return !!authority &&
-      (view.sportId === "cryptkick" || view.sportId === "rift-volley") &&
+      (isMultiplayerOpening(authority) || view.sportId === "cryptkick" || view.sportId === "rift-volley") &&
       view.sportId === authority.sportId && authority.phase === "ready" &&
       authority.phaseTicks > 0 && view.phase === "play" &&
       view.tick >= authority.tick + authority.phaseTicks &&
       view.score[0] === authority.score[0] && view.score[1] === authority.score[1] &&
       view.volley?.rally === authority.volley?.rally;
+  }
+  function openingTick() {
+    return Math.min(MULTIPLAYER_OPENING_TICKS, Math.max(session.getTick(), clock.tick),
+      lastTick + NETWORK_LIMITS.replayTicks);
+  }
+  function advanceOpeningView() {
+    if (status !== "joined" || !playingCheckpoint || !authority ||
+        lobby?.phase !== "playing" || lobby.epoch !== epoch || suspended ||
+        !isMultiplayerOpening(authority)) return;
+    const target = openingTick();
+    if (session.getTick() >= target) return;
+    while (session.getTick() < target) session.stepParticipants({});
+    // Opening transition effects are delivered by the authority event stream.
+    session.drainEvents();
   }
   function confirmedObservation(observation: Observation): Observation {
       // A confirmed ready countdown has a deterministic end tick. Render play
@@ -561,7 +577,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       const awaitingTransition = authority && !scheduledStart && !sameScoringPhase(observation, authority);
       if (awaitingTransition) observation = structuredClone(authority!);
       if (authority) {
-        observation = confirmedCombatPresentation(observation, authority);
+        const opening = isMultiplayerOpening(authority);
+        observation = confirmedCombatPresentation(observation, authority, opening && scheduledStart);
         if (observation.snowball && authority.snowball) {
           const predicted = observation.snowball;
           const confirmed = authority.snowball;
@@ -586,7 +603,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         observation.score = [...authority.score];
         if (!scheduledStart) {
           observation.phase = authority.phase;
-          observation.phaseTicks = authority.phaseTicks;
+          observation.phaseTicks = opening ? MULTIPLAYER_OPENING_TICKS - openingTick() : authority.phaseTicks;
         }
         observation.winner = authority.winner;
         observation.remainingTicks = authority.remainingTicks;
@@ -597,7 +614,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       return observation;
   }
   function update() {
-    if (!room || status !== "joined" || suspended || observer) return;
+    if (!room || status !== "joined" || suspended ||
+        (observer && (!authority || !isMultiplayerOpening(authority)))) return;
     const now = performance.now();
     const interval =
       now - joinedAt < 2000 || recovery.pending || lobby?.phase === "countdown"
@@ -607,6 +625,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       lastPing = now;
       room.send("ping", clock.ping(now));
     }
+    if (observer) return;
     if (id && now - lastHeartbeat >= 100) {
       lastHeartbeat = now;
       room.send("heartbeat", {
@@ -730,6 +749,11 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         !id
       )
         return;
+      advanceOpeningView();
+      if (authority && isMultiplayerOpening(authority) && session.getTick() < MULTIPLAYER_OPENING_TICKS) {
+        neutralLatch = true;
+        return;
+      }
       if (performance.now() - joinedAt > 1000 && lastTick < 0) return;
       if (neutralLatch) {
         if (
@@ -818,6 +842,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
           events.push({ ...event, predicted: true });
     },
     observe(): Observation {
+      advanceOpeningView();
       return confirmedObservation(id ? participantObservation(id) : session.observe());
     },
     /** Final render boundary: retain the detached submitted view after interpolation. */
@@ -830,7 +855,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
           // Clone only while holding; ordinary frames retain their detached view.
           heldPoint = held;
           rejectedPointFade = null;
-          const frozen = confirmedCombatPresentation(structuredClone(held), authority);
+          const frozen = confirmedCombatPresentation(structuredClone(held), authority,
+            !!scheduledStart && isMultiplayerOpening(authority));
           return { ...frozen, controlledId: state.controlledId, score: [...state.score],
             phase: scheduledStart ? held.phase : state.phase,
             phaseTicks: scheduledStart ? held.phaseTicks : state.phaseTicks, winner: state.winner,
@@ -868,6 +894,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       return 0.25 + 0.75 * Math.max(0, progress);
     },
     coveredObservation(now: number) {
+      if (observer && !suspended && authority && isMultiplayerOpening(authority)) return null;
       return suspended || authorityCovered ? coveredView.draw(now) : null;
     },
     takePreviousPrediction() {
@@ -940,6 +967,10 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         observer !== lobby.seats.some(seat => seat.id === room?.sessionId);
     },
     get suspended() { return suspended; },
+    get openingTicksRemaining() {
+      return this.hasPlayingCheckpoint && authority && isMultiplayerOpening(authority)
+        ? MULTIPLAYER_OPENING_TICKS - openingTick() : 0;
+    },
     get hasLocalControl() { return this.hasPlayingCheckpoint && !observer && !suspended && !authorityCovered; },
     releaseInput() {
       scheduler.cancelPendingInput();

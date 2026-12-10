@@ -1,6 +1,7 @@
 import { Client, type Room } from "@colyseus/sdk";
 import {
   BUILD,
+  MULTIPLAYER_OPENING_TICKS,
   PROTOCOL,
   decodeSnapshot,
   quantizeCommand,
@@ -23,7 +24,12 @@ export function createSocketLoadClient(endpoint: string, sportId: SportId = "cry
   const clock = new NetworkClock(),
     scheduler = new InputScheduler();
   const fixed = new FixedScheduler(() => {
-    if (!snapshot || status !== "joined" || lobby?.phase !== "playing") return;
+    if (
+      !snapshot ||
+      snapshot.tick < MULTIPLAYER_OPENING_TICKS ||
+      status !== "joined" ||
+      lobby?.phase !== "playing"
+    ) return;
     const slot = scheduler.allocate(clock.fractionalTick, snapshot.tick, performance.now());
     if (slot) room.send("input", {
       epoch: snapshot.epoch, generation: snapshot.generation,
@@ -109,7 +115,7 @@ export function createSocketLoadClient(endpoint: string, sportId: SportId = "cry
           revision,
         });
       }
-      if (lobby?.phase !== "playing") return;
+      if (lobby?.phase !== "playing" || snapshot.tick < MULTIPLAYER_OPENING_TICKS) return;
       scheduler.capture(quantizeCommand(command), now,
         ["cryptcheck", "crypt-dodge", "crypt-guardian"].includes(sportId), sportId);
       fixed.advance(now, scheduler.predictionRate(clock.fractionalTick));

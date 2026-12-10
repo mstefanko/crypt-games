@@ -1400,3 +1400,145 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   left: max(12px, var(--play-left));
   right: auto;
 }
+
+#game[data-opening="true"]:not(:has(#overlay:not([hidden]))) :is(#prompt, #touch-cues, #snow-duck, #mode-hud, #special-hud),
+#game[data-opening="true"] #match-status:not([data-connection="true"]) #notice {
+  display: none;
+}
+#game:has(#overlay:not([hidden])) :is(#opening-countdown, #opening-controls, #opening-you),
+:is(#opening-countdown, #opening-controls, #opening-you)[hidden] {
+  display: none;
+}
+#game[data-opening="true"] #match-status[data-opening-side="left"] { margin-left: 0; }
+#game[data-opening="true"] #match-status[data-opening-side="right"] { margin-right: 0; }
+
+#opening-countdown {
+  display: grid;
+  place-items: center;
+  width: clamp(42px, 8vh, 63px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  border: 2px solid #ffdc9c;
+  border-radius: 38%;
+  background: #211b26;
+  color: #ffdfa6;
+  box-shadow: 0 3px 0 #171622, inset 0 0 0 2px #ffdf9d33;
+  font: 900 clamp(27px, 5.8vh, 44px)/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#game:is([data-sport="snowball"], [data-sport="snowball-teams"]) #opening-countdown {
+  border-color: #294661;
+  border-radius: 46% 51% 43% 48%;
+  background:
+    radial-gradient(circle at 21% 24%, #fff 0 3%, transparent 4%),
+    radial-gradient(circle at 80% 64%, #c1ddec 0 3%, transparent 4%),
+    linear-gradient(150deg, #fff 8%, #e2f4ff 63%, #a9cfeb 64%);
+  color: #193650;
+  box-shadow: 0 2px 0 #132d43, inset 0 0 0 2px #ffffffb3;
+  text-shadow: 0 1px #fff;
+}
+
+#opening-controls {
+  position: absolute;
+  inset: auto var(--play-right) var(--play-bottom) auto;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 8px;
+  width: min(310px, calc(50% - var(--play-left) - var(--play-right)));
+  padding: 8px 10px;
+  border: 1px solid #caa66f;
+  border-inline-start: 3px solid var(--opening-uniform);
+  border-radius: 8px;
+  background: #211b26fa;
+  color: #fff1d6;
+  box-shadow: 0 3px 0 #141323c9;
+  font: 600 14px/1.25 system-ui, sans-serif;
+  pointer-events: none;
+  z-index: 3;
+}
+#opening-controls[data-side="left"] { inset-inline: var(--play-left) auto; }
+#game:is([data-sport="snowball"], [data-sport="snowball-teams"]) #opening-controls {
+  border-color: #adcee3;
+  border-inline-start-color: var(--opening-uniform);
+  background:
+    radial-gradient(circle at calc(100% - 15px) 9px, #c1dded 0 2px, transparent 2.5px),
+    radial-gradient(circle at calc(100% - 24px) 15px, #91b4c9 0 1px, transparent 1.5px),
+    #193149fa;
+  color: #f0faff;
+}
+#opening-controls strong {
+  font-size: 1.08em;
+  grid-column: 2;
+}
+#opening-controls img {
+  width: 30px;
+  height: 32px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+#opening-controls img[hidden] + strong { grid-column: 1 / -1; }
+#opening-controls ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-column: 1 / -1;
+  gap: 5px 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+#opening-controls li {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+#opening-controls li div { display: flex; flex-wrap: wrap; gap: 2px; }
+#opening-controls kbd {
+  display: inline-block;
+  padding: 1px 4px;
+  border: 1px solid #94acbe;
+  border-radius: 4px;
+  background: #e4f1f8;
+  color: #193149;
+  box-shadow: 0 1px #6c8ba0;
+  font: 750 0.92em/1.15 system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+@media (max-width: 700px), (max-height: 480px) {
+  #opening-controls { padding: 4px 6px; gap: 3px 6px; font-size: 11px; }
+  #opening-controls img { width: 23px; height: 25px; }
+  #opening-controls ul { gap: 3px 5px; }
+}
+
+#opening-you {
+  position: absolute;
+  left: clamp(calc(var(--play-left) + 22px), var(--opening-you-x), calc(100% - var(--play-right) - 22px));
+  top: clamp(calc(var(--play-top) + 28px), var(--opening-you-y), calc(100% - var(--play-bottom) - 5px));
+  translate: -50% -100%;
+  padding: 2px 6px;
+  border: 1px solid #f1fcff;
+  border-radius: 5px;
+  background: #142538;
+  color: #fff;
+  box-shadow: 0 0 0 1px #142538, 0 2px 3px #0b1426a6;
+  font: 850 12px/1.15 system-ui, sans-serif;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  pointer-events: none;
+  z-index: 4;
+}
+#opening-you::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: calc(100% - 1px);
+  translate: -50%;
+  width: 0;
+  height: 0;
+  border: 5px solid transparent;
+  border-top-color: var(--opening-uniform);
+  border-bottom: 0;
+  filter: drop-shadow(0 1px #142538);
+}

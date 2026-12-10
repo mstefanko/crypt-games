@@ -41,7 +41,7 @@ vi.mock("@colyseus/sdk", () => {
 });
 import { createOnlineSession } from "../src/online/session";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { encodeSnapshot } from "../protocol";
+import { encodeSnapshot, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS } from "../protocol";
 let now = 0;
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
@@ -63,7 +63,7 @@ beforeEach(() => {
 it("publishes detached authoritative music state with its reconnect identity", async () => {
   const authority = new MatchAuthority("room", true, "cryptball");
   authority.join("p0", "Ada"); authority.join("p1", "Bea"); authority.ready("p0"); authority.ready("p1"); authority.start();
-  for (let i = 0; i < 180; i++) authority.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) authority.advance();
   const client = createOnlineSession({ endpoint: "ws://test" });
   await client.connect("quick");
   expect(client.musicObservation()).toBeNull();
@@ -108,7 +108,7 @@ it("retries reconnect storage after failure and skips writes for an unchanged to
 it("withholds the old soundtrack while a new Shuffle lobby awaits its checkpoint", async () => {
   const authority = new MatchAuthority("room", true, "cryptball", true);
   authority.join("p0", "Ada"); authority.join("p1", "Bea"); authority.ready("p0"); authority.ready("p1"); authority.start();
-  for (let i = 0; i < 180; i++) authority.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) authority.advance();
   const client = createOnlineSession({ endpoint: "ws://test", shuffle: true });
   await client.connect("quick");
   fake.messages.get("lobby")!(authority.lobby());
@@ -120,7 +120,7 @@ it("withholds the old soundtrack while a new Shuffle lobby awaits its checkpoint
   fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
   expect(client.musicObservation()).toBeNull();
   authority.ready("p0"); authority.ready("p1"); authority.start();
-  for (let i = 0; i < 180; i++) authority.advance();
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) authority.advance();
   fake.messages.get("lobby")!(authority.lobby());
   fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [])));
   const next = client.musicObservation()!;

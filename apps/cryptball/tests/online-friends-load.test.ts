@@ -101,7 +101,8 @@ it.skipIf(!enabled)(
       await promisify(execFile)(process.execPath, [
         "apps/cryptball-server/build.mjs",
       ]);
-      const { BUILD, PROTOCOL, decodeSnapshot } = await import("../protocol");
+      const { BUILD, PROTOCOL, MULTIPLAYER_OPENING_TICKS, decodeSnapshot } =
+        await import("../protocol");
       const { Client: SDKClient } = await import("@colyseus/sdk");
       server = spawn(process.execPath, ["dist/cryptball-server/main.mjs"], {
         env: {
@@ -306,7 +307,8 @@ it.skipIf(!enabled)(
             if (frames % 30 === 0) peer.room.send("rematch");
             continue;
           }
-          if (peer.lobby?.phase !== "playing") continue;
+          if (peer.lobby?.phase !== "playing" || snapshot.phase !== "playing")
+            continue;
           const controller = snapshot.checkpoint.state.controllers.find(
             (c) => c.id === peer.room.sessionId,
           );
@@ -317,6 +319,7 @@ it.skipIf(!enabled)(
               generation: snapshot.generation,
               revision: controller.revision,
             });
+          if (snapshot.tick < MULTIPLAYER_OPENING_TICKS) continue;
           const target = snapshot.tick + 6;
           if (target <= peer.target) continue;
           peer.target = target;
@@ -339,7 +342,9 @@ it.skipIf(!enabled)(
         }
       }, 1000 / 30);
       await until(() =>
-        courts.every((players) => players[0].lobby?.phase === "playing"),
+        courts.every((players) =>
+          players.every((peer) => (peer.snapshot?.terminalSeq ?? 0) > 0),
+        ),
       );
       const baselineStart = performance.now();
       const baselineBefore = await metrics();

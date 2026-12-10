@@ -347,6 +347,7 @@ export class CryptballRoom extends Room {
         this.authority.advance();
         work.tickMs.observe(performance.now() - tickStarted);
         snapshotDue ||= this.authority.tick % 3 === 0 ||
+          (previousPhase === "countdown" && this.authority.phase === "playing") ||
           (previousPhase !== "results" && this.authority.phase === "results");
       }
       for (const client of this.clients) {

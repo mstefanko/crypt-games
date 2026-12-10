@@ -624,6 +624,7 @@ export class CryptballPresenter {
     presentationTick = s.tick,
     ballCorrectionAlpha = 1,
     weatherActive = false,
+    openingPlayerMarker = false,
   ) {
     const winter = isSnowballSport(s.sportId);
     if (winter && !this.winter) return;
@@ -859,7 +860,7 @@ export class CryptballPresenter {
         if (elapsed >= 650) this.cheers.delete(p.id);
         else if (!reducedMotion) cp.sprite.y -= Math.round(Math.sin(elapsed/650*Math.PI)*7);
       }
-      if (playerNames[p.id] || winter) {
+      if ((playerNames[p.id] || winter) && !(openingPlayerMarker && p.id === s.controlledId)) {
         const key = winter ? `player-name.winter.${p.id}` : `player-name.${p.id}`;
         const newLabel = !this.labels.has(key);
         const y = cp.sprite.y - (winter ? 49 : 65);
@@ -970,7 +971,7 @@ export class CryptballPresenter {
             alpha: segment === 0 ? 1 : 0.7,
           });
         }
-        if (winter) {
+        if (winter && !openingPlayerMarker) {
           const y = cp.sprite.y - cp.sampledPivot.y * scale - 5;
           this.polish.poly([foot.x - 6, y - 5, foot.x + 6, y - 5, foot.x, y + 1])
             .fill(0xffec96).stroke({ color: 0x172339, width: 2 });
@@ -984,7 +985,7 @@ export class CryptballPresenter {
             44 -
             (reducedMotion ? 0 : Math.round(Math.sin(presentationTick * 0.2))),
         ).zIndex = 1000;
-        this.sprites.get("control.arrow")!.visible = !winter;
+        this.sprites.get("control.arrow")!.visible = !winter && !openingPlayerMarker;
         if (p.dashCooldown > 0) {
           if (winter) this.marks.circle(foot.x, foot.y, 10).stroke({ width: 2, color: 0x234560 });
           this.marks.moveTo(foot.x, foot.y - 10)

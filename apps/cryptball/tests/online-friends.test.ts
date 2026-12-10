@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { REMATCH_TICKS, decodeSnapshot, encodeSnapshot } from "../protocol";
+import {
+  MULTIPLAYER_LOBBY_TICKS,
+  MULTIPLAYER_OPENING_TICKS,
+  REMATCH_TICKS,
+  decodeSnapshot,
+  encodeSnapshot,
+} from "../protocol";
 function court() {
   return new MatchAuthority("friends", true, "cryptball", false, true);
 }
@@ -47,7 +53,9 @@ describe("friends match lifecycle", () => {
     m.admit("a", "A");
     m.admit("b", "B");
     m.start("a");
-    for (let i = 0; i < 180; i++) m.advance();
+    const countdownTicks = MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS;
+    for (let i = 0; i < countdownTicks; i++) m.advance();
+    expect(m.session.getPhase()).toBe("play");
     m.admit("watch", "Viewer", undefined, "queue");
     expect(m.queue).toEqual(["watch"]);
     expect(() => {
@@ -101,7 +109,7 @@ describe("friends match lifecycle", () => {
     m.reconnect("watcher");
     expect(m.lobby()).toMatchObject({
       phase: "countdown",
-      countdown: 180,
+      countdown: MULTIPLAYER_LOBBY_TICKS,
       seats: [{ id: "a", ready: true }, { id: "watcher", ready: true }],
     });
   });

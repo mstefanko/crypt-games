@@ -53,7 +53,7 @@ vi.mock("@colyseus/sdk", () => {
 });
 import { createOnlineSession } from "../src/online/session";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { encodeSnapshot } from "../protocol";
+import { encodeSnapshot, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS } from "../protocol";
 let now = 0;
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
@@ -81,7 +81,7 @@ it("replays a late authoritative restart launch without jumping to its replayed 
     authority.ready(id);
   }
   authority.start();
-  for (let t = 0; t < 180; t++) authority.advance();
+  for (let t = 0; t < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; t++) authority.advance();
   const cp = authority.session.capture();
   cp.state.phase = "play";
   cp.state.phaseTicks = 0;

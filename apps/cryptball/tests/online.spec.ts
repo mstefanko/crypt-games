@@ -242,9 +242,10 @@ for (const [sportId, label] of [
   test(`${label} private invitation hydrates the sport, starts a match, and reconnects on reload`, async ({
     browser, baseURL,
   }, info) => {
+    const winter = sportId === "snowball" || sportId === "snowball-teams";
     const contexts = await Promise.all([
       browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] }),
-      browser.newContext({ permissions: ["clipboard-read", "clipboard-write"], ...(sportId === "snowball" && { hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } }) }),
+      browser.newContext({ permissions: ["clipboard-read", "clipboard-write"], ...(winter && { hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } }) }),
     ]);
     const [creator, returning] = await Promise.all(
       contexts.map((context) => context.newPage()),
@@ -338,6 +339,18 @@ for (const [sportId, label] of [
       if (sportId === "snowball")
         await returning.screenshot({ path: info.outputPath("online-waiting-short-actions.png") });
       await creator.getByRole("button", { name: sportId === "snowball" ? "Start match" : "Start with bots", exact: true }).click();
+      if (winter) {
+        await Promise.all([creator, returning].map(async (page, index) => {
+          const opening = page.locator('#game[data-opening="true"]');
+          await expect(opening.locator("#opening-countdown")).toHaveText(/^[123]$/);
+          await expect(opening.locator("#opening-controls")).toHaveAttribute("data-device",
+            index === 1 ? "touch" : "keyboard");
+          await expect(opening.locator("#opening-controls")).toBeVisible();
+          await expect(opening.locator("#opening-you")).toBeVisible();
+          await page.screenshot({ path: info.outputPath(`opening-court-${index}.png`) });
+          await expect(opening).toHaveCount(0);
+        }));
+      }
       for (const page of [creator, returning])
         await enterOnlineCourt(page, sportId, label);
       if (sportId === "snowball") {
@@ -651,7 +664,7 @@ test("a returning player recruits from the waiting room and sees the new countdo
     recruit.onMessage("*", () => {});
     recruit.send("ready");
     await page.getByRole("button", { name: "Start match", exact: true }).click();
-    await expect(page.getByRole("heading", { name: /Starting in/ })).toBeVisible();
+    await expect(page.locator('#game[data-opening="true"] #opening-countdown')).toBeVisible();
     await expect(page.locator(".victory-panel")).toHaveCount(0);
     await expect(page.locator("#game")).toHaveAttribute("data-phase", "play", { timeout: 15_000 });
   } finally {

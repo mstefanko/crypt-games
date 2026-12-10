@@ -6,6 +6,9 @@ import {
   decodeSnapshot,
   MAX_SNOWBALL_PACKET_BYTES,
   REMATCH_TICKS,
+  MULTIPLAYER_LOBBY_TICKS,
+  MULTIPLAYER_OPENING_TICKS,
+  isMultiplayerOpening,
   validateInput,
   quantizeCommand,
   resolveSportId,
@@ -20,15 +23,22 @@ import {
   type SportId,
   createCryptballSession,
 } from "../sim/session";
-function playing(count = 2, sportId: SportId = "cryptball") {
+function advanceToPlay(match: MatchAuthority) {
+  for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) match.advance();
+}
+function starting(count = 2, sportId: SportId = "cryptball") {
   const m = new MatchAuthority("test", false, sportId);
   for (let i = 0; i < count; i++) {
     m.join(`p${i}`, `Guest ${i}`);
     m.ready(`p${i}`);
   }
   if (count < 4) m.start();
-  for (let i = 0; i < 180; i++) m.advance();
   return m;
+}
+function playing(count = 2, sportId: SportId = "cryptball") {
+  const match = starting(count, sportId);
+  advanceToPlay(match);
+  return match;
 }
 function packet(
   m: MatchAuthority,
@@ -77,7 +87,7 @@ describe("online authority", () => {
     expect(m.phase).toBe("countdown");
     expect(m.capacity).toBe(4);
     expect(m.lobby().seats.every((p) => p.role === "field")).toBe(true);
-    for (let i = 0; i < 180; i++) m.advance();
+    advanceToPlay(m);
     m.drop("p2");
     expect(
       m.session.capture().state.controllers.find((c) => c.id === "p2")?.active,
@@ -178,7 +188,7 @@ describe("online authority", () => {
     expect(m.phase).toBe("results");
     m.rematch("p1");
     expect(m.phase).toBe("countdown");
-    expect(m.countdown).toBe(180);
+    expect(m.countdown).toBe(MULTIPLAYER_LOBBY_TICKS);
     expect(m.epoch).toBe(old + 1);
     expect(m.snapshot("p0", []).checkpoint.state.epoch).toBe(m.epoch);
     expect(m.peers.get("p0")!.queue).toEqual([]);
@@ -197,7 +207,7 @@ describe("multiplayer result and rematch", () => {
     match.ready("a");
     match.ready("b");
     match.start("a");
-    for (let i = 0; i < 180; i++) match.advance();
+    advanceToPlay(match);
     expect(match.lobby().seats.find(seat => seat.id === "b")).toMatchObject({ skin: "pilot" });
     match.remove("b");
     const checkpoint = match.session.capture();
@@ -247,7 +257,7 @@ describe("multiplayer result and rematch", () => {
     while (match.resultsTicksRemaining > 1) match.advance();
     expect(match.phase).toBe("results");
     match.advance();
-    expect(match.lobby()).toMatchObject({ phase: "countdown", countdown: 180, epoch: 2, returning: [] });
+    expect(match.lobby()).toMatchObject({ phase: "countdown", countdown: MULTIPLAYER_LOBBY_TICKS, epoch: 2, returning: [] });
     expect([...match.peers.keys()]).toEqual(["p0", "p1"]);
     expect(() => match.reconnect("p2")).toThrow("Seat expired");
   });
@@ -281,13 +291,82 @@ describe("multiplayer result and rematch", () => {
     match.drop("p1");
     expect(match.lobby().phase).toBe("waiting");
     match.reconnect("p1");
-    expect(match.lobby()).toMatchObject({ phase: "countdown", countdown: 180, epoch: 2 });
+    expect(match.lobby()).toMatchObject({ phase: "countdown", countdown: MULTIPLAYER_LOBBY_TICKS, epoch: 2 });
   });
 });
 
 describe("sport-specific online authority", () => {
+  it.each(SPORT_IDS)("freezes %s at the authoritative spawn until the opening releases", sportId => {
+    const match = starting(2, sportId);
+    expect(match.countdown).toBe(MULTIPLAYER_LOBBY_TICKS);
+    for (let tick = 1; tick < MULTIPLAYER_LOBBY_TICKS; tick++) match.advance();
+    expect(match.phase).toBe("countdown");
+    match.advance();
+    expect(match.phase).toBe("playing");
+    const spawn = match.session.capture();
+    expect(spawn.state).toMatchObject({ tick: 0, phase: "ready", phaseTicks: MULTIPLAYER_OPENING_TICKS });
+    expect(match.receive("p0", {
+      ...packet(match, "p0", 1, MULTIPLAYER_OPENING_TICKS),
+      command: { moveX: 1, strikeHeld: true, strikePressed: true },
+    })).toBe(false);
+    expect(match.snapshot("p0", []).feedback.rejectionReasons.inactive).toBe(1);
+    for (let tick = 1; tick < MULTIPLAYER_OPENING_TICKS; tick++) match.advance();
+    expect(match.session.capture()).toEqual({
+      ...spawn,
+      state: { ...spawn.state, tick: MULTIPLAYER_OPENING_TICKS - 1, phaseTicks: 1 },
+    });
+    expect(match.session.drainEvents()).toEqual([]);
+    match.advance();
+    const released = match.session.capture().state;
+    expect(released).toMatchObject({
+      tick: MULTIPLAYER_OPENING_TICKS, phase: "play", phaseTicks: 0,
+      remainingTicks: spawn.state.remainingTicks, players: spawn.state.players,
+    });
+    expect(match.session.drainEvents()).toMatchObject([{ type: "whistle", tick: MULTIPLAYER_OPENING_TICKS }]);
+    expect(match.lobby().seats.every(seat => seat.active)).toBe(true);
+    expect(match.receive("p0", packet(match, "p0", 2))).toBe(true);
+    if (released.guardian) expect(released.guardian.nextAttack - released.tick).toBe(30);
+    if (released.hockey) expect(released.ball.vy).not.toBe(0);
+    if (released.dodge) expect(released.dodge.subphase).toBe("live");
+  });
+  it("receipts opening inputs and executes a post-release slot sent two ticks early", () => {
+    const match = starting(2, "snowball");
+    for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS - 2; i++) match.advance();
+    expect(match.receive("p0", packet(match, "p0", 1, MULTIPLAYER_OPENING_TICKS))).toBe(false);
+    const fire = packet(match, "p0", 2, MULTIPLAYER_OPENING_TICKS + 1);
+    expect(match.receive("p0", { ...fire, command: { strikeHeld: true, strikePressed: true } })).toBe(true);
+    const received = match.snapshot("p0", []);
+    expect(received.terminalSeq).toBe(1);
+    expect(received.dispositions).toMatchObject([{ seq: 2, status: "accepted", executionTick: fire.tick }]);
+    const playerId = match.peers.get("p0")!.playerId;
+    match.advance();
+    match.advance();
+    expect(match.session.observe().snowball!.athletes[playerId].phase).toBe("ready");
+    match.advance();
+    expect(match.session.observe().snowball!.athletes[playerId].phase).toBe("charge");
+    const applied = match.snapshot("p0", []);
+    expect(applied.terminalSeq).toBe(2);
+    expect(applied.feedback.rejectionReasons["sequence-gap"]).toBe(0);
+  });
+  it.each(["crypt-dodge", "snowball-teams"] as const)("keeps the shorter %s restart after a drawn opening round", sportId => {
+    const match = playing(2, sportId);
+    const checkpoint = match.session.capture();
+    checkpoint.state.phase = "goal";
+    checkpoint.state.phaseTicks = 1;
+    Object.assign(checkpoint.state.dodge!, { subphase: "round-end", roundWinner: "draw", drawnRounds: 1 });
+    match.session.restore(checkpoint);
+    match.advance();
+    const restart = match.session.observe();
+    expect(restart).toMatchObject({
+      phase: "ready", phaseTicks: DODGE.countdown, dodge: { round: 1, subphase: "countdown" },
+    });
+    expect(isMultiplayerOpening(restart)).toBe(false);
+    for (let tick = 0; tick < DODGE.countdown; tick++) match.advance();
+    expect(match.session.observe()).toMatchObject({ phase: "play", dodge: { subphase: "live" } });
+  });
   it("retains a frozen neutral hockey faceoff after the room countdown", () => {
-    const match = playing(2, "cryptcheck");
+    const match = starting(2, "cryptcheck");
+    while (match.phase === "countdown") match.advance();
     const faceoff = match.session.capture();
     expect(faceoff.state.phase).toBe("ready");
     expect(faceoff.state.hockey?.faceoffLead).toHaveLength(2);
@@ -306,7 +385,7 @@ describe("sport-specific online authority", () => {
           slide: true,
         },
       }),
-    ).toBe(true);
+    ).toBe(false);
     match.advance();
     const after = match.session.capture();
     expect(after.state.remainingTicks).toBe(faceoff.state.remainingTicks);
@@ -470,7 +549,7 @@ describe("sport-specific online authority", () => {
     match.ready("a");
     match.ready("b");
     expect(match.start("a")).toBe(true);
-    for (let i = 0; i < 180; i++) match.advance();
+    advanceToPlay(match);
     expect(match.selectAvatar("a", "keeper")).toBe(false);
     if (friends) {
       match.admit("c", "C", "gators", "watch", "gentleman");
@@ -555,7 +634,7 @@ describe("sport-specific online authority", () => {
     match.ready("c");
     expect(match.start("a")).toBe(true);
     expect(match.setBotFill("a", !fill)).toBe(false);
-    for (let i = 0; i < 180; i++) match.advance();
+    advanceToPlay(match);
     expect(match.session.observe().players.map(player => player.id).sort()).toEqual(
       fill ? Array.from({length: 8}, (_, i) => `player-${i}`) : ["player-0", "player-2"]
     );
@@ -599,7 +678,7 @@ describe("Snowball teams", () => {
     match.ready("a");
     match.ready("b");
     expect(match.start("a")).toBe(true);
-    for (let i = 0; i < 180; i++) match.advance();
+    advanceToPlay(match);
     const snapshot = decodeSnapshot(encodeSnapshot(match.snapshot("a", [])));
     expect(snapshot.sportId).toBe("snowball-teams");
     expect(snapshot.checkpoint.state.players.map(player => player.team)).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
@@ -642,15 +721,8 @@ describe("Snowball teams", () => {
       match.ready(id);
     }
     expect(match.phase).toBe("countdown");
-    while (match.phase === "countdown") match.advance();
-    let seq = 1;
-    for (let i = 0; i < DODGE.countdown; i++) {
-      if (i % 20 === 0) {
-        for (const id of ids) expect(match.receive(id, { ...packet(match, id, seq), command: {} })).toBe(true);
-        seq++;
-      }
-      match.advance();
-    }
+    advanceToPlay(match);
+    const seq = 1;
     for (const id of ids) {
       const team = match.peers.get(id)!.team;
       const aim = team === 0 ? 128 : 0;
