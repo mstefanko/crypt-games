@@ -62,10 +62,14 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
     const duration = a.phase === "gather" ? SNOWBALL_GATHER_TICKS : a.phase === "throw" ? SNOWBALL_THROW_TICKS : 0;
     if (a.actionEnd !== a.actionStart + duration || (duration > 0 && a.actionEnd <= s.tick)) fail();
     if (a.health > 0) {
-      if (a.eliminatedTick !== null) fail();
+      if (a.eliminatedTick !== null || a.eliminatedBy !== undefined) fail();
       survivors++;
     } else if (a.eliminatedTick === null || !integer(a.eliminatedTick, 1, s.tick) ||
       a.phase !== "empty" || a.ducking || p.vx || p.vy || p.slideTicks || p.slideRecovery) fail();
+    if (a.eliminatedBy !== undefined) {
+      if (a.eliminatedBy === p.id || !ids.includes(a.eliminatedBy) ||
+        !snow.athletes[a.eliminatedBy]?.hits) fail();
+    }
     hits += a.hits;
     eliminated += SNOWBALL_HEALTH - a.health;
   }

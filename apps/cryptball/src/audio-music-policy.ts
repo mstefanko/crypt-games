@@ -5,7 +5,12 @@ import type { CryptScoreId, CryptStingKind } from './audio-score';
 export interface MusicStamp { matchId: string; epoch: number; generation: number; snapshotSeq: number }
 export interface MusicIntent { scene: CryptScoreId; pressure: number; alert: boolean; attackTell: boolean }
 /** Presentation only. All inputs must be confirmed observations, never prediction. */
-export function musicIntent(s: Observation): MusicIntent {
+export function musicIntent(s: Observation, snowballPlayerId: string | null = null): MusicIntent {
+  if (s.phase === 'results' && s.snowball?.winnerId) {
+    const scene = !snowballPlayerId ? 'snowball-neutral' :
+      s.snowball.winnerId === snowballPlayerId ? 'snowball-win' : 'snowball-loss';
+    return { scene, pressure: 0, alert: false, attackTell: false };
+  }
   const scene: CryptScoreId = s.phase === 'results' ? 'results' : s.sportId === 'snowball-teams' ? 'snowball' : s.sportId;
   const base = { scene, pressure: 0, alert: false, attackTell: false };
   if (s.phase === 'results') return base;
@@ -36,8 +41,8 @@ export function musicIntent(s: Observation): MusicIntent {
   return { ...base, pressure: pressure ? 1 : 0, alert: s.overtime };
 }
 export interface MusicObservation { stamp?: MusicStamp; tick: number; phase: Observation['phase']; score: readonly number[]; intent: MusicIntent; guardianOutcome: 'victory'|'defeat'|null }
-export function musicObservation(s: Observation, stamp?: MusicStamp): MusicObservation {
-  return { stamp: stamp && { ...stamp }, tick: s.tick, phase: s.phase, score: [...s.score], intent: musicIntent(s), guardianOutcome: s.guardian?.outcome ?? null };
+export function musicObservation(s: Observation, stamp?: MusicStamp, snowballPlayerId: string | null = null): MusicObservation {
+  return { stamp: stamp && { ...stamp }, tick: s.tick, phase: s.phase, score: [...s.score], intent: musicIntent(s, snowballPlayerId), guardianOutcome: s.guardian?.outcome ?? null };
 }
 export function continuousMusic(before: MusicObservation, next: MusicObservation): boolean {
   if (next.tick < before.tick) return false;
@@ -50,8 +55,7 @@ export function transitionSting(before: MusicObservation, next: MusicObservation
   if (!continuousMusic(before, next)) return null;
   if (next.phase === 'results' && before.phase !== 'results') {
     if (next.guardianOutcome) return next.guardianOutcome;
-    if (state.snowball?.winnerId)
-      return controlledTeam === null ? null : state.snowball.winnerId === state.controlledId ? 'victory' : 'defeat';
+    if (state.snowball) return null; // The finale arrangement opens with its own phrase.
     if (controlledTeam === null || state.winner === null || state.winner === 'draw') return null;
     return state.winner === controlledTeam ? 'victory' : 'defeat';
   }

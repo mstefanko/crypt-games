@@ -47,6 +47,7 @@ export function confirmedCombatPresentation(
             health: athlete.health,
             hits: athlete.hits,
             eliminatedTick: athlete.eliminatedTick,
+            eliminatedBy: athlete.eliminatedBy,
             invulnerableUntil: athlete.invulnerableUntil,
           },
         ])),

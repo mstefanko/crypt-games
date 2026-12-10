@@ -456,6 +456,11 @@ export class CryptballPresenter {
 
   private project = (x: number, y: number) => projectCourt(x, y, this.sport ?? undefined);
 
+  readonly loadSnowballFinaleAtlas = async () => {
+    await this.loadSport("snowball");
+    return this.winterAtlas;
+  };
+
   async loadSport(sport: SportId): Promise<void> {
     if (this.disposed) return;
     if (isNewMode(sport)) {

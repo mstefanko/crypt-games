@@ -1186,7 +1186,6 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 }
 .victory-hero-art:empty { background: none; }
 .victory-hero-art img { display: block; filter: drop-shadow(0 4px 5px #040c15c4); }
-.victory-portrait { width: auto; height: 176px; max-width: 100%; object-fit: contain; image-rendering: pixelated; }
 .victory-crest { width: 20px; height: 20px; object-fit: contain; }
 .victory-hero-art .victory-crest { width: clamp(50px, 10vw, 104px); height: auto; max-width: 44%; }
 .victory-hero-art .victory-crest:only-child { width: clamp(68px, 15vw, 126px); max-width: 82%; }
@@ -1285,7 +1284,6 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   .victory-headline h2 { font-size: clamp(26px, 8vw, 38px); }
   #overlay .victory-hero .victory-eyebrow { margin-bottom: 8px; font-size: 10px; }
   .victory-hero-art { gap: 4px; padding-inline: 6px; }
-  .victory-portrait { height: 120px; }
   .victory-details { grid-template-columns: minmax(0, 1fr); padding: 8px; gap: 8px; }
   .victory-next { display: grid; padding: 9px 10px; gap: 8px; }
   .victory-actions { display: grid; grid-template-columns: 1.1fr 1fr; }
@@ -1297,7 +1295,6 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   .victory-headline { padding: 12px 0 12px 16px; }
   .victory-headline h2 { font-size: clamp(24px, 4.4vw, 40px); }
   #overlay .victory-hero .victory-eyebrow { margin-bottom: 6px; }
-  .victory-portrait { height: 112px; }
   .victory-hero-art .victory-crest:only-child { width: 86px; }
   .victory-details, .victory-next { gap: 8px; padding: 6px 9px 8px; }
   .victory-live-kind, .victory-live-state { font-size: 11px; }
@@ -1594,4 +1591,97 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   border-top-color: var(--opening-uniform);
   border-bottom: 0;
   filter: drop-shadow(0 1px #142538);
+}
+
+/* The court stays in the results hero while the live online regions refresh. */
+.victory-hero[data-art="snowball"] {
+  grid-template-columns: minmax(0, 1fr) min(53%, 365px);
+}
+.snowball-finale {
+  width: min(100%, 352px);
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #8ab2c4;
+  border-radius: 9px;
+  background: #142c3ecf;
+  color: #fff1db;
+  box-shadow: 0 5px 18px #060f1aa8;
+}
+.snowball-finale-field {
+  display: flex;
+  align-items: end;
+  justify-content: space-around;
+  aspect-ratio: 320 / 144;
+  background: linear-gradient(#18334a44, #b7e1f62b), var(--finale-clearing) center 42% / cover;
+}
+.snowball-finale-field canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+.snowball-finale-field img {
+  width: auto;
+  height: 92%;
+  max-width: 50%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.snowball-finale-labels {
+  display: flex;
+  padding: 5px 0 7px;
+  border-top: 1px solid #bddce9;
+  text-align: center;
+  line-height: 1.15;
+}
+.snowball-finale-labels > span {
+  flex: 1;
+  min-width: 0;
+  padding: 0 7px;
+  overflow-wrap: anywhere;
+}
+.snowball-finale-labels > span + span { border-left: 1px solid #526f82; }
+.snowball-finale-labels small {
+  display: block;
+  color: var(--finale-uniform);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+.snowball-finale-labels strong { font-size: 13px; }
+#game[data-surface="match"] #overlay.snowball-results { max-width: none; }
+#overlay.snowball-results:not([hidden]) {
+  display: grid;
+  grid-template: minmax(0, max-content) auto / minmax(0, 1fr);
+  align-content: center;
+  align-items: stretch;
+  background: radial-gradient(ellipse at 50% 35%, #132638b8, #0d1726e8 80%);
+  padding: 8px 12px;
+  overflow: hidden;
+}
+.snowball-results-details {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 6px;
+  overflow: auto;
+  scrollbar-color: #5d7d8b #172733;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.snowball-results-details > * { flex-shrink: 0; }
+.snowball-results-details .snowball-finale { width: min(440px, 100%); }
+.snowball-results-details .snow-placements { margin: 0; border: 1px solid #547486; border-radius: 6px; }
+#overlay.snowball-results .menu-actions { justify-self: center; }
+@media (max-width: 520px) and (orientation: portrait) {
+  .victory-hero[data-art="snowball"] { grid-template-columns: minmax(0, 1fr); }
+  .victory-hero[data-art="snowball"] .victory-headline { padding: 10px 12px 0; }
+  .victory-hero[data-art="snowball"] .victory-hero-art { padding: 8px 10px; }
+}
+@media (max-height: 470px) and (orientation: landscape) {
+  #overlay.snowball-results { gap: 5px; }
+  .snowball-results-details .snowball-finale { width: min(100%, 232px); }
+  .victory-hero[data-art="snowball"] .snowball-finale { width: min(100%, 245px); }
 }

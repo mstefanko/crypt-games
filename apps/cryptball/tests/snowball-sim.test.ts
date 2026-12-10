@@ -292,6 +292,7 @@ describe("Snowball free-for-all", () => {
     const target = checkpoint.state.snowball!.athletes[defender.id];
     expect(target.health).toBe(initialHealth - damage);
     expect(target.eliminatedTick !== null).toBe(target.health === 0);
+    expect(target.eliminatedBy).toBe(target.health === 0 ? attacker.id : undefined);
     if (damage) {
       const player = checkpoint.state.players.find(p => p.id === defender.id)!;
       expect(snowballDodgePhase(player)).toBeNull();
@@ -299,6 +300,20 @@ describe("Snowball free-for-all", () => {
     }
     const replica = createCryptballSession(options);
     replica.restore(checkpoint);
+    if (target.health === 0) {
+      const legacy = structuredClone(checkpoint);
+      delete legacy.state.snowball!.athletes[defender.id].eliminatedBy;
+      replica.restore(legacy);
+      expect(replica.capture()).toEqual(legacy);
+      for (const eliminatedBy of [defender.id, "player-99", undefined]) {
+        const corrupt = structuredClone(checkpoint);
+        if (eliminatedBy === undefined) corrupt.state.snowball!.athletes[attacker.id].eliminatedBy = defender.id;
+        else corrupt.state.snowball!.athletes[defender.id].eliminatedBy = eliminatedBy;
+        expect(() => replica.restore(corrupt)).toThrow(/Invalid Snowball checkpoint/);
+        expect(replica.capture()).toEqual(legacy);
+      }
+      replica.restore(checkpoint);
+    }
     for (let i = 0; i < SNOWBALL_DIVE_REUSE_TICKS; i++) {
       session.stepParticipants({});
       replica.stepParticipants({});
@@ -362,10 +377,30 @@ describe("Snowball free-for-all", () => {
     expect(s.phase).toBe("results");
     expect(snow.winnerId).toBe(snow.tieOrder[0]);
     expect(snow.finishReason).toBe("simultaneous");
+    expect(snow.athletes[a.id].eliminatedBy).toBe(b.id);
+    expect(snow.athletes[b.id].eliminatedBy).toBe(a.id);
     expect(snow.tiebreakReason).toBe("seed");
     expect(snow.placements.map((p) => [p.place, p.health, p.hits])).toEqual([[1, 0, 1], [2, 0, 1]]);
     tick({ [a.id]: { strikePressed: true, moveX: 1 } });
     expect(a.x).toBe(-20 * F);
+  });
+
+  it("credits an airborne final hit after its thrower is eliminated", () => {
+    const { s, tick, snow, a, b } = fixture(["player-0", ...ids]);
+    const c = s.players[2]!;
+    Object.assign(a, { x: -20 * F, y: -65 * F });
+    Object.assign(b, { x: 20 * F, y: -65 * F });
+    Object.assign(c, { x: 70 * F, y: -65 * F });
+    snow.athletes[b.id].health = snow.athletes[c.id].health = 1;
+    fire(s, a.id, 7, -65, SNOWBALL_STANDING_HEIGHT);
+    fire(s, b.id, 52, -65, SNOWBALL_STANDING_HEIGHT);
+    tick();
+    expect(snow.athletes[b.id].eliminatedBy).toBe(a.id);
+    expect(snow.athletes[c.id].health).toBe(1);
+    for (let i = 0; i < 5 && s.phase !== "results"; i++) tick();
+    expect(snow.winnerId).toBe(a.id);
+    expect(snow.athletes[c.id].eliminatedBy).toBe(b.id);
+    expect(snow.placements.find(p => p.place === 2)?.playerId).toBe(c.id);
   });
 
   it("ranks survivors by health at timeout", () => {

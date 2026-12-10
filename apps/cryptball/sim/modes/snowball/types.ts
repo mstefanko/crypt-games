@@ -11,6 +11,7 @@ export interface SnowballAthlete {
   primaryHeld: boolean;
   invulnerableUntil: number;
   eliminatedTick: number | null;
+  eliminatedBy?: string;
   sequence: number;
   charge: number;
   releaseHeight: number;

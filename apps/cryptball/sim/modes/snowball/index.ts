@@ -230,6 +230,7 @@ function resolveShots(s: State, start: Map<string, Point>) {
     if (!a.health) {
       phase(a, "empty", s.tick);
       a.eliminatedTick = s.tick;
+      a.eliminatedBy = shot.ownerId;
       a.primaryHeld = false;
       event(s, "snowball-eliminated", p, { ownerId: shot.ownerId });
     }

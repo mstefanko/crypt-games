@@ -71,11 +71,11 @@ afterEach(async () => {
 
 describe("original crypt score", () => {
   it("has distinct valid arrangements with silent optional pressure tracks", () => {
-    expect(CRYPT_SCORE_REGISTRY).toHaveLength(9);
+    expect(CRYPT_SCORE_REGISTRY).toHaveLength(12);
     for (const [id] of CRYPT_SCORE_REGISTRY) {
       const score = cryptScore(id);
       expect(validateScore(score)).toEqual({ valid: true, errors: [] });
-      if (id === 'menu' || id === 'results') continue;
+      if (id === 'menu' || id === 'results' || id.startsWith('snowball-')) continue;
       const normal = compileScore(score, { energy: 1 }), full = compileScore(score, { energy: 2 });
       expect(full.length).toBeGreaterThan(normal.length);
       expect(full.filter(n => !n.trackId.startsWith('pressure-'))).toEqual(normal);
@@ -343,6 +343,31 @@ describe('confirmed adaptive score', () => {
     expect(device.starts).toBe(starts);
     expect(recording.context.createBufferSource).toHaveBeenCalledTimes(1);
     expect(device.renders).toHaveLength(0);
+  });
+  it.each(['win', 'loss', 'neutral'] as const)('plays the Snowball %s arrangement once and restores the match and title scores', async outcome => {
+    const audio = await running();
+    const state = createCryptballSession({ sportId: 'snowball' }).observe();
+    const side = outcome === 'neutral' ? null : 0;
+    state.phase = 'play';
+    audio.observeMusic(state, stamp(1), side);
+    await vi.waitFor(() => expect(device.scenes.at(-1)).toBe('crypt-garage-mittens'));
+    state.tick++;
+    state.phase = 'results';
+    state.snowball!.winnerId = outcome === 'win' ? state.controlledId : state.players.find(p => p.id !== state.controlledId)!.id;
+    audio.observeMusic(state, stamp(2), side);
+    await vi.waitFor(() => expect(device.scenes.at(-1)).toBe(`crypt-snowball-${outcome}`));
+    const starts = device.starts;
+    audio.observeMusic(state, stamp(2), side);
+    audio.observeMusic(state, stamp(3, 1), side);
+    expect(device.starts).toBe(starts);
+    expect(device.renders).toHaveLength(0);
+
+    audio.resetMatch();
+    state.phase = 'ready';
+    audio.observeMusic(state, { ...stamp(1), matchId: 'room:2', epoch: 2 }, side);
+    await vi.waitFor(() => expect(device.scenes.at(-1)).toBe('crypt-garage-mittens'));
+    audio.titleCue();
+    await vi.waitFor(() => expect(device.scenes.at(-1)).toBe('crypt-concept-menu'));
   });
   it('uses next-bar fades, replaces unstarted requests and holds audible pressure for two bars', async () => {
     const mixer = new CourtMixer(); mixer.selectScene('cryptball');

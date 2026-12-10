@@ -272,7 +272,7 @@ export class CryptballAudio {
     const beforeStamp = previous?.stamp;
     if (stamp && beforeStamp && stamp.matchId === beforeStamp.matchId && stamp.epoch === beforeStamp.epoch &&
       (stamp.generation < beforeStamp.generation || (stamp.generation === beforeStamp.generation && stamp.snapshotSeq <= beforeStamp.snapshotSeq))) return;
-    const next = musicObservation(state, stamp);
+    const next = musicObservation(state, stamp, controlledTeam === null ? null : state.controlledId);
     // Duplicate snapshots do not consume transitions or cancel queued automation.
     if (previous && previous.tick === next.tick && JSON.stringify(previous.stamp) === JSON.stringify(next.stamp)) return;
     const continuous = previous !== null && continuousMusic(previous, next);
