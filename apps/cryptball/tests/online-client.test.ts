@@ -1887,3 +1887,109 @@ it("sends side selections only in a waiting Snowball team room", async () => {
   client.selectSide(0);
   expect(fake.sent).toHaveLength(before);
 });
+
+it.each(["takeover", "view reset", "coalesced reactivation", "already inactive", "replacement", "elimination"] as const)(
+  "uses accepted Snowball controller checkpoints for %s",
+  async scenario => {
+    const authority = new MatchAuthority("room", true, "snowball-teams");
+    for (const id of ["p0", "p1"]) {
+      authority.join(id, id);
+      authority.ready(id);
+    }
+    expect(authority.start("p0")).toBe(true);
+    advanceToPlay(authority);
+
+    const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball-teams" });
+    await client.connect("quick");
+    fake.messages.get("lobby")!(authority.lobby());
+    const send = (snapshot = authority.snapshot("p0", [])) =>
+      fake.messages.get("snapshot")!(encodeSnapshot(snapshot));
+    const setRemoteX = (x: number) => {
+      const checkpoint = authority.session.capture();
+      const controller = checkpoint.state.controllers.find(c => c.id === "p1")!;
+      const player = checkpoint.state.players.find(p => p.id === controller.playerId)!;
+      player.x = x * 256;
+      player.y = 62 * 256;
+      if (scenario === "elimination" && x > -160) {
+        const dodge = checkpoint.state.dodge!;
+        dodge.athletes[player.id].lives = 0;
+        dodge.balls = dodge.balls.filter(ball => ball.mode.holderId !== player.id);
+        dodge.ball = dodge.balls[0].mode;
+        checkpoint.state.ball = dodge.balls[0].physical;
+        checkpoint.state.possessionId = dodge.ball.holderId;
+        const side = player.team === 0 ? -1 : 1;
+        const slot = checkpoint.state.players.indexOf(player) % 4;
+        player.x = side * (158 + slot * 22) * 256;
+        player.y = side * 75 * 256;
+      }
+      authority.session.restore(checkpoint);
+      return player.id;
+    };
+    const athleteId = setRemoteX(-160);
+    if (scenario === "already inactive") authority.suspend("p1", true);
+    const initial = authority.snapshot("p0", []);
+    send(initial);
+    expect(client.takePresentationCorrection()!.handoff.started).toEqual([]);
+    const interpolation = new FrameInterpolation();
+    now = 84;
+    interpolation.draw(client.observe(), now);
+
+    authority.suspend("p1", true);
+    setRemoteX(-136);
+    const takeover = authority.snapshot("p0", []);
+    send(takeover);
+    send(initial); // A reordered active checkpoint cannot cancel or restart the edge.
+    if (scenario === "coalesced reactivation") authority.suspend("p1", false);
+    if (scenario === "replacement") {
+      const checkpoint = authority.session.capture();
+      checkpoint.state.controllers.find(controller => controller.id === "p1")!.id = "replacement";
+      checkpoint.state.participantStats.replacement = checkpoint.state.participantStats.p1;
+      delete checkpoint.state.participantStats.p1;
+      authority.session.restore(checkpoint);
+    } else {
+      setRemoteX(-135);
+    }
+    send();
+    send(takeover); // A stale inactive packet cannot reopen a canceled edge.
+
+    const correction = client.takePresentationCorrection()!;
+    expect(correction.reset).toBe(false);
+    const startsHandoff = scenario === "takeover" || scenario === "view reset";
+    expect(correction.handoff.started).toEqual(startsHandoff ? [athleteId] : []);
+    const position = (state: typeof correction.after) => state.players.find(p => p.id === athleteId)!;
+    now = 100;
+    interpolation.correct(correction.before, correction.after, now, correction.key, correction.reset, correction.handoff);
+    const drawn = position(interpolation.draw(correction.after, now));
+    expect(drawn.x).toBe(startsHandoff ? -160 * 256 : position(correction.after).x);
+    if (scenario === "elimination") {
+      expect(Math.abs(drawn.y)).toBe(75 * 256);
+      expect(drawn).toEqual(position(correction.after));
+    }
+
+    if (scenario === "takeover") {
+      authority.suspend("p1", false);
+      send();
+      const reactivation = client.takePresentationCorrection()!;
+      expect(reactivation.handoff.ended).toEqual([athleteId]);
+      now = 116;
+      interpolation.correct(reactivation.before, reactivation.after, now, reactivation.key,
+        reactivation.reset, reactivation.handoff);
+      expect(position(interpolation.draw(reactivation.after, now)).x).toBe(-135 * 256);
+    }
+    if (scenario === "view reset") {
+      // Local suspension and resumption complete before the next checkpoint
+      // observes the change, so the local authority revision stays unchanged.
+      client.suspend();
+      client.resume();
+      setRemoteX(-131);
+      send();
+      const resumed = client.takePresentationCorrection()!;
+      expect(resumed.reset).toBe(false);
+      expect(resumed.handoff).toEqual({ started: [], ended: [], reset: true });
+      now = 116;
+      interpolation.correct(resumed.before, resumed.after, now, resumed.key, resumed.reset, resumed.handoff);
+      expect(position(interpolation.draw(resumed.after, now)).x).toBe(-135 * 256);
+      expect(position(interpolation.draw(resumed.after, 132)).x).toBeGreaterThan(-135 * 256);
+    }
+  },
+);

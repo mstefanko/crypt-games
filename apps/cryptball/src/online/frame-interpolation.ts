@@ -1,5 +1,8 @@
 import type { Observation } from "../contract";
+import { FIXED } from "../../sim/rules";
 import { SPORT_BALL_PROFILES } from "../../sim/sports-spec";
+import { coverContact, snowballCanStand, type Point } from "../../sim/modes/snowball/geometry";
+import { SNOW_BODY_RADIUS } from "../../sim/modes/snowball/spec";
 import {
   applyPoses,
   extractPoses,
@@ -8,12 +11,33 @@ import {
   type PoseFrame,
 } from "./poses";
 
+type HandoffCorrection = {
+  started: readonly string[];
+  ended: readonly string[];
+  reset?: boolean;
+};
+type HandoffOffset = { offset: EntityPose; at: number; limit: number };
+const STATIONARY_HANDOFF_LIMIT = 32 * FIXED;
+// A moving controller can diverge farther during replay. Use half the
+// 96-unit/s walking speed, expressed as fixed displacement per 60 Hz tick.
+const MOVING_HANDOFF_MIN_SPEED = 48 * FIXED / 60;
+const MOVING_HANDOFF_LIMIT = 56 * FIXED;
+const HANDOFF_MINIMUM = FIXED;
+const correctionDecay = (now: number, at: number) => Math.exp(-Math.max(0, now - at) / 65);
+
+function clearBodyTravel(from: Point, to: Point) {
+  return snowballCanStand(from) && snowballCanStand(to) &&
+    !coverContact(from, { x: to.x - from.x, y: to.y - from.y }, 0, SNOW_BODY_RADIUS);
+}
+
 /** One render owner. Adjacent predicted ticks share a coherent timeline; never extrapolate. */
 export class FrameInterpolation {
   private previous: PoseFrame | null = null;
   private current: PoseFrame | null = null;
   private source: Observation | null = null;
   private offsets = new Map<string, EntityPose>();
+  private handoffOffsets = new Map<string, HandoffOffset>();
+  private lastDrawn: Map<string, EntityPose> | null = null;
   private correctedAt = 0;
   private identity: string | number | undefined;
   private time = 0;
@@ -22,8 +46,13 @@ export class FrameInterpolation {
     this.current = null;
     this.source = null;
     this.offsets.clear();
+    this.resetHandoffs();
     this.identity = undefined;
     this.time = 0;
+  }
+  resetHandoffs() {
+    this.handoffOffsets.clear();
+    this.lastDrawn = null;
   }
   capture(state: Observation) {
     const next = extractPoses(state);
@@ -35,6 +64,7 @@ export class FrameInterpolation {
     ) {
       this.previous = next;
       this.offsets.clear();
+      this.resetHandoffs();
     } else if (next.tick > this.current.tick) this.previous = this.current;
     this.current = next;
     this.source = state;
@@ -46,12 +76,15 @@ export class FrameInterpolation {
     now: number,
     identity: string | number,
     reset = false,
+    handoff?: HandoffCorrection,
   ) {
     const a = extractPoses(before),
       b = extractPoses(after);
-    const decay = Math.exp(-Math.max(0, now - this.correctedAt) / 65),
-      old = this.offsets;
+    const decay = correctionDecay(now, this.correctedAt),
+      old = this.offsets,
+      oldHandoffs = this.handoffOffsets;
     this.offsets = new Map();
+    this.handoffOffsets = new Map();
     this.correctedAt = now;
     const continuous =
       !reset &&
@@ -59,6 +92,10 @@ export class FrameInterpolation {
       a.tick === b.tick &&
       a.key === b.key &&
       (!this.current || this.current.key === a.key);
+    const handoffContinuous = continuous && !handoff?.reset && after.sportId === "snowball-teams" &&
+      after.phase === "play" &&
+      (!this.current || (this.current.tick <= a.tick && this.current.tick >= a.tick - 1));
+    if (!handoffContinuous) this.lastDrawn = null;
     if (continuous) {
       for (const [id, next] of b.entities) {
         const previous = a.entities.get(id),
@@ -71,6 +108,38 @@ export class FrameInterpolation {
         const x = previous.x - next.x + (offset?.x ?? 0) * decay,
           y = previous.y - next.y + (offset?.y ?? 0) * decay,
           z = previous.z - next.z + (offset?.z ?? 0) * decay;
+        const playerId = handoffContinuous && id.startsWith("player:") ? id.slice(7) : "";
+        if (playerId && playerId !== after.controlledId &&
+            after.dodge!.athletes[playerId]?.lives > 0) {
+          const started = handoff?.started.includes(playerId);
+          const ended = handoff?.ended.includes(playerId);
+          const carry = ended ? undefined : oldHandoffs.get(id);
+          const weight = carry && sameGeneration(carry.offset, next)
+            ? correctionDecay(now, carry.at) : 0;
+          const carryX = (carry?.offset.x ?? 0) * weight;
+          const carryY = (carry?.offset.y ?? 0) * weight;
+          const hasTail = Math.hypot(carryX, carryY) > HANDOFF_MINIMUM;
+          if (started || hasTail) {
+            const motionLimit = previous.speed >= MOVING_HANDOFF_MIN_SPEED
+              ? MOVING_HANDOFF_LIMIT : STATIONARY_HANDOFF_LIMIT;
+            const limit = started ? motionLimit : carry!.limit;
+            const correctionLimit = started ? motionLimit : 12 * FIXED;
+            const dx = x + (hasTail ? carryX : 0);
+            const dy = y + (hasTail ? carryY : 0);
+            const span = Math.hypot(dx, dy);
+            if (span > HANDOFF_MINIMUM && span <= limit &&
+                Math.hypot(previous.x - next.x, previous.y - next.y) <= correctionLimit &&
+                clearBodyTravel(previous, next) &&
+                clearBodyTravel({ x: Math.round(next.x + dx), y: Math.round(next.y + dy) }, next)) {
+              // Unchanged checkpoints leave the active offset on its original clock.
+              this.handoffOffsets.set(id, hasTail && x === 0 && y === 0
+                ? carry!
+                : { offset: { ...next, x: dx, y: dy }, at: now, limit });
+              continue;
+            }
+            if (started) continue;
+          }
+        }
         if (Math.hypot(x, y, z) <= 12 * 256)
           this.offsets.set(id, { ...next, x, y, z });
       }
@@ -122,7 +191,7 @@ export class FrameInterpolation {
     const a = this.previous!,
       b = this.current!,
       t = Math.max(0, Math.min(1, alpha)),
-      decay = Math.exp(-Math.max(0, now - this.correctedAt) / 65);
+      decay = correctionDecay(now, this.correctedAt);
     const poses = new Map<string, EntityPose>();
     for (const [id, next] of b.entities) {
       const previous = a.entities.get(id),
@@ -145,7 +214,7 @@ export class FrameInterpolation {
               ? offset[key] * decay
               : 0),
         );
-      poses.set(id, {
+      const base = {
         ...next,
         x: mix("x"),
         y: mix("y"),
@@ -155,8 +224,22 @@ export class FrameInterpolation {
             : 0,
           mix("z"),
         ),
-      });
+      };
+      const handoff = this.handoffOffsets.get(id);
+      let drawn = base;
+      if (handoff) {
+        const weight = correctionDecay(now, handoff.at);
+        const dx = handoff.offset.x * weight, dy = handoff.offset.y * weight;
+        const candidate = { ...base, x: Math.round(base.x + dx), y: Math.round(base.y + dy) };
+        const last = this.lastDrawn?.get(id);
+        if (continuous && sameGeneration(handoff.offset, next) &&
+            Math.hypot(dx, dy) > HANDOFF_MINIMUM && clearBodyTravel(candidate, base) &&
+            (!last || clearBodyTravel(last, candidate))) drawn = candidate;
+        else this.handoffOffsets.delete(id);
+      }
+      poses.set(id, drawn);
     }
+    if (state.sportId === "snowball-teams") this.lastDrawn = poses;
     return applyPoses(state, poses);
   }
 }

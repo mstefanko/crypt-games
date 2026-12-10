@@ -1,9 +1,9 @@
-import { isSnowballSport, SPORTS } from "../sim/sports-spec";
+import { SPORTS } from "../sim/sports-spec";
 import type { SnowballSkin } from "../protocol";
 import { SNOWBALL_UNIFORMS, type SnowballColor } from "../sim/snowball-colors";
 import type { SportId } from "./contract";
 
-type Device = "keyboard" | "gamepad" | "touch";
+export type ControlDevice = "keyboard" | "gamepad" | "touch";
 type Hint = readonly [action: string, ...keys: string[]];
 type Identity = {
   label: string;
@@ -13,42 +13,50 @@ type Identity = {
 
 function keyboardHints(sport: SportId): Hint[] {
   const move: Hint = ["Move", "WASD", "↑←↓→"];
-  if (isSnowballSport(sport))
-    return [move, ["Pack standing still", "E"],
-      [sport === "snowball" ? "Hold / release to throw" : "Tap / charge throw", "J", "Left click"],
-      ["Crouch behind cover", "C"], ["Dive", "Space"]];
   if (sport === "crypt-dodge")
     return [move, ["Catch / hold to throw", "J", "Left click"], ["Pass", "K"], ["Dive", "Shift"]];
   const { strike, pass, slide } = SPORTS[sport].controls;
   return [move, [strike, "J", "Left click"], [pass, "K"], [slide, "Shift"]];
 }
 
-function gamepadHints(sport: SportId): Hint[] {
+function snowballHints(sport: SportId, device: ControlDevice, leftHanded: boolean): Hint[] {
+  const throwing = sport === "snowball-teams" ? "Tap to throw. Hold for power, then release." : "Hold, then release to throw";
+  if (device === "touch") {
+    const move = leftHanded ? "Right half" : "Left half";
+    const action = leftHanded ? "Left half" : "Right half";
+    return [
+      ["Drag to run", move], ["Drag to aim", action],
+      ["Stand still and tap to pack", action],
+      [throwing, action],
+      ["Hold to crouch behind low cover", "Duck"], ["Tap to dive", "Dive"],
+    ];
+  }
+  const pad = device === "gamepad";
   return [
-    ["Move / aim", "L stick", "R stick"], ["Pack standing still", "X"],
-    sport === "snowball" ? ["Hold / release to throw", "A"] : ["Tap / charge throw", "A"],
-    ["Crouch behind cover", "LB"], ["Dive", "RB"],
+    pad ? ["Run", "Left stick"] : ["Run", "WASD", "Arrows"],
+    ["Aim", pad ? "Right stick" : "Mouse"],
+    ["Pack while standing still", pad ? "X" : "E"],
+    [throwing, ...(pad ? ["A"] : ["J", "Left click"])],
+    ["Hold to crouch behind low cover", pad ? "LB" : "C"],
+    ["Dive in your movement direction", pad ? "RB" : "Space"],
   ];
 }
 
-const touchActions: Record<SportId, readonly [tap: string, hold: string, extra: Hint]> = {
+const touchActions: Record<Exclude<SportId, "snowball" | "snowball-teams">, readonly [tap: string, hold: string, extra: Hint]> = {
   cryptball: ["Pass / slide", "Shoot", ["Slide", "Flick"]],
   cryptkick: ["Pass / tackle", "Shoot", ["Slide tackle", "Flick"]],
   cryptcheck: ["Pass / poke", "Shoot", ["Body-check", "Flick"]],
   "rift-volley": ["Serve / set / dig", "Attack", ["Dig", "Flick"]],
   "crypt-dodge": ["Catch / pass", "Throw", ["Dive", "Flick"]],
   "crypt-guardian": ["Evade / pass", "Catch / throw", ["Revive downed ally", "Hold nearby"]],
-  snowball: ["Pack standing still", "Release to throw", ["Hold behind cover", "Duck"]],
-  "snowball-teams": ["Pack / quick-throw", "Charge throw", ["Hold behind cover", "Duck"]],
 };
 
-function touchHints(sport: SportId, leftHanded: boolean): Hint[] {
+function touchHints(sport: keyof typeof touchActions, leftHanded: boolean): Hint[] {
   const [tap, hold, extra] = touchActions[sport];
   return [
     ["Drag to move", leftHanded ? "Right half" : "Left half"],
     [tap, leftHanded ? "Left half" : "Right half", "Tap"],
     [hold, "Hold / release"], extra,
-    ...(isSnowballSport(sport) ? [["Dive", "Dive button"] as const] : []),
   ];
 }
 
@@ -106,7 +114,7 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
   let measured: (Placement & { bounds: DOMRect }) | undefined;
   let markerX: number | undefined, markerY: number | undefined;
 
-  function update(remaining: number, sport: SportId, device: Device, leftHanded: boolean, identity?: Identity) {
+  function update(remaining: number, sport: SportId, device: ControlDevice, leftHanded: boolean, identity?: Identity) {
     const value = Math.ceil(remaining / 60);
     const active = value > 0;
     if (active !== (lastDigit > 0)) {
@@ -141,8 +149,9 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
       const { skin, uniform } = identity.portrait;
       image.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${SNOWBALL_UNIFORMS[uniform].assetPrefix}.png`;
     }
-    const rows = device === "touch" ? touchHints(sport, leftHanded)
-      : device === "gamepad" && isSnowballSport(sport) ? gamepadHints(sport) : keyboardHints(sport);
+    const rows = sport === "snowball" || sport === "snowball-teams" ? snowballHints(sport, device, leftHanded)
+      : device === "touch" ? touchHints(sport, leftHanded)
+      : keyboardHints(sport);
     hints.replaceChildren(...rows.map(([action, ...keys]) => {
       const row = document.createElement("li");
       const caps = document.createElement("div");

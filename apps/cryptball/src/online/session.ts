@@ -8,6 +8,7 @@ import { InputScheduler, replaySchedule } from "./input-scheduler";
 import { Recovery } from "./recovery";
 import { confirmedCombatPresentation, DodgeFlightPresentation } from "./confirmed-combat";
 import { CosmeticLedger } from "./cosmetics";
+import { sceneKey } from "./poses";
 import {
   createCryptballSession,
   SPORT_IDS,
@@ -95,7 +96,13 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   const clock = new NetworkClock();
   const scheduler = new InputScheduler();
   const recovery = new Recovery();
-  let presentationCorrection: { before: Observation; after: Observation; reset: boolean; key: string } | null = null;
+  let presentationCorrection: {
+    before: Observation;
+    after: Observation;
+    reset: boolean;
+    key: string;
+    handoff: { started: string[]; ended: string[]; reset: boolean };
+  } | null = null;
   const cosmetics = new CosmeticLedger();
   let previousPrediction: Observation | null = null;
   let lastPresentedState: Observation | null = null;
@@ -119,7 +126,9 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   let authority: Observation | null = null;
   let finalObservation: { epoch: number; state: Observation } | null = null;
   let requestedNextEpoch: number | undefined;
-  let authoritativeControllers: {id:string;team:0|1;playerId:string}[] = [];
+  let authoritativeControllers: Pick<Snapshot["checkpoint"]["state"]["controllers"][number],
+    "id" | "team" | "playerId" | "active" | "revision">[] = [];
+  let handoffViewReset = false;
 
   const diagnostics = {
     rttMs: 80,
@@ -220,6 +229,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     session.restore(snapshot.checkpoint);
     if (launchCandidate) launchSamples.push(session.sampleBallPose());
     options.onPerformance?.({ kind: "snapshot-restore", at: performance.now(), fields: { durationMs: performance.now() - restoreStarted, snapshotSeq: snapshot.snapshotSeq } });
+    const previousAuthority = authority;
     authority = participantObservation(snapshot.participantId);
     if (snapshot.phase === "results" && authority.phase === "results" &&
         finalObservation?.epoch !== snapshot.epoch)
@@ -229,7 +239,28 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     if (suspended || authorityCovered)
       coveredView.ingest(authority, performance.now(), `${snapshot.epoch}:${snapshot.generation}:${coveredController?.revision}:${coveredController?.active}`);
     else coveredView.reset();
-    authoritativeControllers = snapshot.checkpoint.state.controllers.map(({id,team,playerId})=>({id,team,playerId}));
+    const nextControllers = snapshot.checkpoint.state.controllers;
+    const startedHandoffs = new Set<string>();
+    const endedHandoffs = new Set<string>();
+    const handoffSceneChanged = sportId === "snowball-teams" && previousAuthority !== null &&
+      sceneKey(previousAuthority) !== sceneKey(authority);
+    // Only accepted authority records can establish a controller transition.
+    if (!reset && !handoffViewReset && sportId === "snowball-teams" && previousAuthority &&
+        authority.phase === "play" && !handoffSceneChanged) {
+      for (const old of authoritativeControllers) {
+        if (old.id === snapshot.participantId) continue;
+        const next = nextControllers.find(controller => controller.id === old.id);
+        const sameAthlete = next?.playerId === old.playerId && next.team === old.team;
+        const living = previousAuthority.dodge!.athletes[old.playerId]?.lives > 0 &&
+          authority.dodge!.athletes[old.playerId]?.lives > 0;
+        if (sameAthlete && living && old.active && !next.active && next.revision > old.revision)
+          startedHandoffs.add(old.playerId);
+        else if (!old.active && (!sameAthlete || !living || next.active || next.revision !== old.revision))
+          endedHandoffs.add(old.playerId);
+      }
+    }
+    authoritativeControllers = nextControllers.map(({ id, team, playerId, active, revision }) =>
+      ({ id, team, playerId, active, revision }));
     remote = snapshot.remote ?? {};
     if (reset) {
       clock.resetTimeline();
@@ -362,16 +393,32 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       Math.hypot(previous.ball.x - current.ball.x,
         previous.ball.y - current.ball.y,
         previous.ball.z - current.ball.z) / 256;
-    const correctionKey = `${epoch}:${generation}:${id}`;
+    const correctionKey = `${room?.roomId ?? ""}:${epoch}:${generation}:${id}`;
     const pendingCorrection = presentationCorrection;
     const canCompose = pendingCorrection?.key === correctionKey &&
       pendingCorrection.after.tick === current.tick;
+    const after = confirmedObservation(current);
+    const correctionReset = reset || ownershipReset || target !== session.getTick() ||
+      (pendingCorrection !== null && (!canCompose || pendingCorrection.reset));
+    const handoffReset = handoffViewReset || handoffSceneChanged ||
+      (canCompose && pendingCorrection.handoff.reset);
+    handoffViewReset = false;
+    if (sportId === "snowball-teams" && !correctionReset && !handoffReset && canCompose &&
+        sceneKey(pendingCorrection.after) === sceneKey(after)) {
+      for (const id of pendingCorrection.handoff.started)
+        if (!endedHandoffs.has(id)) startedHandoffs.add(id);
+      for (const id of pendingCorrection.handoff.ended) endedHandoffs.add(id);
+    }
     presentationCorrection = {
-      before: canCompose ? pendingCorrection!.before : confirmedObservation(previous),
-      after: confirmedObservation(current),
+      before: canCompose ? pendingCorrection.before : confirmedObservation(previous),
+      after,
       key: correctionKey,
-      reset: reset || ownershipReset || target !== session.getTick() ||
-        (pendingCorrection !== null && (!canCompose || pendingCorrection.reset)),
+      reset: correctionReset,
+      handoff: {
+        started: correctionReset || handoffReset ? [] : [...startedHandoffs],
+        ended: correctionReset || handoffReset ? [] : [...endedHandoffs],
+        reset: handoffReset,
+      },
     };
     diagnostics.replayMs = performance.now() - started;
     options.onPerformance?.({ kind: "snapshot-reconcile", at: performance.now(), fields: { durationMs: diagnostics.replayMs, snapshotSeq: snapshot.snapshotSeq, fromTick: snapshot.tick, toTick: session.getTick(), history: history.length, epoch, generation, authorityRevision: nextRevision ?? -1, controlledId: authority.controlledId, ownershipReset } });
@@ -487,6 +534,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       options.onError?.(message ?? "Connection error"),
     );
     next.onDrop(() => {
+      handoffViewReset = sportId === "snowball-teams";
       requestedNextEpoch = undefined;
       pendingAppearances.length = 0;
       events.length = 0;
@@ -958,6 +1006,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     suspend() {
       if (suspended) return;
+      handoffViewReset = sportId === "snowball-teams";
       coveredView.reset();
       suspended = true;
       playingCheckpoint = false;
@@ -974,6 +1023,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     resume() {
       if (!suspended) return;
+      handoffViewReset = sportId === "snowball-teams";
       coveredView.reset();
       suspended = false;
       scheduler.reset();

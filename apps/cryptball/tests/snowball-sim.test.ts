@@ -510,6 +510,31 @@ describe("Snowball free-for-all", () => {
     expect(resumed.drainEvents()).toEqual(live.drainEvents());
   });
 
+  it("agrees with the exact body sweep on routes grazing cover edges and rounded corners", () => {
+    const check = (start: { x: number; y: number }, goal: { x: number; y: number }) => {
+      const motion = { x: goal.x - start.x, y: goal.y - start.y };
+      expect(routeSnowball(start, goal) === goal)
+        .toBe(coverTime(start, motion, 0, SNOW_BODY_RADIUS) === Infinity);
+    };
+    for (const prop of SNOW_COVER) {
+      const top = (prop.y - prop.depth / 2) * F - SNOW_BODY_RADIUS;
+      for (const offset of [-3, -2, -1, 0, 1, 2, 3]) {
+        const start = { x: (prop.x - prop.width / 2 - 20) * F, y: top + offset };
+        const goal = { x: (prop.x + prop.width / 2 + 20) * F, y: top + offset + 1 };
+        check(start, goal);
+        for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+          const distance = Math.round(SNOW_BODY_RADIUS / Math.SQRT2) + offset;
+          const x = (prop.x + sx * prop.width / 2) * F + sx * distance;
+          const y = (prop.y + sy * prop.depth / 2) * F + sy * distance;
+          const start = { x: x - sx * 20 * F, y: y + sy * 20 * F };
+          const goal = { x: x + sx * 20 * F, y: y - sy * 20 * F };
+          check(start, goal);
+          check(goal, start);
+        }
+      }
+    }
+  });
+
   it("routes around multiple obstacles using clear waypoint segments", () => {
     let start = { x: -155 * F, y: -39 * F };
     const goal = { x: 150 * F, y: 31 * F };

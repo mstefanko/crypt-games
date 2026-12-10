@@ -1,3 +1,4 @@
+import type { ControlDevice } from "./opening-guide";
 import { isSnowballSport } from "../sim/sports-spec";
 import { TEAMS } from "../sim/team-identities";
 import type { Observation, SportId } from './contract';
@@ -22,11 +23,14 @@ export function teamPackProgress(until: number, tick: number) {
   return Math.min(1, Math.max(0, 1 - (until - tick) / SNOWBALL_GATHER_TICKS));
 }
 
-function emptySnowballHint(touch: boolean) {
-  return touch ? "STAND STILL · TAP ACTION HALF TO PACK" : "STAND STILL · CLICK, E OR PAD X TO PACK";
+function emptySnowballHint(device: ControlDevice) {
+  return device === "touch" ? "STAND STILL · TAP ACTION HALF TO PACK"
+    : device === "gamepad" ? "STAND STILL · PRESS X TO PACK" : "STAND STILL · PRESS E TO PACK";
 }
 
-export function modeStatus(s: Observation, touch = false) {
+export function modeStatus(s: Observation, device: ControlDevice = "keyboard") {
+  const touch = device === "touch";
+  const throwButton = device === "gamepad" ? "A" : "J";
   const player = s.players.find(p => p.id === s.controlledId);
   const diveStatus = player?.slideTicks ? "DIVING" : player?.slideRecovery ? "RECOVERING" : "";
   if (s.snowball) {
@@ -41,8 +45,8 @@ export function modeStatus(s: Observation, touch = false) {
     }
     if (mine.phase === "charge") return "RELEASE TO THROW";
     if (mine.phase === "throw") return "THROWING";
-    if (mine.phase === "ready") return touch ? "HOLD / RELEASE TO THROW" : "HOLD / RELEASE J OR PAD A TO THROW";
-    return emptySnowballHint(touch);
+    if (mine.phase === "ready") return touch ? "HOLD / RELEASE TO THROW" : `HOLD / RELEASE ${throwButton} TO THROW`;
+    return emptySnowballHint(device);
   }
   if (s.dodge) {
     const d = s.dodge, mine = d.athletes[s.controlledId];
@@ -64,10 +68,10 @@ export function modeStatus(s: Observation, touch = false) {
       if (diveStatus) return prefix + diveStatus;
       if (packUntil > 0)
         return `${prefix}PACKING ${Math.floor(teamPackProgress(packUntil, s.tick) * 100)}%`;
-      if (!heldBall) return prefix + emptySnowballHint(touch);
+      if (!heldBall) return prefix + emptySnowballHint(device);
       if (mine.pendingThrow) return prefix + "THROWING";
       if (player?.charging) return prefix + "RELEASE TO THROW";
-      const action = touch ? "TAP TO THROW · HOLD TO CHARGE" : "HOLD / RELEASE J OR PAD A";
+      const action = touch ? "TAP TO THROW · HOLD TO CHARGE" : `TAP ${throwButton} TO THROW · HOLD TO CHARGE`;
       return `${prefix}PACKED · ${action}`;
     }
     const deadline = d.possessionDeadline;
