@@ -25,12 +25,12 @@ export function teamPackProgress(until: number, tick: number) {
 
 function emptySnowballHint(device: ControlDevice) {
   return device === "touch" ? "STAND STILL · TAP ACTION HALF TO PACK"
-    : device === "gamepad" ? "STAND STILL · A / X TO PACK" : "STAND STILL · LEFT CLICK / J TO PACK";
+    : device === "gamepad" ? "STAND STILL · A / X TO PACK" : "STAND STILL · LEFT CLICK / J / E TO PACK";
 }
 
 export function modeStatus(s: Observation, device: ControlDevice = "keyboard") {
   const touch = device === "touch";
-  const throwButton = device === "gamepad" ? "A" : "LEFT MOUSE / J";
+  const throwButton = device === "gamepad" ? "A" : "LEFT CLICK / J";
   const player = s.players.find(p => p.id === s.controlledId);
   const diveStatus = player?.slideTicks ? "DIVING" : player?.slideRecovery ? "RECOVERING" : "";
   if (s.snowball) {
@@ -73,7 +73,7 @@ export function modeStatus(s: Observation, device: ControlDevice = "keyboard") {
       if (player?.charging) return prefix + "RELEASE TO THROW";
       const action = touch ? "TAP TO THROW · HOLD TO CHARGE"
         : device === "gamepad" ? "TAP A TO THROW · HOLD TO CHARGE"
-        : "LEFT MOUSE / J · TAP TO THROW, HOLD TO CHARGE";
+        : "LEFT CLICK / J · TAP TO THROW, HOLD TO CHARGE";
       return `${prefix}PACKED · ${action}`;
     }
     const deadline = d.possessionDeadline;

@@ -222,7 +222,7 @@ export async function mountCryptball() {
   moveCue.append(document.createElement("i")); actionCue.append(document.createElement("i"));
   const snowActionLabel = document.createElement("span");
   snowActionLabel.className = "snow-action-label";
-  let stopToPackUntil = 0;
+  let movingOnTouch = false;
   touchCues.append(moveCue, actionCue, teammateCues, snowActionLabel); game.append(touchCues);
   let touchFacing: number | undefined;
   const capturedTouches = new Set<number>();
@@ -275,7 +275,7 @@ export async function mountCryptball() {
   };
   const cancel = () => {
     touch.cancel(); touchFacing = undefined; middleHeld = false;
-    stopToPackUntil = 0;
+    movingOnTouch = false;
     for (const id of capturedTouches) releaseTouch(id);
     keys.clear();
     releaseDuck(); pad.reset();
@@ -2159,7 +2159,7 @@ export async function mountCryptball() {
       const packing = snowMine?.phase === "gather" || !!teamAthlete?.packUntil;
       const armed = snowMine ? snowMine.phase !== "empty" : carrying;
       writeText(snowActionLabel, packing ? "Packing" : armed ? "Throw" :
-        performance.now() < stopToPackUntil ? "Stop to pack" : "Pack");
+        movingOnTouch ? "Stop to pack" : "Tap to pack");
     } else writeText(snowActionLabel, "");
     touch.setContext({
       primary: isSnowballSport(state.sportId),
@@ -2324,15 +2324,7 @@ export async function mountCryptball() {
     const move = { x: direction.x * magnitude, y: direction.y * magnitude };
     const state = online ? online.rawObserve() : observation,
       player = state.players.find((p) => p.id === state.controlledId) ?? state.players[0]!;
-    if (winter && touchMode) {
-      if (magnitude <= SNOWBALL_DEAD_ZONE) stopToPackUntil = 0;
-      else if (gesture.edges.strikePressed) {
-        const empty = state.snowball
-          ? state.snowball.athletes[state.controlledId]?.phase === "empty"
-          : !state.dodge?.balls.some(b => !b.retired && b.mode.state === "held" && b.mode.holderId === state.controlledId);
-        if (empty) stopToPackUntil = now + 1200;
-      }
-    }
+    movingOnTouch = touchMode && magnitude > SNOWBALL_DEAD_ZONE;
     let aim: number | undefined;
     if (controller && (controller.aim.x || controller.aim.y)) {
       const v = screenVectorToWorld(controller.aim.x, controller.aim.y, sportId);

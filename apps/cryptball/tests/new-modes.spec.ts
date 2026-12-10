@@ -213,38 +213,40 @@ async function startWinterCourt(page: Page, mode: 'snowball' | 'snowball-teams')
 const packing = /PACKING \d+%/;
 const empty = /STAND STILL.*PACK/;
 
-test('Snowball Teams uses the standard controller to throw, pack, duck and dive', async ({ page }) => {
-  await page.addInitScript(() => {
-    const pad = {
-      connected: true, mapping: 'standard', index: 0,
-      axes: [0, 0, 0, 0],
-      buttons: Array.from({ length: 6 }, () => ({ pressed: false })),
-    };
-    Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
-  });
-  const setButton = (index: number, pressed: boolean) => page.evaluate(([index, pressed]) => {
-    const button = navigator.getGamepads()[0]!.buttons[index] as { pressed: boolean };
-    button.pressed = pressed;
-  }, [index, pressed] as const);
-  await startWinterCourt(page, 'snowball-teams');
-  const game = page.locator('#game'), prompt = page.locator('#prompt');
+for (const mode of ['snowball', 'snowball-teams'] as const) {
+  test(`${mode} uses the standard controller to throw, pack, duck and dive`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const pad = {
+        connected: true, mapping: 'standard', index: 0,
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 6 }, () => ({ pressed: false })),
+      };
+      Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
+    });
+    const setButton = (index: number, pressed: boolean) => page.evaluate(([index, pressed]) => {
+      const button = navigator.getGamepads()[0]!.buttons[index] as { pressed: boolean };
+      button.pressed = pressed;
+    }, [index, pressed] as const);
+    await startWinterCourt(page, mode);
+    const game = page.locator('#game'), prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
 
-  await setButton(0, true);
-  await expect(prompt).toHaveText('RELEASE TO THROW');
-  await setButton(0, false);
-  await expect(prompt).toHaveText('STAND STILL · A / X TO PACK');
-  await setButton(2, true);
-  await expect(prompt).toHaveText(packing);
-  await setButton(2, false);
-  await expect(prompt).toHaveText(/PACKED.*TAP A TO THROW/);
-  await setButton(4, true);
-  await expect(game).toHaveAttribute('data-controlled-action', 'duck');
-  await setButton(4, false);
-  await setButton(5, true);
-  await expect(game).toHaveAttribute('data-controlled-action', 'slide');
-  await setButton(5, false);
-  await expect(page.locator('#slide-status')).toHaveText('RB · DIVE');
-});
+    await setButton(0, true);
+    await expect(prompt).toHaveText(/RELEASE TO THROW$/);
+    await setButton(0, false);
+    await expect(prompt).toContainText('STAND STILL · A / X TO PACK');
+    await setButton(2, true);
+    await expect(prompt).toHaveText(packing);
+    await setButton(2, false);
+    await expect(prompt).toHaveText(mode === 'snowball' ? /HOLD \/ RELEASE A TO THROW/ : /PACKED.*TAP A TO THROW/);
+    await setButton(4, true);
+    await expect(game).toHaveAttribute('data-controlled-action', 'duck');
+    await setButton(4, false);
+    await setButton(5, true);
+    await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
+    await setButton(5, false);
+    await expect(page.locator('#slide-status')).toHaveText('RB · DIVE');
+  });
+}
 
 for (const mode of ['snowball', 'snowball-teams'] as const) {
   const ready = mode === 'snowball' ? /HOLD \/ RELEASE.*THROW/ : /PACKED/;
@@ -390,7 +392,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await expect(label).toHaveText('Throw');
       await actionTap();
       await expect(prompt).toHaveText(empty);
-      await expect(label).toHaveText('Pack');
+      await expect(label).toHaveText('Tap to pack');
 
       await actionTap();
       await expect(prompt).toHaveText(packing);
@@ -401,12 +403,15 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [drag] });
       await expect.poll(() => game.getAttribute('data-player-y')).not.toBe(yBefore);
       await expect(prompt).toHaveText(empty);
+      await expect(label).toHaveText('Stop to pack');
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [drag, action] });
+      const movingTick = Number(await game.getAttribute('data-tick'));
+      await expect.poll(async () => Number(await game.getAttribute('data-tick'))).toBeGreaterThan(movingTick);
       await expect(label).toHaveText('Stop to pack');
       await expect(prompt).toHaveText(empty);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await active(page);
-      await expect(label).toHaveText('Pack');
+      await expect(label).toHaveText('Tap to pack');
       await expect(prompt).toHaveText(empty);
 
       await actionTap();
