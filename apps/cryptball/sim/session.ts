@@ -296,7 +296,7 @@ export function stepState(
     const committedDodge =
       usesDodgeRules(s.sportId) && !!(old.slideTicks || old.slideRecovery);
     if (frame.cancel) {
-      if (!committedHockey && !committedDodge && s.sportId !== "snowball") {
+      if (!committedHockey && !committedDodge && !isSnowballSport(s.sportId)) {
         old.charging = false;
         old.chargeTicks = 0;
         old.buffer = null;

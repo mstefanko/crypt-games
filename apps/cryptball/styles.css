@@ -990,9 +990,13 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   white-space: nowrap;
 }
 #game[data-sport="snowball-teams"] #prompt {
-  color: #242138;
   text-shadow: none;
   font-weight: bold;
+  background: #151b28ed;
+  color: var(--local-team-color, #efe4ce);
+  width: fit-content;
+  margin-inline: auto;
+  padding: 2px 8px;
 }
 @media (max-height: 560px), (max-width: 600px) {
   #mode-hud[data-mode="snowball-teams"] {
@@ -1002,6 +1006,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
     left: 8px;
     font-size: 10px;
   }
+  #game[data-sport="snowball-teams"] #prompt { top: 61px; bottom: auto; }
   #mode-hud[data-mode="snowball-teams"] > div:first-child { padding: 2px 6px; }
   #mode-hud[data-mode="snowball-teams"] .mode-roster {
     position: absolute;

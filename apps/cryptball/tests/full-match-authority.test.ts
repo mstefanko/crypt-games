@@ -3,7 +3,9 @@ import { MatchAuthority } from "../../cryptball-server/src/model";
 import { createCryptballSession, SPORT_IDS, isSnowballSport, usesDodgeRules } from "../sim/session";
 import { MAX_PACKET_BYTES, MAX_SNOWBALL_PACKET_BYTES, encodeSnapshot, decodeSnapshot } from "../protocol";
 import type { CommandFrame } from "../sim/contract";
-import { aimHeading } from "../sim/rules";
+import { aimHeading, FIXED } from "../sim/rules";
+import { routeSnowball } from "../sim/modes/snowball/geometry";
+import { snowTeamBallLine } from "../sim/modes/crypt-dodge/snowball";
 
 describe("full regulation multiplayer authority", () => {
   for (const sportId of SPORT_IDS) {
@@ -59,7 +61,22 @@ describe("full regulation multiplayer authority", () => {
                 strikeReleased: phase === "charge",
               };
             }
-            if (usesDodgeRules(sportId)) {
+            if (sportId === "snowball-teams" && opponent) {
+              const d = checkpoint.state.dodge!;
+              const held = d.balls.some(ball => ball.mode.holderId === athlete.id);
+              const distance = Math.hypot(opponent.x - athlete.x, opponent.y - athlete.y);
+              const inRange = distance < 105 * FIXED && !snowTeamBallLine(athlete, opponent, 12 * FIXED);
+              const waypoint = inRange ? athlete : routeSnowball(athlete, opponent);
+              const charge = 8 + i * 2;
+              dodgeCommand = {
+                moveX: Math.sign(waypoint.x - athlete.x),
+                moveY: Math.sign(waypoint.y - athlete.y),
+                aim: aimHeading(opponent.x - athlete.x, opponent.y - athlete.y),
+                strikePressed: held && inRange && !athlete.charging && !d.athletes[athlete.id].pendingThrow,
+                strikeHeld: held && inRange && athlete.chargeTicks < charge,
+                strikeReleased: athlete.charging && athlete.chargeTicks >= charge,
+              };
+            } else if (sportId === "crypt-dodge") {
               const d = checkpoint.state.dodge!;
               const held = d.balls.find(b => !b.retired && b.mode.holderId === athlete.id);
               const reachable = d.balls.filter(b => !b.retired && !b.mode.holderId &&
@@ -87,8 +104,6 @@ describe("full regulation multiplayer authority", () => {
                 seq: ++sequences[i],
                 tick: checkpoint.state.tick + 1,
                 revision: controller.revision,
-                // Empty Dodge players retrieve a legal free ball before aiming
-                // at opponents; possession drives charge/release decisions.
                 command: snow || usesDodgeRules(sportId) ? dodgeCommand : {
                   moveX: Math.floor(tick / 90 + i) % 2 ? -1 : 1,
                   moveY: Math.floor(tick / 120 + i) % 2 ? 1 : -1,

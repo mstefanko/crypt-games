@@ -442,6 +442,25 @@ describe("Snowball free-for-all", () => {
     }
   });
 
+  it.each(["snowball", "crypt-dodge"] as const)("restores the v20 %s schema mid-match", sportId => {
+    const options = { sportId, seed: 71337 };
+    const live = createCryptballSession(options);
+    const resumed = createCryptballSession(options);
+    live.setParticipants([]);
+    for (let i = 0; i < 720; i++) live.stepParticipants();
+    const current = live.capture();
+    expect(current.state.phase).toBe("play");
+    resumed.restore({ ...JSON.parse(JSON.stringify(current)), version: 20 });
+    expect(resumed.capture()).toEqual(current);
+    live.drainEvents();
+    for (let i = 0; i < 120; i++) {
+      live.stepParticipants();
+      resumed.stepParticipants();
+    }
+    expect(resumed.capture()).toEqual(live.capture());
+    expect(resumed.drainEvents()).toEqual(live.drainEvents());
+  });
+
   it("routes around multiple obstacles using clear waypoint segments", () => {
     let start = { x: -155 * F, y: -39 * F };
     const goal = { x: 150 * F, y: 31 * F };

@@ -29,8 +29,9 @@ export function confirmedCombatPresentation(
   if (predicted.dodge && authority.dodge) {
     const a = authority.dodge,
       p = predicted.dodge;
+    const predictedBalls = new Map(p.balls.map((ball) => [ball.id, ball]));
     const balls = a.balls.map((known) => {
-      const local = p.balls.find((b) => b.id === known.id);
+      const local = predictedBalls.get(known.id);
       const physical =
         local &&
         local.retired === known.retired &&
@@ -46,7 +47,7 @@ export function confirmedCombatPresentation(
     return {
       ...predicted,
       possessionId: authority.possessionId,
-      ball: balls[0].physical,
+      ball: balls[0]?.physical ?? { ...authority.ball },
       dodge: {
         ...p,
         subphase: a.subphase,
@@ -57,7 +58,7 @@ export function confirmedCombatPresentation(
         suddenDeathTicks: a.suddenDeathTicks,
         settleTicks: a.settleTicks,
         balls,
-        ball: balls[0].mode,
+        ball: balls[0]?.mode ?? { ...a.ball },
         possessionTeam: a.possessionTeam,
         possessionDeadline: a.possessionDeadline,
         transferAt: a.transferAt,
@@ -67,6 +68,7 @@ export function confirmedCombatPresentation(
             {
               ...athlete,
               lives: a.athletes[id].lives,
+              ...(predicted.sportId === "snowball-teams" && { refillAt: a.athletes[id].refillAt }),
               fireReturnUntil: a.athletes[id].fireReturnUntil,
               downUntil: a.athletes[id].downUntil,
               downHeading: a.athletes[id].downHeading,
@@ -218,7 +220,10 @@ export class DodgeFlightPresentation {
       this.scene = scene;
     }
     let changed = false;
+    const present = new Set<string>();
+    const knownBalls = new Map(authority?.dodge?.balls.map((ball) => [ball.id, ball]));
     const balls = state.dodge.balls.map((ball) => {
+      present.add(ball.id);
       if (
         ball.retired ||
         (ball.mode.state !== "hostile-flight" &&
@@ -238,7 +243,7 @@ export class DodgeFlightPresentation {
       const p = ball.physical;
       // Once authority has reached the held render tick, its corrected path wins.
       // A changed authoritative direction also ends the speculative hold.
-      const known = authority?.dodge?.balls.find((b) => b.id === ball.id);
+      const known = knownBalls.get(ball.id);
       if (
         prior &&
         authority &&
@@ -267,6 +272,7 @@ export class DodgeFlightPresentation {
       });
       return ball;
     });
+    for (const id of this.flights.keys()) if (!present.has(id)) this.flights.delete(id);
     return changed
       ? {
           ...state,

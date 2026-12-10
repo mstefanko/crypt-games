@@ -37,3 +37,11 @@ export const DODGE = Object.freeze({
 });
 
 export const DODGE_DOWN_TICKS = DODGE.downFall + DODGE.downHold + DODGE.downGetup;
+
+export const SNOW_TEAM_REFILL_TICKS = 30;
+// Vertical flight starts at z=12, vz=38, with gravity 150. It reaches the
+// radius (z=5) within 45 ticks, even accounting for fixed-point quantization.
+export const SNOW_TEAM_MAX_FLIGHT_TICKS = 45;
+// Between launches a player must complete a fresh tell, even after a catch.
+// Eight players can each have at most eight such flights and one held record.
+export const SNOW_TEAM_BALL_LIMIT = 8 * (1 + Math.ceil(SNOW_TEAM_MAX_FLIGHT_TICKS / DODGE.throwTell));

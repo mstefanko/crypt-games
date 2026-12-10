@@ -19,17 +19,23 @@ import {
 } from "../../rules";
 import { event, recordStat } from "../../actions";
 import { makePlayer } from "../../match";
-import { DODGE, DODGE_DOWN_TICKS } from "./spec";
+import {
+  DODGE,
+  DODGE_DOWN_TICKS,
+  SNOW_TEAM_BALL_LIMIT,
+  SNOW_TEAM_MAX_FLIGHT_TICKS,
+  SNOW_TEAM_REFILL_TICKS,
+} from "./spec";
 import { sportTeamSize, usesDodgeRules } from "../../sports-spec";
 import { SNOW_BLOCKERS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../snowball/spec";
 import { movePastCover, routeSnowball, snowballCanStand } from "../snowball/geometry";
-import { clampSnowTeamPoint, SNOW_TEAM_SPAWNS, snowTeamBallLine, snowTeamCanPickUp, snowTeamPickupPoint } from "./snowball";
-export { DODGE, DODGE_DOWN_TICKS } from "./spec";
+import { clampSnowTeamPoint, snowTeamBallLine, snowTeamSpawn } from "./snowball";
+export { DODGE, DODGE_DOWN_TICKS, SNOW_TEAM_REFILL_TICKS } from "./spec";
 const RESET_TICKS = 24;
-const SNOW_RESTART_PICKUP_TICKS = 60;
 export interface DodgeAthlete {
   lives: number;
   aiThrowId: number;
+  refillAt?: number;
   catchStart: number;
   catchOrigin?: CommandOrigin;
   catchKind: "standing" | "dive" | null;
@@ -51,6 +57,7 @@ export interface DodgeAthlete {
 export interface CryptDodgeState {
   kind: "crypt-dodge";
   aiSeed: number;
+  throwSerial?: number;
   subphase: "countdown" | "live" | "settling" | "sudden-death" | "round-end";
   round: number;
   openingTeam: Team;
@@ -105,7 +112,35 @@ function save(s: State, b: DodgeBall) {
   b.possessionTeam = d.possessionTeam;
   b.possessionDeadline = d.possessionDeadline; b.transferAt = d.transferAt;
 }
-function primary(s: State) { bind(s, s.dodge!.balls[0]); }
+// The legacy aliases always have a value, even when every snowball is spent.
+function snowRecord(id: string): DodgeBall {
+  return {
+    id,
+    physical: {
+      x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0,
+      dragCarry: 0, lastTouch: null, passFrom: null, passTarget: null, passTeam: null,
+      passTick: 0, powerTeam: null, powerActionKey: null, bankBonusRemaining: 0, powerExpires: 0,
+    },
+    mode: {
+      powered: false, fireReturn: false, state: "dead-loose", holderId: null,
+      attackingTeam: null, throwId: 0, releaseTick: 0, hitClaim: null,
+      receivingTeam: 0, passTarget: null, passerId: null, unreachableTicks: 0, lastX: 0, lastY: 0,
+    },
+    possessionTeam: null, possessionDeadline: 0, transferAt: 0, retired: false,
+  };
+}
+function primary(s: State) { bind(s, s.dodge!.balls[0] ?? snowRecord("")); }
+function snowBallSlot(ball: DodgeBall) { return Number(ball.id.slice("dodge-".length)); }
+function packSnowball(s: State, p: Player) {
+  const balls = s.dodge!.balls;
+  let slot = 0;
+  while (slot < balls.length && snowBallSlot(balls[slot]) === slot) slot++;
+  if (slot === SNOW_TEAM_BALL_LIMIT) return;
+  const record = snowRecord(`dodge-${slot}`);
+  balls.splice(slot, 0, record);
+  bind(s, record);
+  hold(s, p);
+}
 function ballEvent(s: State, type: Parameters<typeof event>[1], p?: Player, detail: Record<string, unknown> = {}) {
   event(s, type, p, { ...detail, ballId: s.dodge?.balls.find(b => b.mode === s.dodge!.ball)?.id });
 }
@@ -143,11 +178,6 @@ function clampBall(s: State, x: number, y: number) {
 }
 function landingTeam(s: State, x: number) {
   return snowTeams(s) || x === 0 ? s.dodge!.ball.receivingTeam : x < 0 ? 0 : 1;
-}
-function pickupTeam(s: State): Team | null {
-  const b = s.dodge!.ball;
-  if (!snowTeams(s)) return landingTeam(s, s.ball.x);
-  return b.state === "reset" && s.tick - b.releaseTick < RESET_TICKS + SNOW_RESTART_PICKUP_TICKS ? b.receivingTeam : null;
 }
 function rosterSlot(s: Pick<State, "sportId">, p: Player) {
   return Number(p.id.slice("player-".length)) % sportTeamSize(s.sportId);
@@ -191,7 +221,10 @@ function hold(s: State, p: Player, caught = false) {
   s.ball.lastTouch = p.id;
   s.ball.passFrom = s.ball.passTarget = null;
   s.ball.passTeam = null;
-  if (priorTeam !== p.team || !d.possessionDeadline) {
+  if (snowTeams(s)) {
+    d.athletes[p.id].refillAt = 0;
+    d.athletes[p.id].catchKind = null;
+  } else if (priorTeam !== p.team || !d.possessionDeadline) {
     d.possessionTeam = p.team;
     d.possessionDeadline = s.tick + DODGE.possessionTicks;
     d.transferAt = 0;
@@ -243,7 +276,6 @@ function restart(s: State, team: Team, preservePossession = false) {
     d.transferAt = 0;
   }
   s.ball.vx = s.ball.vy = 0;
-  if (snowTeams(s)) s.ball.rx = s.ball.ry = 0;
   if (!preservePossession)
     ballEvent(s, "dodge-possession-transfer", undefined, {
       team,
@@ -253,6 +285,7 @@ function restart(s: State, team: Team, preservePossession = false) {
 }
 export function resetDodge(s: State, seed?: number) {
   const old = s.dodge;
+  const snow = snowTeams(s);
   const openingTeam: Team = old
     ? old.openingTeam === 0
       ? 1
@@ -270,7 +303,8 @@ export function resetDodge(s: State, seed?: number) {
     drawnRounds: old?.drawnRounds ?? 0,
     suddenDeathTicks: 0,
     settleTicks: 0,
-    athletes: Object.fromEntries(s.players.map((p) => [p.id, athlete()])),
+    ...(snow ? { throwSerial: old?.throwSerial ?? 0 } : {}),
+    athletes: Object.fromEntries(s.players.map((p) => [p.id, snow ? { ...athlete(), refillAt: 0 } : athlete()])),
     balls: [],
     ball: {
       powered: false,
@@ -278,9 +312,7 @@ export function resetDodge(s: State, seed?: number) {
       state: "held",
       holderId: null,
       attackingTeam: null,
-      throwId: old && snowTeams(s)
-        ? Math.max(...old.balls.map((b) => b.mode.throwId))
-        : old?.ball.throwId ?? 0,
+      throwId: old?.ball.throwId ?? 0,
       releaseTick: s.tick,
       hitClaim: null,
       receivingTeam: openingTeam,
@@ -296,11 +328,11 @@ export function resetDodge(s: State, seed?: number) {
   };
   s.players = s.players.map((p, i) => {
     const side = p.team === 0 ? -1 : 1;
-    const snow = snowTeams(s) ? SNOW_TEAM_SPAWNS[i] : null;
+    const spawn = snow ? snowTeamSpawn(p.team, rosterSlot(s, p)) : null;
     return {
-      ...makePlayer(i, s.sportId),
-      x: (snow?.x ?? side * (i % 2 ? 104 : 114)) * F,
-      y: (snow?.y ?? (i % 2 ? 36 : -30)) * F,
+      ...makePlayer(snow ? Number(p.id.slice("player-".length)) : i, s.sportId),
+      x: (spawn?.x ?? side * (i % 2 ? 104 : 114)) * F,
+      y: (spawn?.y ?? (i % 2 ? 36 : -30)) * F,
       distance: p.distance,
     };
   });
@@ -312,6 +344,11 @@ export function resetDodge(s: State, seed?: number) {
   s.phase = s.mode === "practice" ? "play" : "ready";
   s.phaseTicks = s.mode === "practice" ? 0 : DODGE.countdown;
   const d = s.dodge;
+  if (snow) {
+    for (const p of s.players) packSnowball(s, p);
+    primary(s);
+    return;
+  }
   d.balls = ([0, 1] as const).map(team => ({
     id: `dodge-${team}`, physical: { ...s.ball },
     mode: { ...d.ball, state: "dead-loose", holderId: null, receivingTeam: team },
@@ -320,8 +357,7 @@ export function resetDodge(s: State, seed?: number) {
   for (const b of d.balls) {
     bind(s, b);
     const team = b.mode.receivingTeam;
-    if (snowTeams(s)) dead(s, team, (team === 0 ? -35 : 58) * F, 0);
-    else dead(s, team, (team === 0 ? -1 : 1) * DODGE.halfStrip,
+    dead(s, team, (team === 0 ? -1 : 1) * DODGE.halfStrip,
       (team === 0 ? -18 : 18) * F);
     s.ball.vx = s.ball.vy = 0;
     save(s, b);
@@ -343,13 +379,17 @@ function finishRound(s: State, winner: Team | "draw") {
   const d = s.dodge!;
   d.roundWinner = winner;
   d.subphase = "round-end";
-  for (const b of d.balls) b.mode.fireReturn = false;
+  if (snowTeams(s)) {
+    d.balls = d.balls.filter((b) => b.mode.state === "held" && d.athletes[b.mode.holderId!].lives);
+    primary(s);
+  } else for (const b of d.balls) b.mode.fireReturn = false;
   for (const p of s.players) {
     p.charging = false;
     p.chargeTicks = 0;
     p.vx = p.vy = 0;
     const a = d.athletes[p.id];
     a.pendingThrow = null;
+    if (snowTeams(s)) a.refillAt = 0;
     a.fireReturnUntil = 0;
     a.downUntil = 0;
     a.downHeading = 0;
@@ -379,15 +419,19 @@ function compare(s: State): Team | null {
   if (totals[0] !== totals[1]) return totals[0] > totals[1] ? 0 : 1;
   return null;
 }
+function catchWindowEnd(a: DodgeAthlete) {
+  if (a.catchKind === "standing") return a.catchStart + DODGE.catchTell + DODGE.catchActive;
+  if (a.catchKind === "dive") return a.catchStart + 11;
+  return 0;
+}
 function catchActive(s: State, p: Player) {
   const a = s.dodge!.athletes[p.id],
     elapsed = s.tick - a.catchStart;
-  if (s.tick < a.downUntil || occupied(s, p.id)) return false;
+  if (s.tick < a.downUntil || s.tick >= catchWindowEnd(a) || occupied(s, p.id)) return false;
   return a.catchKind === "standing"
     ? elapsed >= DODGE.catchTell &&
-        elapsed < DODGE.catchTell + DODGE.catchActive &&
         (!s.dodge!.ball.powered || (elapsed >= DODGE.catchTell + 2 && elapsed < DODGE.catchTell + 5))
-    : a.catchKind === "dive" && elapsed >= 2 && elapsed < 11 &&
+    : a.catchKind === "dive" && elapsed >= 2 &&
       !s.dodge!.ball.powered;
 }
 function facesBall(p: Player, x: number, y: number, dive: boolean) {
@@ -397,20 +441,10 @@ function facesBall(p: Player, x: number, y: number, dive: boolean) {
   const n = length(dx, dy);
   return !n || dx * v.x + dy * v.y >= n * 65536 * (dive ? 0.64279 : 0.5);
 }
-export function passReceiver(s: Pick<State, "sportId" | "dodge" | "tick" | "players">, p: Player, heading: number) {
-  const candidates = s.players.filter((q) =>
-    q.team === p.team && q.id !== p.id && living(s, q) && !occupied(s, q.id) &&
-    (!snowTeams(s) || (s.tick >= s.dodge!.athletes[q.id].downUntil &&
-      !q.slideTicks && !q.slideRecovery && !q.staggerTicks &&
-      !snowTeamBallLine(p, q, 5 * F))),
-  );
-  if (!snowTeams(s)) return candidates[0];
-  const angle = (q: Player) => Math.abs(((aimHeading(q.x - p.x, q.y - p.y) - heading + 384) % 256) - 128);
-  return candidates.sort((a, b) =>
-    angle(a) - angle(b) ||
-    length(a.x - p.x, a.y - p.y) - length(b.x - p.x, b.y - p.y) ||
-    rosterSlot(s, a) - rosterSlot(s, b),
-  )[0];
+export function passReceiver(s: Pick<State, "sportId" | "dodge" | "tick" | "players">, p: Player, _heading: number) {
+  if (snowTeams(s)) return undefined;
+  return s.players.find((q) =>
+    q.team === p.team && q.id !== p.id && living(s, q) && !occupied(s, q.id));
 }
 function release(
   s: State,
@@ -456,7 +490,11 @@ function release(
       : ordinarySpeed;
   b.state = pass ? "friendly-pass" : "hostile-flight";
   b.holderId = null;
-  b.throwId = Math.max(...d.balls.map(b => b.mode.throwId)) + 1;
+  if (snowTeams(s)) {
+    d.throwSerial = (d.throwSerial ?? 0) + 1;
+    b.throwId = d.throwSerial;
+    a.refillAt = s.tick + SNOW_TEAM_REFILL_TICKS;
+  } else b.throwId = Math.max(...d.balls.map(b => b.mode.throwId)) + 1;
   b.origin = origin;
   b.attackingTeam = pass ? null : p.team;
   b.releaseTick = s.tick;
@@ -475,7 +513,7 @@ function release(
   s.ball.passTarget = target?.id ?? null;
   s.ball.passTeam = pass ? p.team : null;
   s.ball.passTick = s.tick;
-  d.athletes[p.id].collectAfter = s.tick + 18;
+  if (!snowTeams(s)) a.collectAfter = s.tick + 18;
   p.charging = false;
   p.chargeTicks = 0;
   recordStat(s, p, pass ? "passes" : "shots");
@@ -533,7 +571,7 @@ function input(s: State, p: Player, c: CommandFrame) {
     p.charging = false;
     p.chargeTicks = 0;
     a.pendingThrow = null;
-    if (held) {
+    if (held && !snowTeams(s)) {
       dead(s, p.team, p.x, p.y);
       s.ball.vx = s.ball.vy = 0;
       a.collectAfter = s.tick + DODGE.diveTicks + DODGE.diveRecovery;
@@ -562,7 +600,7 @@ function input(s: State, p: Player, c: CommandFrame) {
         s.tick + DODGE.catchTell + DODGE.catchActive + DODGE.catchRecovery;
       ballEvent(s, "dodge-catch-ready", p, { origin: c.origin });
     } else if (held && !a.needsRelease && s.dodge!.subphase !== "settling") {
-      if (c.pass) release(s, p, true, p.heading, 0, c.origin);
+      if (c.pass && !snowTeams(s)) release(s, p, true, p.heading, 0, c.origin);
       else {
         if (pressed) {
           p.charging = true;
@@ -576,7 +614,7 @@ function input(s: State, p: Player, c: CommandFrame) {
             a.pendingThrow = {
               releaseTick:
                 s.tick +
-                (s.tick <= a.passAssistUntil
+                (!snowTeams(s) && s.tick <= a.passAssistUntil
                   ? DODGE.assistedTell
                   : DODGE.throwTell),
               heading: p.heading,
@@ -695,7 +733,6 @@ function ding(s: State, p: Player) {
     a = d.athletes[p.id];
   if (d.ball.hitClaim !== null) return;
   d.ball.hitClaim = p.id;
-  const hitPosition = { x: p.x, y: p.y };
   const damaged = !p.immunityTicks;
   if (damaged) {
     const fireReturn = d.ball.fireReturn;
@@ -703,7 +740,7 @@ function ding(s: State, p: Player) {
     a.fireReturnUntil = 0;
     p.immunityTicks = DODGE.immunity;
     p.staggerTicks = 12;
-    a.collectAfter = s.tick + DODGE.collectionLockout;
+    if (!snowTeams(s)) a.collectAfter = s.tick + DODGE.collectionLockout;
     p.charging = false;
     p.chargeTicks = 0;
     a.pendingThrow = null;
@@ -725,6 +762,7 @@ function ding(s: State, p: Player) {
     if (!a.lives) {
       p.vx = p.vy = 0;
       if (snowTeams(s)) {
+        a.refillAt = 0;
         p.x = (p.team === 0 ? -1 : 1) * (158 + rosterSlot(s, p) * 22) * F;
         p.y = (p.team === 0 ? -75 : 75) * F;
       } else p.y = (rosterSlot(s, p) % 2 ? 86 : -86) * F;
@@ -732,7 +770,7 @@ function ding(s: State, p: Player) {
     }
   }
   if (snowTeams(s)) {
-    dead(s, p.team, hitPosition.x, hitPosition.y);
+    dead(s, p.team);
     s.ball.vx = s.ball.vy = 0;
   } else {
     dead(s, p.team, p.x + (p.team === 0 ? -10 : 10) * F, p.y);
@@ -754,7 +792,7 @@ function ballStep(s: State, paths: Path[]) {
   }
   if (db.state === "reset") {
     if (s.tick - db.releaseTick < RESET_TICKS) return;
-    if (!snowTeams(s) || pickupTeam(s) === null) db.state = "dead-loose";
+    db.state = "dead-loose";
   }
   b.rx += b.vx;
   b.ry += b.vy;
@@ -822,10 +860,7 @@ function ballStep(s: State, paths: Path[]) {
             y: path.y,
             radius: 10 * F,
           });
-          if (t !== null && (!snowTeams(s) || !snowTeamBallLine(p, {
-            x: start.x + Math.round((dx * t) / 65536),
-            y: start.y + Math.round((dy * t) / 65536),
-          }, b.z))) contacts.push({ t, priority: 1, p, kind: "receive" });
+          if (t !== null) contacts.push({ t, priority: 1, p, kind: "receive" });
         }
         continue;
       }
@@ -898,6 +933,16 @@ function ballStep(s: State, paths: Path[]) {
       b.x += Math.round((dx * contact.t) / 65536);
       b.y += Math.round((dy * contact.t) / 65536);
     }
+    if (snowTeams(s) && contact.kind !== "catch") {
+      ballEvent(s, "snow-splat", contact.p, {
+        x: start.x + Math.round((dx * contact.t) / 65536),
+        y: start.y + Math.round((dy * contact.t) / 65536),
+        z: heightAt(contact.t),
+        throwId: db.throwId,
+        contact: contact.kind,
+        ...(contact.coverId ? { coverId: contact.coverId } : {}),
+      });
+    }
     if (contact.kind === "catch" || contact.kind === "receive") {
       const p = contact.p!,
         passer = db.passerId,
@@ -955,22 +1000,21 @@ function ballStep(s: State, paths: Path[]) {
       dead(s, db.receivingTeam);
     }
   }
-  if (db.state === "dead-loose" || db.state === "reset") {
+  if (!snowTeams(s) && db.state === "dead-loose") {
     b.z = b.vz = b.rz = 0;
-    const side = pickupTeam(s);
+    const side = landingTeam(s, b.x);
     const candidates = s.players
       .filter(
         (p) =>
           living(s, p) &&
           !occupied(s, p.id) &&
           s.phase === "play" &&
-          (side === null || p.team === side) &&
+          p.team === side &&
           !p.slideTicks &&
           !p.staggerTicks &&
           s.tick >= d.athletes[p.id].downUntil &&
           s.tick >= d.athletes[p.id].collectAfter &&
-          length(p.x - b.x, p.y - b.y) <= 17 * F &&
-          (!snowTeams(s) || snowTeamCanPickUp(p, b)),
+          length(p.x - b.x, p.y - b.y) <= 17 * F,
       )
       .sort(
         (a, b) =>
@@ -1020,35 +1064,99 @@ function fireDodgeTarget(s: State, p: Player, ball: DodgeBall["physical"]) {
     (aRoom === bRoom && (offset > 0 || (offset === 0 && sideways.y > 0)));
   return preferA ? a : b;
 }
+function snowTeamThreat(s: State, p: Player) {
+  let best: { ball: DodgeBall; ticks: number; distance: number } | undefined;
+  for (const ball of s.dodge!.balls) {
+    if (ball.mode.state !== "hostile-flight" || ball.mode.attackingTeam === p.team) continue;
+    const { x, y, vx, vy } = ball.physical;
+    const dx = p.x - x, dy = p.y - y;
+    const speedSquared = vx * vx + vy * vy;
+    if (!speedSquared) continue;
+    const ticks = 60 * (dx * vx + dy * vy) / speedSquared;
+    if (ticks < 0 || ticks > 16 || s.tick - ball.mode.releaseTick + ticks > SNOW_TEAM_MAX_FLIGHT_TICKS) continue;
+    const miss = Math.abs(dx * vy - dy * vx) / Math.sqrt(speedSquared);
+    if (miss > 21 * F || snowTeamBallLine(ball.physical, p, ball.physical.z)) continue;
+    if (!best || ticks < best.ticks) best = { ball, ticks, distance: length(dx, dy) };
+  }
+  return best;
+}
+function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
+  const d = s.dodge!;
+  const out = new Map<string, CommandFrame>();
+  const teams = ([0, 1] as const).map(team => s.players
+    .filter(p => p.team === team && living(s, p))
+    .sort((p, q) => rosterSlot(s, p) - rosterSlot(s, q)));
+  for (const p of s.players) {
+    const a = d.athletes[p.id];
+    if (humans.has(p.id) || !a.lives || s.tick < a.downUntil) continue;
+    const slot = rosterSlot(s, p);
+    const held = occupied(s, p.id);
+    const targets = teams[1 - p.team];
+    const preferred = slot % Math.max(1, targets.length);
+    const inRange = (q: Player) => length(q.x - p.x, q.y - p.y) < 178 * F &&
+      !snowTeamBallLine(p, q, 12 * F);
+    // Cycle through the opposing roster from this seat to spread initial pressure.
+    const open = targets.slice(preferred).concat(targets.slice(0, preferred)).find(inRange);
+    const opponent = open ?? targets[preferred];
+    let destination: { x: number; y: number } = opponent && !open ? opponent : p;
+    if (!held && open) {
+      const y = p.y + (slot % 2 ? 1 : -1) * 22 * F;
+      destination = { x: p.x, y };
+    }
+    const turn = d.throwSerial ?? 0;
+    const attack = dodgeAIResponse(d.aiSeed, turn, slot);
+    const c: CommandFrame = {
+      aim: opponent
+        ? (aimHeading(opponent.x - p.x, opponent.y - p.y) + (p.team === 0 ? attack.aimError : -attack.aimError) + 256) % 256
+        : p.heading,
+    };
+    const threat = snowTeamThreat(s, p);
+    const response = threat && dodgeAIResponse(d.aiSeed, threat.ball.mode.throwId, slot);
+    const ready = threat && response && a.aiThrowId !== threat.ball.mode.throwId &&
+      s.tick - threat.ball.mode.releaseTick >= response.reactionTicks;
+    if (ready && threat && response && !held && response.catch && !threat.ball.mode.fireReturn &&
+      !p.slideTicks && !p.slideRecovery && !p.staggerTicks && s.tick >= a.catchReady &&
+      threat.ticks <= (threat.ball.mode.powered ? 8 : 6)) {
+      a.aiThrowId = threat.ball.mode.throwId;
+      c.aim = aimHeading(threat.ball.physical.x - p.x, threat.ball.physical.y - p.y);
+      if (response.dive && !threat.ball.mode.powered && threat.distance < 38 * F && s.tick >= p.slideReady) c.slide = true;
+      else c.strikePressed = c.strikeHeld = true;
+      destination = p;
+    } else if (ready && threat && (held || !response?.catch || threat.ball.mode.fireReturn || s.tick < a.catchReady)) {
+      a.aiThrowId = threat.ball.mode.throwId;
+      const dodge = fireDodgeTarget(s, p, threat.ball.physical);
+      destination = dodge;
+      c.aim = aimHeading(dodge.x - p.x, dodge.y - p.y);
+      c.dash = !p.dashCooldown;
+      if (p.charging) c.strikeHeld = true;
+    } else if (held && !a.needsRelease && !a.pendingThrow && (open || p.charging) && s.dodge!.subphase !== "settling") {
+      if (!p.charging) c.strikePressed = true;
+      const charge = slot % 2 ? DODGE.chargeTicks : 10 + slot * 3;
+      c.strikeHeld = p.chargeTicks < charge;
+      c.strikeReleased = p.charging && !c.strikeHeld;
+    }
+    const waypoint = routeSnowball(p, clampSnowTeamPoint(destination));
+    const n = normalized(waypoint.x - p.x, waypoint.y - p.y);
+    c.moveX = Math.abs(waypoint.x - p.x) > 3 * F ? n.x : 0;
+    c.moveY = Math.abs(waypoint.y - p.y) > 3 * F ? n.y : 0;
+    out.set(p.id, c);
+  }
+  return out;
+}
 export function dodgeAI(
   s: State,
   humans: Map<string, CommandFrame>,
 ): Map<string, CommandFrame> {
+  if (snowTeams(s)) return snowTeamAI(s, humans);
   const out = new Map<string, CommandFrame>(),
     d = s.dodge!;
-  const snow = snowTeams(s);
-  const collectors = new Map<string, string>();
-  if (snow) {
-    for (const b of d.balls) {
-      if (b.retired || !["dead-loose", "reset"].includes(b.mode.state)) continue;
-      bind(s, b);
-      const team = pickupTeam(s);
-      const candidates = s.players.filter(p =>
-        !humans.has(p.id) && living(s, p) && !occupied(s, p.id) &&
-        (team === null || p.team === team) && s.tick >= d.athletes[p.id].downUntil &&
-        s.tick >= d.athletes[p.id].collectAfter && ![...collectors.values()].includes(p.id));
-      candidates.sort((a, b) => length(a.x - s.ball.x, a.y - s.ball.y) -
-        length(b.x - s.ball.x, b.y - s.ball.y));
-      if (candidates[0]) collectors.set(b.id, candidates[0].id);
-    }
-  }
   for (const p of s.players) {
     if (humans.has(p.id) || !living(s, p) || s.tick < d.athletes[p.id].downUntil) continue;
     const selected = d.balls.filter(b => !b.retired).sort((a,b) => {
       const rank = (b: DodgeBall) => b.mode.holderId === p.id ? -1e9 :
         b.mode.state === "hostile-flight" && b.mode.attackingTeam !== p.team ? -1e8 + length(b.physical.x-p.x,b.physical.y-p.y) :
-        (b.mode.passTarget === p.id || (snow ? collectors.get(b.id) === p.id :
-          b.mode.state === "dead-loose" && (b.physical.x < 0 ? 0 : 1) === p.team)) ?
+        (b.mode.passTarget === p.id ||
+          (b.mode.state === "dead-loose" && (b.physical.x < 0 ? 0 : 1) === p.team)) ?
           length(b.physical.x-p.x,b.physical.y-p.y) : 1e9;
       return rank(a)-rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     })[0];
@@ -1059,8 +1167,8 @@ export function dodgeAI(
       slot = rosterSlot(s, p),
       response = dodgeAIResponse(d.aiSeed, db.throwId, slot);
     const side = p.team === 0 ? -1 : 1;
-    let x = side * (snow ? (slot % 2 ? 150 : 85) : 76) * F,
-      y = (snow ? (slot < 2 ? -1 : 1) * (slot % 2 ? 61 : 44) : slot ? 37 : -37) * F;
+    let x = side * 76 * F,
+      y = (slot ? 37 : -37) * F;
     let c: CommandFrame = {};
     if (holder) {
       const targets = s.players
@@ -1070,16 +1178,9 @@ export function dodgeAI(
             length(a.x - p.x, a.y - p.y) - length(b.x - p.x, b.y - p.y) ||
             (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
         );
-      const openTarget = snow ? targets.find(q =>
-        length(q.x - p.x, q.y - p.y) < 185 * F && !snowTeamBallLine(p, q, 12 * F)) : undefined;
-      const target = snow ? openTarget ?? targets[0] :
-        targets[(db.throwId + Number(p.id.slice(-1))) % Math.max(1, targets.length)];
+      const target = targets[(db.throwId + Number(p.id.slice(-1))) % Math.max(1, targets.length)];
       x = p.team === 0 ? -42 * F : 42 * F;
       y = (slot ? 1 : -1) * 28 * F;
-      if (snow && target) {
-        if (openTarget) { x = p.x; y = p.y; }
-        else { x = target.x; y = target.y; }
-      }
       c.aim = target
         ? (aimHeading(target.x - p.x, target.y - p.y) +
             (p.team === 0 ? response.aimError : -response.aimError) +
@@ -1087,30 +1188,26 @@ export function dodgeAI(
           256
         : p.heading;
       const wait = s.tick - db.releaseTick;
-      const inRange = !snow || !!openTarget;
       if (wait > 18 && !a.needsRelease && !a.pendingThrow) {
-        if (inRange || p.charging) {
-          if (!p.charging) c.strikePressed = true;
-          // A lone opponent must still face deliberate powered-shot pressure.
-          const duel = s.players.filter(q => living(s,q)).length === 2;
-          const chargeTarget = snow ? DODGE.chargeTicks : duel && db.throwId % 3 !== 1 ? DODGE.chargeTicks : 14 + (db.throwId % 17);
-          c.strikeHeld = p.chargeTicks < chargeTarget;
-          if (p.charging && !c.strikeHeld) c.strikeReleased = true;
-        }
-        const mate = snow ? passReceiver(s, p, c.aim) : s.players.find(
+        if (!p.charging) c.strikePressed = true;
+        // A lone opponent must still face deliberate powered-shot pressure.
+        const duel = s.players.filter(q => living(s, q)).length === 2;
+        const chargeTarget = duel && db.throwId % 3 !== 1 ? DODGE.chargeTicks : 14 + (db.throwId % 17);
+        c.strikeHeld = p.chargeTicks < chargeTarget;
+        if (p.charging && !c.strikeHeld) c.strikeReleased = true;
+        const mate = s.players.find(
           (q) => q.team === p.team && q.id !== p.id && living(s, q),
         );
         if (
           mate &&
           !occupied(s, mate.id) &&
           !p.charging &&
-          (db.throwId % 4 === 1 || (snow && !inRange && target &&
-            length(mate.x - target.x, mate.y - target.y) + 32 * F < length(p.x - target.x, p.y - target.y))) &&
+          db.throwId % 4 === 1 &&
           d.possessionDeadline - s.tick > 90 &&
           s.tick >= a.fireReturnUntil &&
           s.tick > a.passAssistUntil
         ) {
-          c = { pass: true, aim: snow ? aimHeading(mate.x - p.x, mate.y - p.y) : c.aim };
+          c = { pass: true, aim: c.aim };
         }
       }
     } else if (
@@ -1118,10 +1215,7 @@ export function dodgeAI(
       db.state === "reset" ||
       (db.state === "friendly-pass" && db.passTarget === p.id)
     ) {
-      if (snow) {
-        if (db.passTarget === p.id || collectors.get(selected.id) === p.id)
-          ({ x, y } = snowTeamPickupPoint(p, s.ball));
-      } else if (p.team === landingTeam(s, s.ball.x) || db.passTarget === p.id) {
+      if (p.team === landingTeam(s, s.ball.x) || db.passTarget === p.id) {
         const mates = s.players
           .filter((q) => q.team === p.team && living(s, q) && !occupied(s, q.id))
           .sort(
@@ -1175,13 +1269,12 @@ export function dodgeAI(
       c.dash = !p.dashCooldown;
     }
     // Route around a teammate instead of pushing indefinitely into their body.
-    const blocker = s.players.find(q => q.id !== p.id && (snow || q.team === p.team) && living(s,q) &&
+    const blocker = s.players.find(q => q.id !== p.id && q.team === p.team && living(s,q) &&
       length(q.x-p.x,q.y-p.y) < 22*F && (q.x-p.x)*(x-p.x)+(q.y-p.y)*(y-p.y)>0);
     if (blocker) {
       const lane = slot % 2 ? 1 : -1;
       y = Math.max(-78*F, Math.min(78*F, blocker.y + lane * 26 * F));
     }
-    if (snow) ({ x, y } = routeSnowball(p, clampSnowTeamPoint({ x, y })));
     const n = normalized(x - p.x, y - p.y);
     c.moveX = Math.abs(x - p.x) > 3 * F ? n.x : 0;
     c.moveY = Math.abs(y - p.y) > 3 * F ? n.y : 0;
@@ -1195,8 +1288,13 @@ export function stepDodge(
   humans: Map<string, CommandFrame>,
   _rng: DeterministicRandom,
 ) {
-  const d = s.dodge!,
-    commands = dodgeAI(s, humans);
+  const d = s.dodge!;
+  const snow = snowTeams(s);
+  if (snow) for (const p of s.players) {
+    const a = d.athletes[p.id];
+    if (a.lives && a.refillAt && s.tick >= a.refillAt && s.tick >= catchWindowEnd(a)) packSnowball(s, p);
+  }
+  const commands = dodgeAI(s, humans);
   for (const [id, c] of humans) commands.set(id, c);
   for (const p of s.players) {
     const a = d.athletes[p.id];
@@ -1206,17 +1304,23 @@ export function stepDodge(
       a.downHeading = 0;
     }
     const b = d.balls.find(b => !b.retired && b.mode.holderId === p.id) ?? d.balls[0];
-    bind(s,b); input(s, p, commands.get(p.id) ?? {}); save(s,b);
+    if (b) bind(s, b);
+    input(s, p, commands.get(p.id) ?? {});
+    if (b) save(s, b);
   }
   for (let sub = 0; sub < 4 && s.phase === "play"; sub++) {
     const paths = movement(s);
     for (const b of d.balls) {
       if (s.phase !== "play") break;
-      if (b.retired) continue;
+      if (b.retired || (snow && b.mode.state === "dead-loose")) continue;
       bind(s, b);
       ballStep(s, paths);
       save(s, b);
     }
+  }
+  if (snow) {
+    d.balls = d.balls.filter(b => b.mode.state === "hostile-flight" ||
+      (b.mode.state === "held" && d.athletes[b.mode.holderId!].lives));
   }
   // A final hit can follow the held ball's last substep or end sudden death.
   for (const b of d.balls) {
@@ -1243,56 +1347,58 @@ export function stepDodge(
       d.athletes[p.id].catchKind = null;
   }
   if (s.phase !== "play") return;
-  for (const team of [0, 1] as const)
-    if (!s.players.some((p) => p.team === team && living(s, p))) {
-      finishRound(s, team === 0 ? 1 : 0);
-      return;
+  const westAlive = s.players.some(p => p.team === 0 && living(s, p));
+  const eastAlive = s.players.some(p => p.team === 1 && living(s, p));
+  if (!westAlive || !eastAlive) {
+    finishRound(s, snow && !westAlive && !eastAlive ? "draw" : westAlive ? 0 : 1);
+    return;
+  }
+  if (!snow) {
+    for (const record of d.balls) {
+      if (record.retired) continue;
+      bind(s,record);
+      const b = d.ball;
+      if (b.state === "dead-loose") {
+        const speed = length(s.ball.vx, s.ball.vy),
+          next = Math.max(0, speed - (48 * F) / 60);
+        if (speed) {
+          s.ball.vx = Math.round((s.ball.vx * next) / speed);
+          s.ball.vy = Math.round((s.ball.vy * next) / speed);
+        }
+        const unreachable =
+          Math.abs(s.ball.x) < DODGE.halfStrip - 17 * F ||
+          length(s.ball.x - b.lastX, s.ball.y - b.lastY) < F / 4;
+        b.unreachableTicks = unreachable ? b.unreachableTicks + 1 : 0;
+        b.lastX = s.ball.x;
+        b.lastY = s.ball.y;
+        if (b.unreachableTicks >= DODGE.stuckTicks) {
+          const side = landingTeam(s, s.ball.x);
+          restart(s, side, true);
+          ballEvent(s, "dodge-reset", undefined, { team: side });
+        }
+      }
+      if (
+        d.possessionTeam !== null &&
+        s.tick >= d.possessionDeadline - DODGE.warningTicks &&
+        b.state !== "hostile-flight"
+      ) {
+        if (!d.transferAt) {
+          d.transferAt = d.possessionDeadline;
+          ballEvent(s, "dodge-possession-warning", undefined, {
+            team: d.possessionTeam,
+          });
+        }
+        if (s.tick >= d.transferAt) restart(s, d.possessionTeam === 0 ? 1 : 0);
+      }
+      save(s,record);
     }
-  for (const record of d.balls) {
-  if (record.retired) continue;
-  bind(s,record);
-  const b = d.ball;
-  if (b.state === "dead-loose") {
-    const speed = length(s.ball.vx, s.ball.vy),
-      next = Math.max(0, speed - (48 * F) / 60);
-    if (speed) {
-      s.ball.vx = Math.round((s.ball.vx * next) / speed);
-      s.ball.vy = Math.round((s.ball.vy * next) / speed);
-    }
-    const unreachable =
-      (!snowTeams(s) && Math.abs(s.ball.x) < DODGE.halfStrip - 17 * F) ||
-      length(s.ball.x - b.lastX, s.ball.y - b.lastY) < F / 4;
-    b.unreachableTicks = unreachable ? b.unreachableTicks + 1 : 0;
-    b.lastX = s.ball.x;
-    b.lastY = s.ball.y;
-    if (b.unreachableTicks >= DODGE.stuckTicks) {
-      const side = landingTeam(s, s.ball.x);
-      restart(s, side, true);
-      ballEvent(s, "dodge-reset", undefined, { team: side });
+    const oneEach = ([0,1] as const).every(team => s.players.filter(p => p.team === team && living(s,p)).length === 1);
+    if (oneEach && d.balls.filter(b => !b.retired).length > 1) {
+      const retire = d.balls.find(b => !b.retired && (b.mode.state === "dead-loose" || b.mode.state === "reset"));
+      if (retire) { retire.retired = true; bind(s,retire); ballEvent(s,"dodge-ball-retired"); }
     }
   }
-  if (
-    d.possessionTeam !== null &&
-    s.tick >= d.possessionDeadline - DODGE.warningTicks &&
-    b.state !== "hostile-flight"
-  ) {
-    if (!d.transferAt) {
-      d.transferAt = d.possessionDeadline;
-      ballEvent(s, "dodge-possession-warning", undefined, {
-        team: d.possessionTeam,
-      });
-    }
-    if (s.tick >= d.transferAt) restart(s, d.possessionTeam === 0 ? 1 : 0);
-  }
-  save(s,record);
-  }
-  const oneEach = ([0,1] as const).every(team => s.players.filter(p => p.team === team && living(s,p)).length === 1);
-  if (oneEach && d.balls.filter(b => !b.retired).length > 1) {
-    const retire = d.balls.find(b => !b.retired && (b.mode.state === "dead-loose" || b.mode.state === "reset"));
-    if (retire) { retire.retired = true; bind(s,retire); ballEvent(s,"dodge-ball-retired"); }
-  }
-  primary(s);
-  const b = d.ball;
+  if (!snow) primary(s);
   const hostile = () => d.balls.some(b => !b.retired && b.mode.state === "hostile-flight");
   if (s.mode === "practice") return;
   if (d.subphase === "live") {
@@ -1300,12 +1406,18 @@ export function stepDodge(
     if (!s.remainingTicks) {
       d.subphase = "settling";
       d.settleTicks = hostile() ? DODGE.settleTicks : 0;
+      if (snow) for (const p of s.players) {
+        p.charging = false;
+        p.chargeTicks = 0;
+        d.athletes[p.id].pendingThrow = null;
+      }
     }
   }
   if (d.subphase === "settling") {
     if (hostile() && d.settleTicks > 0) d.settleTicks--;
     else {
-      for (const record of d.balls) if (record.mode.state === "hostile-flight") { bind(s,record); dead(s, record.mode.receivingTeam); save(s,record); }
+      if (snow) d.balls = d.balls.filter(b => b.mode.state === "held");
+      else for (const record of d.balls) if (record.mode.state === "hostile-flight") { bind(s,record); dead(s, record.mode.receivingTeam); save(s,record); }
       primary(s);
       const winner = compare(s);
       if (winner !== null) finishRound(s, winner);
@@ -1330,6 +1442,7 @@ function validateSingleDodgeState(s: State) {
     if (d !== null) throw Error("Dodge state belongs to Crypt Dodge");
     return;
   }
+  const snow = snowTeams(s);
   const integer = (n: unknown, min: number, max: number) => {
     if (!Number.isSafeInteger(n) || (n as number) < min || (n as number) > max)
       throw Error("Invalid Dodge integer");
@@ -1377,7 +1490,7 @@ function validateSingleDodgeState(s: State) {
     throw Error("Invalid Dodge state");
   keys(
     d,
-    "kind,aiSeed,subphase,round,openingTeam,roundWinner,drawnRounds,suddenDeathTicks,settleTicks,athletes,balls,ball,possessionTeam,possessionDeadline,transferAt",
+    "kind,aiSeed,subphase,round,openingTeam,roundWinner,drawnRounds,suddenDeathTicks,settleTicks,athletes,balls,ball,possessionTeam,possessionDeadline,transferAt" + (snow ? ",throwSerial" : ""),
   );
   integer(d.aiSeed, 0, 4294967295);
   integer(d.round, 1, 10000);
@@ -1386,17 +1499,32 @@ function validateSingleDodgeState(s: State) {
   integer(d.settleTicks, 0, 120);
   integer(d.possessionDeadline, 0, 10000100);
   integer(d.transferAt, 0, 10000100);
+  if (snow) {
+    integer(d.throwSerial, 0, 8 * s.tick);
+    if (d.possessionTeam !== null || d.possessionDeadline !== 0 || d.transferAt !== 0)
+      throw Error("Snowball has no possession clock");
+  }
   keys(d.athletes, s.players.map((p) => p.id).join(","));
   for (const p of s.players) {
     const a = d.athletes[p.id];
     keys(
       a,
-      "lives,aiThrowId,catchStart,catchKind,catchReady,primaryHeld,needsRelease,collectAfter,passAssistUntil,fireReturnUntil,downUntil,downHeading,pendingThrow",
+      "lives,aiThrowId,catchStart,catchKind,catchReady,primaryHeld,needsRelease,collectAfter,passAssistUntil,fireReturnUntil,downUntil,downHeading,pendingThrow" + (snow ? ",refillAt" : ""),
       ["catchOrigin"],
     );
     origin(a.catchOrigin);
     integer(a.lives, 0, 3);
-    integer(a.aiThrowId, -1, Math.max(...d.balls.map(b => b.mode.throwId)));
+    integer(a.aiThrowId, -1, snow ? d.throwSerial! : Math.max(...d.balls.map(b => b.mode.throwId)));
+    if (snow) {
+      integer(a.refillAt, 0, s.tick + SNOW_TEAM_REFILL_TICKS);
+      const held = occupied(s, p.id);
+      if (
+        a.collectAfter !== 0 || a.passAssistUntil !== 0 ||
+        (a.refillAt && (!a.lives || held || d.subphase === "round-end" || d.subphase === "countdown")) ||
+        (a.lives && !held && !a.refillAt && d.subphase !== "round-end") ||
+        ((a.pendingThrow || p.charging) && (!held || d.subphase === "settling" || d.subphase === "round-end"))
+      ) throw Error("Invalid Snowball athlete supply");
+    }
     integer(a.catchStart, -1, s.tick);
     integer(a.catchReady, 0, 10000100);
     integer(a.collectAfter, 0, 10000100);
@@ -1432,6 +1560,9 @@ function validateSingleDodgeState(s: State) {
       origin(a.pendingThrow.origin);
     }
   }
+  if (s.specials.some((t) => t.active)) throw Error("Dodge specials disabled");
+  if (s.score.some((n) => n > 2)) throw Error("Invalid Dodge rounds");
+  if (snow) return;
   const b = d.ball;
   keys(
     b,
@@ -1478,13 +1609,9 @@ function validateSingleDodgeState(s: State) {
   )
     throw Error("Invalid Dodge holder");
   const bounds = ballBounds(s);
-  const heldOverhang = !snowTeams(s) && b.state === "held" ? 12 * F : 0;
+  const heldOverhang = b.state === "held" ? 12 * F : 0;
   if (Math.abs(s.ball.x) > bounds.x + heldOverhang || Math.abs(s.ball.y) > bounds.y + heldOverhang)
     throw Error("Dodge ball outside court");
-  if (snowTeams(s) && SNOW_BLOCKERS.some(({ height, rect }) =>
-    s.ball.z <= height + DODGE.ballRadius &&
-    circleOverlapsRect({ x: s.ball.x, y: s.ball.y, radius: DODGE.ballRadius - 1 }, rect)))
-    throw Error("Dodge ball inside Snowball cover");
   if (
     b.state === "friendly-pass" &&
     (!b.passTarget ||
@@ -1494,13 +1621,12 @@ function validateSingleDodgeState(s: State) {
       b.passTarget === b.passerId)
   )
     throw Error("Invalid Dodge pass");
-  if (s.specials.some((t) => t.active)) throw Error("Dodge specials disabled");
-  if (s.score.some((n) => n > 2)) throw Error("Invalid Dodge rounds");
 }
 
 export function validateDodgeState(s: State) {
   const d = s.dodge;
   if (!usesDodgeRules(s.sportId)) return validateSingleDodgeState(s);
+  if (snowTeams(s)) return validateSnowTeamState(s);
   if (!d || !Array.isArray(d.balls) || d.balls.length !== 2) throw Error("Invalid Dodge balls");
   if (JSON.stringify(d.ball) !== JSON.stringify(d.balls[0].mode) || JSON.stringify(s.ball) !== JSON.stringify(d.balls[0].physical) || s.possessionId !== d.balls[0].mode.holderId || d.possessionTeam !== d.balls[0].possessionTeam || d.possessionDeadline !== d.balls[0].possessionDeadline || d.transferAt !== d.balls[0].transferAt) throw Error("Invalid Dodge primary alias");
   const holders = new Set<string>();
@@ -1522,5 +1648,84 @@ export function validateDodgeState(s: State) {
     bind(candidate,b); validateSingleDodgeState(candidate);
   }
   if (d.balls.every(b => b.retired)) throw Error("No active Dodge ball");
+  primary(s);
+}
+
+function validateSnowTeamState(s: State) {
+  const d = s.dodge;
+  if (!d || !Array.isArray(d.balls) || d.balls.length > SNOW_TEAM_BALL_LIMIT)
+    throw Error("Invalid Snowball pool");
+  const inactive = snowRecord("");
+  const bounds = ballBounds(s);
+  const holders = new Set<string>();
+  const throws = new Set<number>();
+  const players = new Map(s.players.map(p => [p.id, p]));
+  const sameKeys = (a: object, b: object, optional?: string) =>
+    a && typeof a === "object" && !Array.isArray(a) &&
+    Object.keys(a).filter(key => key !== optional).sort().join(",") === Object.keys(b).sort().join(",");
+  const sameValues = (a: object, b: object) =>
+    sameKeys(a, b) && Object.entries(b).every(([key, value]) =>
+      JSON.stringify((a as Record<string, unknown>)[key]) === JSON.stringify(value));
+  let slot = -1;
+  for (const record of d.balls) {
+    if (!sameKeys(record, inactive) || typeof record.id !== "string" ||
+      record.id !== `dodge-${snowBallSlot(record)}` || !Number.isInteger(snowBallSlot(record)) ||
+      snowBallSlot(record) <= slot || snowBallSlot(record) >= SNOW_TEAM_BALL_LIMIT ||
+      record.retired !== false || record.possessionTeam !== null ||
+      record.possessionDeadline !== 0 || record.transferAt !== 0)
+      throw Error("Invalid Snowball record identity");
+    slot = snowBallSlot(record);
+    const { mode: b, physical: ball } = record;
+    if (!sameKeys(b, inactive.mode, "origin") || !sameKeys(ball, inactive.physical) ||
+      ![0, 1].includes(b.receivingTeam) ||
+      !Number.isSafeInteger(b.throwId) || b.throwId < 0 || b.throwId > d.throwSerial! ||
+      !Number.isSafeInteger(b.releaseTick) || b.releaseTick < 0 || b.releaseTick > s.tick ||
+      typeof b.powered !== "boolean" || typeof b.fireReturn !== "boolean" ||
+      b.passTarget !== null || b.unreachableTicks !== 0 || b.lastX !== 0 || b.lastY !== 0 ||
+      ball.lastTouch === null || !players.has(ball.lastTouch))
+      throw Error("Invalid Snowball record fields");
+    if (b.origin !== undefined &&
+      (!b.origin || Object.keys(b.origin).sort().join(",") !== "epoch,generation,participantId,seq" ||
+        [b.origin.epoch, b.origin.generation, b.origin.seq].some(n => !Number.isSafeInteger(n) || n < 0) ||
+        typeof b.origin.participantId !== "string" || !b.origin.participantId || b.origin.participantId.length > 96))
+      throw Error("Invalid Snowball throw origin");
+    if (b.throwId) {
+      if (throws.has(b.throwId)) throw Error("Duplicate Snowball throw");
+      throws.add(b.throwId);
+    }
+    const maxSpeed = Math.round(DODGE.chargedSpeed * DODGE.fireSpeedMultiplier);
+    if (
+      ball.passTick !== b.releaseTick || ball.passFrom !== null || ball.passTarget !== null ||
+      ball.passTeam !== null || ball.dragCarry !== 0 || ball.powerTeam !== null ||
+      ball.powerActionKey !== null || ball.bankBonusRemaining !== 0 || ball.powerExpires !== 0 ||
+      [ball.x, ball.y, ball.z, ball.vx, ball.vy, ball.vz, ball.rx, ball.ry, ball.rz].some(n => !Number.isSafeInteger(n)) ||
+      Math.abs(ball.x) > bounds.x || Math.abs(ball.y) > bounds.y || ball.z < 0 || ball.z > 36 * F ||
+      Math.abs(ball.vx) > maxSpeed || Math.abs(ball.vy) > maxSpeed || Math.abs(ball.vz) > 80 * F ||
+      Math.abs(ball.rx) >= 240 || Math.abs(ball.ry) >= 240 || Math.abs(ball.rz) >= 240 ||
+      SNOW_BLOCKERS.some(({ height, rect }) => ball.z <= height + DODGE.ballRadius &&
+        circleOverlapsRect({ x: ball.x, y: ball.y, radius: DODGE.ballRadius - 1 }, rect))
+    ) throw Error("Invalid Snowball physics");
+    if (b.state === "held") {
+      const holder = b.holderId && players.get(b.holderId);
+      if (!holder || !d.athletes[holder.id]?.lives || holders.has(holder.id) ||
+        b.receivingTeam !== holder.team || ball.lastTouch !== holder.id ||
+        b.attackingTeam !== null || b.fireReturn || ball.vx || ball.vy || ball.vz || ball.rx || ball.ry || ball.rz ||
+        (ball.z !== 4 * F && ball.z !== 12 * F) ||
+        (b.throwId ? b.hitClaim !== holder.id || !b.passerId || !players.has(b.passerId) :
+          b.passerId !== null || b.hitClaim !== null || b.releaseTick !== 0 || b.powered || b.origin !== undefined))
+        throw Error("Invalid Snowball holder");
+      holders.add(holder.id);
+    } else if (b.state !== "hostile-flight" || b.throwId < 1 || b.holderId !== null ||
+      b.hitClaim !== null || !b.passerId || b.passerId !== ball.lastTouch ||
+      b.attackingTeam !== players.get(b.passerId)?.team || b.receivingTeam === b.attackingTeam ||
+      ball.z <= DODGE.ballRadius || s.tick - b.releaseTick >= SNOW_TEAM_MAX_FLIGHT_TICKS ||
+      d.subphase === "countdown" || d.subphase === "round-end") {
+      throw Error("Invalid Snowball flight");
+    }
+  }
+  const main = d.balls[0] ?? inactive;
+  if (!sameValues(d.ball, main.mode) || !sameValues(s.ball, main.physical) ||
+    s.possessionId !== main.mode.holderId) throw Error("Invalid Snowball primary alias");
+  validateSingleDodgeState(s);
   primary(s);
 }

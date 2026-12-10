@@ -79,16 +79,16 @@ export const SPORTS: Readonly<Record<SportId, SportDescriptor>> = Object.freeze(
     "snowball-teams": {
       id: "snowball-teams",
       label: "Snowball Fight · 4v4",
-      description: "Four per team, three lives per athlete and two snowballs in the cabin yard.",
+      description: "Four per team, three lives per athlete and an automatic snowball supply.",
       rules: [
         "Cross the yard freely and use obstacles for cover",
-        "Catch on primary press; charge and release while holding",
+        "Start each round packed. A fresh snowball packs automatically after each throw, even on the move",
+        "Press to catch when empty-handed; hold and release to charge a throw",
         "Catch an enemy throw, then throw within five seconds for an uncatchable fire return",
-        "Pass or throw before the six-second possession deadline",
       ],
       controls: {
         strike: "Catch / throw",
-        pass: "Teammate pass",
+        pass: "",
         dash: "Dash",
         slide: "Diving catch",
       },

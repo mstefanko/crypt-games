@@ -141,10 +141,6 @@ test("new sports preserve complete match and takeover hashes across runtimes", a
     (window as any).runSportsReplayProfile(),
   )) as ReturnType<typeof runSportsReplayProfile>;
   const nodeProfiles = runSportsReplayProfile();
-  for (let i = 0; i < nodeProfiles.length; i++) {
-    expect(browserProfiles[i].fixtureHash).toBe(nodeProfiles[i].fixtureHash);
-    expect(browserProfiles[i].p95Ms).toBeLessThan(16.67);
-  }
   const report = {
     engine: info.project.name,
     scenarios: actual.map(({ hashes, ...summary }) => ({
@@ -157,9 +153,16 @@ test("new sports preserve complete match and takeover hashes across runtimes", a
     warmupTrials: 20,
     measuredTrials: 40,
   };
-  await mkdir("docs/evidence/cryptball-hockey-2026-11-04", { recursive: true });
+  const reportDir = ".local-game-tests/cryptball-determinism/profiles";
+  await mkdir(reportDir, { recursive: true });
   await writeFile(
-    `docs/evidence/cryptball-hockey-2026-11-04/determinism-${info.project.name}.json`,
+    `${reportDir}/sports-${info.project.name}.json`,
     JSON.stringify(report, null, 2),
   );
+  for (let i = 0; i < nodeProfiles.length; i++) {
+    const profile = browserProfiles[i];
+    expect(profile.fixtureHash).toBe(nodeProfiles[i].fixtureHash);
+    expect(profile.checkpointBytes).toBe(nodeProfiles[i].checkpointBytes);
+    expect(profile.p95Ms, `${profile.sportId} restore and replay p95`).toBeLessThan(16.67);
+  }
 });

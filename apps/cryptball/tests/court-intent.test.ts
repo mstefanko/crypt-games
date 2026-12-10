@@ -91,7 +91,9 @@ describe("shared court action policy", () => {
       });
       d.dodge!.balls[1]!.mode.holderId = d.controlledId;
       d.dodge!.balls[1]!.mode.state = "held";
-      expect(resolveCourtAction(d, "contextual").press).toEqual({ pass: true });
+      expect(resolveCourtAction(d, "contextual").press).toEqual(
+        sport === "snowball-teams" ? { strikePressed: true, strikeReleased: true } : { pass: true },
+      );
       expect(resolveCourtAction(d, "commit").press).toEqual({ slide: true });
     }
     const g = stateFor("crypt-guardian");

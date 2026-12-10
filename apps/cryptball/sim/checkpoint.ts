@@ -8,6 +8,7 @@ import { validateTeamSelection } from "./team-identities";
 import { ROSTER, validateMatchConfig } from "./spec";
 import { isSportId, isSnowballSport, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sports-spec";
 import { validateDodgeState } from "./modes/crypt-dodge/index";
+import { SNOW_TEAM_BALL_LIMIT } from "./modes/crypt-dodge/spec";
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
 import { validateSnowball } from "./modes/snowball/checkpoint";
@@ -28,13 +29,15 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    ![16, 17, 18, 19, CHECKPOINT_VERSION].includes(checkpoint.version) ||
+    ![16, 17, 18, 19, 20, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
-  if (checkpoint.version < CHECKPOINT_VERSION) {
+  if (checkpoint.version < CHECKPOINT_VERSION && s.sportId === "snowball-teams")
+    throw Error("Incompatible team Snowball checkpoint");
+  if (checkpoint.version < 20) {
     if (isSnowballSport(s.sportId)) throw Error(checkpoint.version >= 18
       ? "Incompatible Snowball yard checkpoint"
       : "Incompatible team Snowball checkpoint");
@@ -60,16 +63,18 @@ export function validateCheckpoint(
     )
       throw Error("Invalid command origin");
   }
+  const personalBalls = s.sportId === "snowball-teams" ? s.dodge?.balls : undefined;
+  const nodeLimit = personalBalls ? 8192 : 4096;
   let nodes = 0;
   function finite(v: unknown, depth = 0): void {
-    if (++nodes > 4096 || depth > 12) throw Error("Checkpoint bounds exceeded");
+    if (++nodes > nodeLimit || depth > 12) throw Error("Checkpoint bounds exceeded");
     if (typeof v === "number") {
       if (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER)
         throw Error("Invalid checkpoint number");
     } else if (typeof v === "string") {
       if (v.length > 96) throw Error("Checkpoint string too long");
     } else if (v && typeof v === "object") {
-      if (Array.isArray(v) && v.length > 64)
+      if (Array.isArray(v) && v.length > (v === personalBalls ? SNOW_TEAM_BALL_LIMIT : 64))
         throw Error("Checkpoint array too long");
       for (const x of Object.values(v)) finite(x, depth + 1);
     } else if (v !== null && v !== undefined && typeof v !== "boolean")

@@ -1,5 +1,5 @@
 import { DEFAULT_TEAM_IDS, validateTeamSelection, type TeamSelection } from "./sim/team-identities";
-import { pack, unpack } from "msgpackr";
+import { pack, Packr, unpack } from "msgpackr";
 import type {
   CommandFrame,
   CryptballEvent,
@@ -10,11 +10,12 @@ import type {
 import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
 import { isSnowballSport, isSportId, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sim/sports-spec";
 import { isSnowballId, SNOWBALL_MAX_SHOTS } from "./sim/modes/snowball/spec";
+import { SNOW_TEAM_BALL_LIMIT } from "./sim/modes/crypt-dodge/spec";
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v23 uses seat-derived uniforms, skin-only appearance, and adds Snowball 4v4.
-export const PROTOCOL = 23;
+// v24 carries personal supplies and active projectiles for Snowball 4v4.
+export const PROTOCOL = 24;
 export const REMATCH_TICKS = 1800;
 export const REMATCH_EXPIRED = 4003;
 export const FRIENDS_OBSERVER_CAP = 8;
@@ -264,8 +265,11 @@ export interface Snapshot {
   checkpoint: ReturnType<CryptballSession["capture"]>;
   events: CryptballEvent[];
 }
+// Record definitions travel in every packet, so loss or reconnect cannot affect decoding.
+const snowballTeamsCodec = new Packr({ useRecords: true });
 export function encodeSnapshot(snapshot: Snapshot): Uint8Array {
-  const bytes = pack(snapshot);
+  const bytes = snapshot.sportId === "snowball-teams"
+    ? snowballTeamsCodec.pack(snapshot) : pack(snapshot);
   if (bytes.byteLength > snapshotBudget(snapshot.sportId))
     throw Error("Checkpoint exceeds wire budget");
   return bytes;
@@ -397,7 +401,9 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
   if (s.sportId === "snowball-teams") {
     const { controllers, players, dodge, teamIds } = s.checkpoint.state;
     const playerCount = sportPlayerCount(s.sportId);
-    if (!dodge || teamIds[0] !== DEFAULT_TEAM_IDS[0] || teamIds[1] !== DEFAULT_TEAM_IDS[1] ||
+    if (!dodge || !Number.isSafeInteger(dodge.throwSerial) ||
+        !Array.isArray(dodge.balls) || dodge.balls.length > SNOW_TEAM_BALL_LIMIT ||
+        teamIds[0] !== DEFAULT_TEAM_IDS[0] || teamIds[1] !== DEFAULT_TEAM_IDS[1] ||
         !Array.isArray(players) || players.length !== playerCount ||
         players.some(player => !player || !isRosterPlayer(player.id, s.sportId) ||
           player.team !== (Number(player.id.slice(7)) < sportTeamSize(s.sportId) ? 0 : 1)) ||
@@ -454,7 +460,7 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
   const c = value as CommandFrame;
   if (
     (sportId === "snowball" && [c.switchTarget, c.switch, c.pass, c.passHeld, c.slide, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
-    (sportId === "snowball-teams" && (c.switch || c.switchTarget !== undefined)) ||
+    (sportId === "snowball-teams" && (c.switch || c.switchTarget !== undefined || c.pass || c.passHeld)) ||
     ((c.duckHeld !== undefined || c.pack !== undefined) && sportId !== "snowball") ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )

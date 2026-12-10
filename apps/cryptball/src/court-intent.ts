@@ -36,7 +36,13 @@ export function resolveCourtAction(
   switch (state.sportId) {
     case "snowball":
       return edge(state.snowball?.athletes[p.id]?.health ? { strikePressed: true } : {});
-    case "snowball-teams":
+    case "snowball-teams": {
+      if (!state.dodge?.athletes[p.id]?.lives) return edge({});
+      const held = state.dodge.balls.some(
+        (b) => b.mode.state === "held" && b.mode.holderId === p.id,
+      );
+      return edge(held ? { strikePressed: true, strikeReleased: true } : { strikePressed: true });
+    }
     case "crypt-dodge":
       return edge(
         state.dodge?.balls.some(

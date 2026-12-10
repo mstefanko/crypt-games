@@ -417,7 +417,16 @@ for (const [sportId, label] of [
       if (sportId === "snowball-teams") {
         await expect(returning.locator("#game")).toHaveAttribute("data-controlled-id", returningSeat!);
         await expect(returning.locator("#game")).toHaveAttribute("data-dodge-lives", /^(?:[0-3],){7}[0-3]$/);
-        await expect(returning.locator("canvas")).toHaveAttribute("data-rendered-balls", "2");
+        await expect(returning.locator("canvas")).toHaveAttribute("data-rendered-players", "8");
+        await expect.poll(async () => {
+          const canvas = returning.locator("canvas");
+          return canvas.evaluate(node => {
+            const positions = JSON.parse(node.dataset.ballPositions ?? "[]") as { id: string }[];
+            return positions.length > 2 &&
+              positions.length === Number(node.dataset.renderedBalls) &&
+              positions.length === new Set(positions.map(ball => ball.id)).size;
+          });
+        }).toBe(true);
       }
       if (sportId === "crypt-dodge") {
         await expect(returning.locator("canvas")).toHaveAttribute("data-new-modes-atlas-ready", "true");

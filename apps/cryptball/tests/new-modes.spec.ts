@@ -173,7 +173,7 @@ test('Snowball character selection wraps, keeps the assigned solo uniform, and s
   await expect(page.locator('#game')).toHaveAttribute('data-controlled-action', 'ready');
 });
 
-test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', async ({ page }) => {
+test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/games/cryptball/?sport=snowball');
@@ -184,10 +184,39 @@ test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', asy
   await page.getByRole('button', { name: 'Next character' }).click();
   await expect(page.locator('.snow-character-portrait')).toHaveAttribute('src', /keeper-ember\.png$/);
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
+  const canvas = page.locator('canvas');
+  await expect(page.locator('#prompt')).toHaveText(/YOU: FOXES · THROWS IN/);
+  await expect(canvas).toHaveAttribute('data-rendered-players', '8');
+  await expect(canvas).toHaveAttribute('data-rendered-balls', '8');
+  await expect.poll(() => canvas.evaluate(node => JSON.parse(node.dataset.ballPositions!).map((ball: { holder: string }) => ball.holder).sort())).toEqual(
+    Array.from({ length: 8 }, (_, i) => `player-${i}`),
+  );
+  await page.screenshot({ path: info.outputPath('snowball-teams-desktop.png') });
   await active(page);
   await expect(page.locator('#game')).toHaveAttribute('data-controlled-id', 'player-4');
-  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-players', '8');
-  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-balls', '2');
   await expect(page.locator('#game')).toHaveAttribute('data-dodge-lives', /^(?:[0-3],){7}[0-3]$/);
   expect(errors).toEqual([]);
+});
+
+test.describe('4v4 personal supply on touch', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+  test('tapping quick-throws, then the next snowball packs automatically', async ({ page }, info) => {
+    await page.goto('/games/cryptball/?sport=snowball');
+    await page.getByRole('button', { name: 'Single player', exact: true }).click();
+    await page.getByRole('button', { name: '4v4', exact: true }).click();
+    await page.getByRole('button', { name: 'Begin', exact: true }).click();
+    const prompt = page.locator('#prompt');
+    const canvas = page.locator('canvas');
+    await expect(prompt).toHaveText(/YOU: RAMS · THROWS IN/);
+    await expect(canvas).toHaveAttribute('data-rendered-balls', '8');
+    await page.screenshot({ path: info.outputPath('snowball-teams-touch-countdown.png') });
+    await active(page);
+    await expect(prompt).toHaveText(/PACKED · TAP TO THROW/);
+    const bounds = (await canvas.boundingBox())!;
+    await page.touchscreen.tap(bounds.x + bounds.width * .73, bounds.y + bounds.height * .54);
+    await expect(prompt).toHaveText(/PACKING · TOUCH TO CATCH/);
+    await expect(prompt).toHaveText(/PACKED · TAP TO THROW/);
+    await expect(page.locator('#game')).toHaveAttribute('data-passes', '0');
+    await page.screenshot({ path: info.outputPath('snowball-teams-touch-play.png') });
+  });
 });

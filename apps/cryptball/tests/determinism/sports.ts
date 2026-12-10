@@ -1,5 +1,6 @@
 import { TEAM_IDS } from "../../sim/team-identities";
 import { createCryptballSession, sportTeamSize } from "../../sim/session";
+import { pack } from "msgpackr";
 
 const legacySports = ["cryptkick", "rift-volley", "cryptcheck"] as const;
 const sports = [...legacySports, "crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"] as const;
@@ -150,10 +151,20 @@ export function runSportsReplayProfile() {
   return sports.map((sportId) => {
     const session = createCryptballSession({ sportId, seed: 71337 });
     session.setParticipants([]);
+    let populated: ReturnType<typeof session.capture> | undefined;
+    let maxFlights = 0;
     for (let tick = 0; tick < 1800; tick++) {
       session.stepParticipants({});
       session.drainEvents();
       const s = session.observe();
+      if (sportId === "snowball-teams") {
+        const flights = s.dodge!.balls.filter(b => b.mode.state === "hostile-flight").length;
+        if (s.phase === "play" && flights > maxFlights) {
+          maxFlights = flights;
+          populated = session.capture();
+        }
+        continue;
+      }
       if (
         tick > 300 &&
         s.phase === "play" &&
@@ -162,16 +173,17 @@ export function runSportsReplayProfile() {
       )
         break;
     }
-    const checkpoint = session.capture();
+    const checkpoint = populated ?? session.capture();
     if (
       checkpoint.state.phase !== "play" ||
-      (checkpoint.state.snowball ? !checkpoint.state.snowball.shots.length : !checkpoint.state.ball.vx && !checkpoint.state.ball.vy)
+      (sportId === "snowball-teams" ? maxFlights < 2 :
+        checkpoint.state.snowball ? !checkpoint.state.snowball.shots.length : !checkpoint.state.ball.vx && !checkpoint.state.ball.vy)
     )
       throw Error(`No active moving-ball replay fixture for ${sportId}`);
     const elapsed: number[] = [];
     for (let trial = 0; trial < 60; trial++) {
-      session.restore(checkpoint);
       const start = performance.now();
+      session.restore(checkpoint);
       for (let tick = 0; tick < 12; tick++) session.stepParticipants({});
       const ms = performance.now() - start;
       if (trial >= 20) elapsed.push(ms);
@@ -181,6 +193,8 @@ export function runSportsReplayProfile() {
       sportId,
       fixtureTick: checkpoint.state.tick,
       fixtureHash: hash(checkpoint),
+      checkpointBytes: pack(checkpoint).byteLength,
+      activeFlights: sportId === "snowball-teams" ? maxFlights : undefined,
       medianMs: elapsed[Math.floor(elapsed.length * 0.5)],
       p95Ms: elapsed[Math.floor(elapsed.length * 0.95)],
     };

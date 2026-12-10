@@ -237,7 +237,11 @@ export class CourtTouchControls {
         if (a.target && !a.contextual.pass) {
           this.edges.switch = true;
           this.edges.switchTarget = a.target;
-        } else Object.assign(this.edges, a.contextual);
+        } else {
+          Object.assign(this.edges, a.contextual);
+          if (a.contextual.strikeReleased && a.maximum >= TOUCH.deadzone)
+            this.edgeAim = { x: a.x - a.start.x, y: a.y - a.start.y };
+        }
       } else if (a.phase === "primary") {
         this.edges.strikeReleased = true;
         this.edgeAim = this.aim;

@@ -134,3 +134,24 @@ it("confirms each Dodge fire trajectory, readiness and victim recovery from the 
   expect(drawn.dodge!.athletes[down]).toMatchObject({ downUntil: 24, downHeading: 128, lives: 2 });
   expect(drawn.dodge!.athletes[unhurt]).toMatchObject({ downUntil: 0, downHeading: 0, lives: 3 });
 });
+
+it("draws empty confirmed Snowball supply during refill and rejects a stale recycled pose", () => {
+  const authority = createCryptballSession({ sportId: "snowball-teams" }).observe();
+  const predicted = structuredClone(authority);
+  const id = authority.controlledId;
+  const [reused] = authority.dodge!.balls;
+  authority.dodge!.balls.length = 0;
+  authority.dodge!.athletes[id].refillAt = authority.tick + 30;
+
+  const empty = confirmedCombatPresentation(predicted, authority);
+  expect(empty.dodge!.balls).toEqual([]);
+  expect(empty.ball).toEqual(authority.ball);
+  expect(empty.dodge!.athletes[id].refillAt).toBe(authority.tick + 30);
+
+  for (const [ball, throwId, x] of [[reused, 16, 100], [predicted.dodge!.balls[0], 8, 200]] as const) {
+    Object.assign(ball.mode, { state: "hostile-flight", throwId, holderId: null });
+    ball.physical.x = x;
+  }
+  authority.dodge!.balls.push(reused);
+  expect(confirmedCombatPresentation(predicted, authority).dodge!.balls).toEqual([reused]);
+});
