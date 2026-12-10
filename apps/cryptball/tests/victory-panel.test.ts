@@ -4,7 +4,7 @@ import { createCryptballSession } from "../src/session";
 import { victoryContent } from "../src/victory-panel";
 
 describe("online victory presentation", () => {
-  it.each(SNOWBALL_SKINS)("shows the departed Snowball winner's %s portrait to a spectator", skin => {
+  it.each(SNOWBALL_SKINS)("shows the departed Snowball winner's %s avatar to a spectator", skin => {
     const snapshot = createCryptballSession({ mode: "match", sportId: "snowball" }).observe();
     Object.assign(snapshot.snowball!, {
       winnerId: "player-0",
@@ -31,9 +31,9 @@ describe("online victory presentation", () => {
       spectators: [{ id: "viewer", name: "Sam", connected: true, generation: 1, queued: true }],
       queue: ["viewer"],
     };
-    const { markup, labels } = victoryContent({ lobby, snapshot, participantId: "viewer", locked: false, reconnecting: false });
+    const { markup, labels, finale } = victoryContent({ lobby, snapshot, participantId: "viewer", locked: false, reconnecting: false });
 
-    expect(markup).toContain(`${skin}-hornets.png`);
+    expect(finale).toEqual({ champion: { name: 'Ivy <img src="x">', skin, color: "hornets" }, runnerUp: undefined });
     expect(labels).toContain('Ivy <img src="x">');
     expect(markup).not.toContain('<img src="x">');
     expect(markup).toContain("Left court");

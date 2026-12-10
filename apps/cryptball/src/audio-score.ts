@@ -1,6 +1,6 @@
 import { assertScore } from "@onepage/project";
 import type { Patch, Score } from "@onepage/game-runtime/audio";
-import { snowballScore } from "./audio-snowball-score";
+import { snowballFinaleScore, snowballScore } from "./audio-snowball-score";
 
 /** Original Crypt Games audition scores. No borrowed melodies or samples.
  * Native score data only; beat positions use 480 PPQ. */
@@ -14,6 +14,9 @@ export const CRYPT_SCORE_REGISTRY = [
   ['crypt-guardian', 'The Last Gate', 112, 'boss'],
   ['snowball', 'Tracks by Lanternlight', 108, 'winter'],
   ['results', 'Still Standing', 96, 'results'],
+  ['snowball-win', 'Over the Snowbank', 120, 'winter-finale'],
+  ['snowball-loss', 'The Walk Back', 88, 'winter-finale'],
+  ['snowball-neutral', 'Lanterns in the Yard', 104, 'winter-finale'],
 ] as const;
 export type CryptScoreId = typeof CRYPT_SCORE_REGISTRY[number][0];
 export const CRYPT_STING_KINDS = ['start', 'point', 'match-point', 'victory', 'defeat'] as const;
@@ -56,6 +59,11 @@ export function cryptScore(id: CryptScoreId): Score {
   const a = CRYPT_SCORE_REGISTRY.find(a=>a[0]===id);
   if(!a) throw Error('Unknown arrangement '+id);
   const [,title,bpm,style]=a;
+  if (style === 'winter-finale') {
+    const score = snowballFinaleScore(a[0], title, bpm);
+    assertScore(score);
+    return score;
+  }
   if (style === 'winter') {
     const score = snowballScore(title, bpm);
     assertScore(score);

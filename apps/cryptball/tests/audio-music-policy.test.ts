@@ -53,8 +53,9 @@ it("warns about the Snowball clock and scores results by individual winner", () 
   s.phase = 'results';
   expect(musicIntent(s)).toMatchObject({ scene: 'results', pressure: 0, alert: false });
   s.snowball!.winnerId = s.controlledId;
-  expect(transitionSting(warning, musicObservation(s), s, 0)).toBe('victory');
+  expect(musicIntent(s, s.controlledId).scene).toBe('snowball-win');
+  expect(musicIntent(s, null).scene).toBe('snowball-neutral');
   s.snowball!.winnerId = s.players.find(p => p.id !== s.controlledId)!.id;
-  expect(transitionSting(warning, musicObservation(s), s, 0)).toBe('defeat');
-  expect(transitionSting(warning, musicObservation(s), s, null)).toBeNull();
+  expect(musicIntent(s, s.controlledId).scene).toBe('snowball-loss');
+  expect(transitionSting(warning, musicObservation(s), s, 0)).toBeNull();
 });

@@ -596,6 +596,29 @@ test("Snowball victory shows the finished athletes and a single vote replays the
     await expect(replay).toBeVisible({ timeout: 135_000 });
     await expect(page.locator("#overlay")).toContainText("Juniper");
     await expect(page.locator("#overlay")).toContainText("Rowan");
+    const stage = page.locator(".victory-hero .snowball-finale");
+    await expect(stage).toHaveAttribute("data-finale", /^(champion|duel)$/);
+    if (await stage.getAttribute("data-finale") === "duel")
+      await expect(stage.getByText("Runner-up", { exact: true })).toBeVisible();
+    await expect(stage.getByText("Champion", { exact: true })).toBeVisible();
+    const scene = stage.locator("canvas");
+    await expect(scene).toBeVisible();
+    await scene.evaluate(canvas => { canvas.dataset.mounted = "true"; });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    // Wait for a static frame across the stepping interval and lobby timer refresh.
+    const frame = () => scene.evaluate(canvas => (canvas as HTMLCanvasElement).toDataURL());
+    await expect.poll(async () => {
+      const before = await frame();
+      await page.waitForTimeout(575);
+      return before === await frame();
+    }).toBe(true);
+    await expect(scene).toHaveAttribute("data-mounted", "true");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const staticFrame = await frame();
+    await expect.poll(frame).not.toBe(staticFrame);
+    const manifestLoads = await page.evaluate(() => performance.getEntriesByType("resource")
+      .filter(entry => new URL(entry.name).pathname.endsWith("/snowball/manifest.json")).length);
+    expect(manifestLoads).toBe(1);
     await page.screenshot({ path: info.outputPath("snowball-victory-desktop.png") });
     for (const [width, height] of [[844, 390], [390, 844]]) {
       await page.setViewportSize({ width, height });

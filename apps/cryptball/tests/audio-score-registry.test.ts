@@ -3,14 +3,14 @@ import { validateScore } from "@onepage/project";
 import { BAR_TICKS, CRYPT_SCORE_REGISTRY, CRYPT_STING_KINDS, cryptballScore, cryptScore, cryptSting } from "../src/audio-score";
 
 describe("native Crypt score registry", () => {
-  it("validates nine authored scenes and five one-shot stings", () => {
-    expect(CRYPT_SCORE_REGISTRY).toHaveLength(9);
+  it("validates twelve authored scenes and five one-shot stings", () => {
+    expect(CRYPT_SCORE_REGISTRY).toHaveLength(12);
     for (const [id, title, bpm] of CRYPT_SCORE_REGISTRY) {
       const score = cryptScore(id);
       expect(validateScore(score)).toEqual({ valid: true, errors: [] });
       expect(score.title).toBe(title);
       expect(score.bpm).toBe(bpm);
-      expect(score.lengthTicks).toBe((id === "menu" || id === "results" ? 16 : 32) * BAR_TICKS);
+      expect(score.lengthTicks).toBe((id.startsWith("snowball-") ? 4 : id === "menu" || id === "results" ? 16 : 32) * BAR_TICKS);
     }
     for (const kind of CRYPT_STING_KINDS) {
       const score = cryptSting(kind);
@@ -23,7 +23,7 @@ describe("native Crypt score registry", () => {
   });
 
   it("gives each sport distinct note arrangements beyond tempo", () => {
-    const sports = CRYPT_SCORE_REGISTRY.filter(([id]) => id !== "menu" && id !== "results");
+    const sports = CRYPT_SCORE_REGISTRY.filter(([id]) => id !== "menu" && id !== "results" && !id.startsWith("snowball-"));
     const signatures = sports.map(([id]) => JSON.stringify(cryptScore(id).patterns));
     expect(new Set(signatures).size).toBe(7);
     expect(cryptballScore()).toEqual(cryptScore("cryptball"));
@@ -40,7 +40,7 @@ describe("native Crypt score registry", () => {
         expect(clip.startTick).toBe(0);
         expect(clip.repeats).toBe(1);
         expect(pattern.lengthTicks).toBe(score.lengthTicks);
-        if (track.minEnergy === 2 && id !== "menu" && id !== "results") {
+        if (track.minEnergy === 2 && id !== "menu" && id !== "results" && !id.startsWith("snowball-")) {
           expect(pattern.notes.length).toBeGreaterThan(0);
           expect(Math.floor(pattern.notes[0]!.startTick / BAR_TICKS)).toBe(0);
           expect(Math.floor(pattern.notes.at(-1)!.startTick / BAR_TICKS)).toBe(31);

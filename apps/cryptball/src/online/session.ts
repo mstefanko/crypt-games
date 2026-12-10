@@ -579,6 +579,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
                 health: athlete.health,
                 hits: athlete.hits,
                 eliminatedTick: athlete.eliminatedTick,
+                eliminatedBy: athlete.eliminatedBy,
               },
             ])),
           };

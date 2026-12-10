@@ -42,6 +42,7 @@ import type { CommandFrame, CryptballEvent } from "./contract";
 import type { OnlineSession } from "./online/session";
 import type { Lobby } from "../protocol";
 import { renderVictoryPanel } from "./victory-panel";
+import { renderSnowballFinale, snowballFinale, snowballFinishLabel } from "./snowball-finale";
 export async function mountCryptball() {
   const game = document.querySelector<HTMLElement>("#game")!,
     root = document.querySelector<HTMLElement>("#stage")!,
@@ -1297,7 +1298,7 @@ export async function mountCryptball() {
     if (mounted && paintedVictory?.lobby === lobby &&
         paintedVictory.locked === locked && paintedVictory.reconnecting === reconnecting) return;
     paintedVictory = { result, lobby, locked, reconnecting };
-    const panel = renderVictoryPanel({ lobby: { ...lobby, result }, snapshot, participantId, locked, reconnecting });
+    const panel = renderVictoryPanel({ lobby: { ...lobby, result }, snapshot, participantId, locked, reconnecting, reduceMotion: prefs.reducedMotion, loadFinaleAtlas: presenter.loadSnowballFinaleAtlas }, !mounted);
     if (mounted) {
       for (const selector of [".victory-final", ".victory-live", ".victory-next-heading", ".victory-next-status", "[data-result-action=rematch]"]) {
         const oldNode = overlay.querySelector<HTMLElement>(selector);
@@ -1692,6 +1693,7 @@ export async function mountCryptball() {
     const immortalLabel=document.createElement("label"),immortal=document.createElement("input");immortal.type="checkbox";immortal.checked=!!guardianPractice.immortal;immortal.addEventListener("change",()=>{guardianPractice.immortal=immortal.checked;},{signal});immortalLabel.append(immortal," Immortal athletes (practice only)");
     overlay.insertBefore(label,overlay.querySelector(".menu-actions"));overlay.insertBefore(immortalLabel,overlay.querySelector(".menu-actions"));
   }
+  let matchSnowballSkin = prefs.skin;
   async function start(mode: "match" | "practice", newGuardian = false) {
     requestLandscape();
     onlineJoinGeneration++;
@@ -1714,7 +1716,8 @@ export async function mountCryptball() {
     observation = session.observe();
     if (isSnowballSport(sportId)) {
       presenter.setAvatarColors(new Map());
-      presenter.setAvatarSkins(new Map([[observation.controlledId, prefs.skin]]));
+      matchSnowballSkin = prefs.skin;
+      presenter.setAvatarSkins(new Map([[observation.controlledId, matchSnowballSkin]]));
     }
     if (observation.guardian) guardianSeed = observation.guardian.descriptor.seed;
     pendingEvents = [];
@@ -2157,7 +2160,7 @@ export async function mountCryptball() {
         : s.winner === "draw"
           ? "A worthy draw"
           : `${TEAMS[s.teamIds[s.winner === 1 ? 1 : 0]].name} take the crown`,
-      snow ? [snow.finishReason === "timeout" ? "Time expired" : snow.finishReason === "simultaneous" ? "Simultaneous elimination" : "Last survivor", snow.tiebreakReason && ({ health: "Health tiebreak", hits: "Hits tiebreak", seed: "Kickoff order tiebreak" })[snow.tiebreakReason]].filter(Boolean).join(" · ") : s.guardian
+      snow ? snowballFinishLabel(snow) : s.guardian
         ? `${s.guardian.descriptor.name} · ${s.guardian.hp} HP remains · ${Math.floor(s.guardian.elapsed / 60)} seconds`
         : `${s.score[0]} — ${s.score[1]}${s.dodge ? " rounds" : ""}`,
       [
@@ -2213,7 +2216,23 @@ export async function mountCryptball() {
         }
         placements.append(row);
       }
-      overlay.append(placements);
+      const finale = snowballFinale(snow, id => ({
+        name: contestantName(id),
+        skin: id === s.controlledId ? matchSnowballSkin : undefined,
+      }));
+      const actions = overlay.querySelector(".menu-actions")!;
+      const details = document.createElement("div");
+      details.className = "snowball-results-details";
+      details.setAttribute("role", "region");
+      details.setAttribute("aria-label", "Match details");
+      details.tabIndex = 0;
+      for (const child of [...overlay.children]) {
+        if (child !== actions) details.append(child);
+      }
+      if (finale) details.append(renderSnowballFinale(finale, prefs.reducedMotion, presenter.loadSnowballFinaleAtlas));
+      details.append(placements);
+      overlay.classList.add("snowball-results");
+      overlay.prepend(details);
     } else overlay.append(stats);
     restoreFocus(overlay, focus);
   }

@@ -1,2 +1,2 @@
 // Generated from game authority, protocol, and transitive engine sources.
-export const BUILD = "cryptball-v1-2ce5b91b19f3c65359f81664";
+export const BUILD = "cryptball-v1-3a76613242305f3d6c599efa";

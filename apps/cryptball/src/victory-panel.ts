@@ -1,5 +1,7 @@
-import { isSnowballColor, SNOWBALL_UNIFORMS, snowballSeatColor } from "../sim/snowball-colors";
-import { isSnowballSkin, SNOWBALL_SKINS, type Lobby } from "../protocol";
+import { SNOWBALL_UNIFORMS } from "../sim/snowball-colors";
+import type { AtlasLoader } from "@onepage/game-runtime/pixi";
+import type { Lobby } from "../protocol";
+import { renderSnowballFinale, snowballFinale, snowballFinishLabel } from "./snowball-finale";
 import type { Observation, SportId, Stats } from "./contract";
 import { isSnowballSport, isSportId, SPORTS } from "../sim/sports-spec";
 import { isTeamId, TEAMS } from "../sim/team-identities";
@@ -10,6 +12,8 @@ interface VictoryPanelOptions {
   participantId: string | null;
   locked: boolean;
   reconnecting: boolean;
+  reduceMotion?: boolean;
+  loadFinaleAtlas?: () => Promise<AtlasLoader>;
 }
 
 const assets = `${import.meta.env.BASE_URL}assets/`;
@@ -107,34 +111,25 @@ export function victoryContent(options: VictoryPanelOptions) {
   const teamIds = finished?.teamIds?.every(isTeamId) ? finished.teamIds : snapshot.teamIds;
   const roster = finished?.roster ?? [];
   const { snowball, winner, score } = snapshot;
-  const winningPlayer = roster.find(({ playerId }) => playerId === snowball?.winnerId);
   const winningTeam = typeof winner === "number" ? teamIds[winner] : undefined;
-  const winnerSlot = Number(snowball?.winnerId?.slice(7) ?? 0);
-  const snowColor = isSnowballColor(winningPlayer?.avatarColor) ? winningPlayer.avatarColor : snowballSeatColor(winnerSlot);
-  const snowSkin = isSnowballSkin(winningPlayer?.skin) ? winningPlayer.skin : SNOWBALL_SKINS[winnerSlot % SNOWBALL_SKINS.length]!;
   const present = new Set([...lobby.seats, ...(lobby.spectators ?? [])].map(({ id }) => id));
   const contestant = (playerId: string) => {
     const entry = roster.find((player) => player.playerId === playerId);
     const bot = entry?.kind === "bot";
     const name = bot ? `Bot ${Number(playerId.slice(7)) + 1}` : entry?.name ?? `Contestant ${Number(playerId.slice(7)) + 1}`;
     const id = entry?.participantId;
-    return { name, detail: id && !present.has(id) ? "Left court" : id && id === participantId ? "You" : "" };
+    return { name, skin: entry?.skin, avatarColor: entry?.avatarColor, detail: id && !present.has(id) ? "Left court" : id && id === participantId ? "You" : "" };
   };
   const snowWinner = snowball?.winnerId ? contestant(snowball.winnerId).name : "";
   const headline = snowball ? snowWinner || "Match complete" : winningTeam ? `${TEAMS[winningTeam].name} win` : "A worthy draw";
   const resultLabel = snowball
     ? snowWinner ? "Winner" : "Result"
     : winner === "draw" ? "Draw" : "Team victory";
-  const reason = snowball
-    ? [snowball.finishReason && { timeout: "Time expired", simultaneous: "Simultaneous elimination", survivor: "Last survivor" }[snowball.finishReason],
-        snowball.tiebreakReason && { health: "Health tiebreak", hits: "Hits tiebreak", seed: "Kickoff order tiebreak" }[snowball.tiebreakReason]]
-      .filter(Boolean).join(" · ")
-    : "";
-  const art = snowball
-    ? snowball.winnerId ? `<img class="victory-portrait" src="${assets}snowball/select/${snowSkin}-${SNOWBALL_UNIFORMS[snowColor].assetPrefix}.png" alt="">` : ""
-    : winningTeam ? crest(winningTeam) : teamIds.map(crest).join("");
+  const reason = snowball ? snowballFinishLabel(snowball) : "";
+  const finale = snowball ? snowballFinale(snowball, contestant) : null;
+  const art = snowball ? "" : winningTeam ? crest(winningTeam) : teamIds.map(crest).join("");
   const background = isSnowballSport(sportId) ? "snowball/select/clearing.webp" : `crypt-menu-v2/${sportId}.webp`;
-  const accent = snowball ? SNOWBALL_UNIFORMS[snowColor].color : winningTeam ? TEAMS[winningTeam].color : "#f0ce9a";
+  const accent = finale ? SNOWBALL_UNIFORMS[finale.champion.color].color : winningTeam ? TEAMS[winningTeam].color : "#f0ce9a";
   const teamScore = !snowball ? `<div class="victory-score" aria-label="Final score">
     <span style="--club-color:${TEAMS[teamIds[0]].color}">${TEAMS[teamIds[0]].name} <b>${score[0]}</b></span>
     <span aria-hidden="true">–</span>
@@ -172,7 +167,7 @@ export function victoryContent(options: VictoryPanelOptions) {
           ${reason ? `<p class="victory-finish">${reason}</p>` : ""}
           ${teamScore}
         </div>
-        <div class="victory-hero-art" aria-hidden="true">${art}</div>
+        <div class="victory-hero-art"${snowball ? "" : ' aria-hidden="true"'}>${art}</div>
       </header>
       <div class="victory-details">
         <section class="victory-card victory-final" aria-labelledby="victory-standings-title">
@@ -185,15 +180,17 @@ export function victoryContent(options: VictoryPanelOptions) {
     </div>
     ${nextMatch(options)}
   </section>`;
-  return { markup, labels };
+  return { markup, labels, finale };
 }
 
-export function renderVictoryPanel(options: VictoryPanelOptions): DocumentFragment {
-  const { markup, labels } = victoryContent(options);
+export function renderVictoryPanel(options: VictoryPanelOptions, includeFinale = true): DocumentFragment {
+  const { markup, labels, finale } = victoryContent(options);
   const template = document.createElement("template");
   template.innerHTML = markup;
   for (const slot of template.content.querySelectorAll<HTMLElement>("[data-victory-text]")) {
     slot.replaceWith(document.createTextNode(labels[Number(slot.dataset.victoryText)]!));
   }
+  if (includeFinale && finale)
+    template.content.querySelector(".victory-hero-art")!.append(renderSnowballFinale(finale, options.reduceMotion, options.loadFinaleAtlas));
   return template.content;
 }
