@@ -286,10 +286,18 @@ function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) 
     moving ? p.distance / (256 * 48) % 1 : 0);
 }
 
-/** Both winter modes use the same travel and rising recovery poses. */
+export const SNOWBALL_DIVE_LAND_TICK = 13;
+
+export function snowballDiveElapsed(p: Pick<Player, "slideTicks" | "slideRecovery">) {
+  return p.slideTicks ? SNOWBALL_DIVE_TICKS - p.slideTicks
+    : SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS - p.slideRecovery;
+}
+
+/** Both winter modes sample the launch, flight, landing and kneeling poses. */
 function snowballDivePose(p: Player) {
-  const travel = p.slideTicks > 0;
-  const clip = travel ? "dodge-travel" : "dodge-recover";
-  const phase = travel ? 1 - p.slideTicks / SNOWBALL_DIVE_TICKS : 1 - p.slideRecovery / SNOWBALL_DIVE_RECOVERY_TICKS;
-  return { clip, phase, instance: `snowball:${clip}:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`, lift: 0 };
+  const elapsed = snowballDiveElapsed(p);
+  const clip = elapsed < 4 ? "dive-launch" : elapsed < SNOWBALL_DIVE_LAND_TICK ? "dive-extend"
+    : elapsed < SNOWBALL_DIVE_TICKS + 3 ? "dive-land" : "dive-kneel";
+  const lift = clip === "dive-extend" ? Math.round(4 * Math.sin(Math.PI * (elapsed - 3) / 10)) : 0;
+  return { clip, phase: 0, instance: `snowball:dive:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`, lift };
 }

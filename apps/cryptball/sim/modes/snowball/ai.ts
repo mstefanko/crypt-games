@@ -6,7 +6,7 @@ import {
   SNOWBALL_CLOCK_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
   SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, snowballDodgePhase,
 } from "./spec";
-import { canSnowballDive, snowballDiveSpeed } from "./movement";
+import { canSnowballDive, SNOWBALL_DIVE_DISTANCE } from "./movement";
 
 export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point) {
   const away = normalized(prop.x * F - target.x, prop.y * F - target.y);
@@ -43,12 +43,12 @@ function evadeShot(s: State, p: Player, rank: number): SnowballCommand | undefin
     const contact = circleSweepCircle({ ...shot, radius: SNOW_SHOT_RADIUS }, motion, { ...p, radius: SNOW_BODY_RADIUS });
     if (contact === null || coverTime(shot, motion, shot.z) <= contact) continue;
     const side = normalized(-shot.vy, shot.vx);
-    const averageSpeed = (snowballDiveSpeed({ slideTicks: 1 }) + snowballDiveSpeed({ slideTicks: SNOWBALL_DIVE_TICKS })) / 2;
-    const diveDistance = averageSpeed * SNOWBALL_DIVE_TICKS / RULES.hz;
     const preferred = chance % 2 ? 1 : -1;
     for (const sign of [preferred, -preferred]) {
       const moveX = side.x * sign, moveY = side.y * sign;
-      const travel = { x: Math.round(moveX * diveDistance), y: Math.round(moveY * diveDistance) };
+      const travel = {
+        x: Math.round(moveX * SNOWBALL_DIVE_DISTANCE), y: Math.round(moveY * SNOWBALL_DIVE_DISTANCE),
+      };
       if (Math.abs(p.x + travel.x) <= SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS &&
         Math.abs(p.y + travel.y) <= SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS &&
         coverTime(p, travel, 0, SNOW_BODY_RADIUS) === Infinity) {

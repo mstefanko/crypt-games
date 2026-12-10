@@ -85,7 +85,7 @@ it("keeps snowfall across cleared impacts and freezes or hides it through presen
 it("provides directional winter action art and hand sockets for every skin and accent", () => {
   const clips = ["idle", "run", "carry", "carry-run", "duck", "gather", "throw-windup",
     "throw-release", "throw-follow", "hit-recoil", "knockdown-fall", "knockdown", "get-up",
-    "dodge-low", "dodge-travel", "dodge-recover"];
+    "dive-launch", "dive-extend", "dive-land", "dive-kneel"];
   for (const skin of SNOWBALL_SKINS) for (const team of SNOWBALL_COLORS)
     for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]) for (const clip of clips) {
       const id = athleteClipId("snowball", SNOWBALL_UNIFORMS[team].assetPrefix, "warrior", clip, heading, skin);
@@ -101,14 +101,15 @@ it("provides directional winter action art and hand sockets for every skin and a
 
 it("uses a low travel silhouette and rising recovery for every winter identity and facing", () => {
   for (const skin of SNOWBALL_SKINS) for (const team of SNOWBALL_COLORS)
-    for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]) {
-      const frames = (clip: string): string[] => atlas.clips[
-        athleteClipId("snowball", SNOWBALL_UNIFORMS[team].assetPrefix, "warrior", clip, heading, skin)];
-      const low = frames("dodge-low")[0];
-      expect(frames("duck")).not.toContain(low);
-      expect(atlas.frames[low].height).toBeLessThan(atlas.frames[frames("dodge-travel")[0]].height);
-      const recovery = frames("dodge-recover");
-      expect(atlas.frames[recovery[0]].height).toBeLessThan(atlas.frames[recovery.at(-1)!].height);
+    for (const heading of ["E", "W"]) {
+      const frame = (clip: string) => atlas.frames[atlas.clips[
+        athleteClipId("snowball", SNOWBALL_UNIFORMS[team].assetPrefix, "warrior", clip, heading, skin)][0]];
+      const extended = frame("dive-extend"), landing = frame("dive-land"), kneel = frame("dive-kneel");
+      expect(extended.width).toBeGreaterThan(extended.height);
+      expect(landing.width).toBeGreaterThan(landing.height);
+      expect(kneel.height).toBeGreaterThan(landing.height);
+      expect(extended.anchors.heldProjectile.x).toBeLessThan(extended.originalSize.width * .8);
+      expect(extended.anchors.heldProjectile.x).toBeGreaterThan(extended.originalSize.width * .2);
     }
 });
 
@@ -253,19 +254,21 @@ it.each(["snowball", "snowball-teams"] as const)("renders a %s dive along its co
   const s = createCryptballSession({ sportId }).observe();
   const remote = s.players.find(player => player.id !== s.controlledId)!;
   Object.assign(remote, { heading: 0, slideHeading: 64, slideTicks: SNOWBALL_DIVE_TICKS });
-  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dodge-travel", phase: 0 });
+  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dive-launch", phase: 0 });
   expect(athleteHeading(remote, s)).toBe(64);
 
+  remote.slideTicks = SNOWBALL_DIVE_TICKS - 8;
+  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dive-extend", lift: 4 });
   remote.slideTicks = 1;
-  expect(athleteAnimation(remote, s).phase).toBeCloseTo(1 - 1 / SNOWBALL_DIVE_TICKS);
+  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dive-land", lift: 0 });
 
   remote.slideTicks = 0;
   remote.slideRecovery = SNOWBALL_DIVE_RECOVERY_TICKS;
-  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dodge-recover", phase: 0 });
+  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dive-land", phase: 0 });
   expect(athleteHeading(remote, s)).toBe(64);
 
-  remote.slideRecovery--;
-  expect(athleteAnimation(remote, s).phase).toBeCloseTo(1 / SNOWBALL_DIVE_RECOVERY_TICKS);
+  remote.slideRecovery -= 3;
+  expect(athleteAnimation(remote, s)).toMatchObject({ clip: "dive-kneel", phase: 0 });
   remote.staggerTicks = 1;
   expect(athleteAnimation(remote, s).clip).toBe("hit-recoil");
 

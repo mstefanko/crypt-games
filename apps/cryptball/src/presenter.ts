@@ -19,7 +19,7 @@ import { ArenaPerimeter } from "./arena-perimeter";
 import { incomingSnowball } from "./snowball-warning";
 import type { ViewportInsets, ViewportRect } from "./viewport";
 import { athleteClipId } from "./sport-presentation";
-import { athleteAnimation, athleteHeading, spriteHeading } from "./animation";
+import { athleteAnimation, athleteHeading, SNOWBALL_DIVE_LAND_TICK, snowballDiveElapsed, spriteHeading } from "./animation";
 import { specialPose, renderSpecialEffects } from "./special-presentation";
 import { CryptballEffects } from "./effects";
 import { COURT } from "../sim/spec";
@@ -818,19 +818,20 @@ export class CryptballPresenter {
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: accent, width: 2 });
         if (p.immunityTicks > 0)
           this.marks.ellipse(foot.x, foot.y, 17, 8).stroke({ color: 0x26799a, width: 2 });
-        if (p.slideTicks > 0 && !reducedMotion) {
+        if (anim.clip === "dive-land" && !reducedMotion) {
           const direction = headingVector(p.slideHeading);
           const ahead = this.project(p.x / 256 + direction.x / 65536, p.y / 256 + direction.y / 65536);
           const length = Math.hypot(ahead.x - foot.x, ahead.y - foot.y);
           const x = (ahead.x - foot.x) / length;
           const y = (ahead.y - foot.y) / length;
-          const chevron = [
-            foot.x - 22 * x - 4 * y, foot.y - 22 * y + 4 * x,
-            foot.x - 16 * x, foot.y - 16 * y,
-            foot.x - 22 * x + 4 * y, foot.y - 22 * y - 4 * x,
-          ];
-          this.marks.poly(chevron, false).stroke({ color: 0x234560, width: 4 });
-          this.marks.poly(chevron, false).stroke({ color: 0xc4f0ff, width: 2 });
+          const age = snowballDiveElapsed(p) - SNOWBALL_DIVE_LAND_TICK;
+          for (let j = -2; j <= 2; j++) {
+            const spread = j * (2.1 + age * .55);
+            const trail = 6 + age * (1.4 + Math.abs(j) * .3);
+            const radius = 1 + ((j + 2) % 3) * .35;
+            this.marks.circle(foot.x - x * trail - y * spread, foot.y - y * trail + x * spread - age * .3, radius)
+              .fill({ color: 0xf5fcff, alpha: .7 * (1 - age / 8) });
+          }
         }
       }
       let cp = this.clips.get(p.id);

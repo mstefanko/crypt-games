@@ -1,6 +1,7 @@
 """Pack the winter prototype scenery and eight-direction Crypt athlete poses."""
 import importlib.util
 import json
+from colorsys import rgb_to_hsv
 from pathlib import Path
 
 from PIL import Image
@@ -24,6 +25,7 @@ sprites = load_tool("cryptball-sprite-tools")
 assets = []
 wardrobe_assets = []
 additional_uniforms = []
+dive_assets = []
 clips = {}
 anchors = {}
 scenery = (
@@ -49,13 +51,35 @@ def sheet_cells(filename, columns, rows):
     return [pose for pose, _, _ in sprites.extract_grid(clean, columns, rows)]
 
 
+# The dive sheets render some coats in darker or warmer teal. Keep the
+# alternate masks below the Pilot's lenses and outside the Captain's trim.
+dive_material_ranges = {
+    "captain": (.32, .48, .11, .16, .54),
+    "groundskeeper": (.46, .58, .12, .17, .50),
+    "keeper": (.46, .60, .12, .10, .52),
+    "pilot": (.46, .58, .12, .17, .50),
+    "witch": (.46, .58, .12, .17, .50),
+}
+
+
+def dive_material_mask(skin):
+    if skin not in dive_material_ranges:
+        return materials.material_pixel
+    hue_low, hue_high, saturation_min, value_low, value_high = dive_material_ranges[skin]
+
+    def mask(r, g, b, a):
+        h, s, v = rgb_to_hsv(r / 255, g / 255, b / 255)
+        return bool(a and hue_low <= h <= hue_high and s >= saturation_min and value_low <= v <= value_high)
+
+    return mask
+
+
 north_cells = sheet_cells("north-actions.png", 3, 8)
 action_clips = {
     "idle": [0], "run": [1, 2], "carry": [11],
     "carry-run": [1, 2], "duck": [4, 8], "gather": [0, 3, 3, 4],
     "throw-windup": [5], "throw-release": [6], "throw-follow": [10, 0],
     "hit-recoil": [9], "knockdown-fall": [9, 7], "knockdown": [7], "get-up": [7, 4],
-    "dodge-low": [3], "dodge-travel": [4], "dodge-recover": [4, 11, 11],
 }
 legacy_heights = [44, 42, 42, 30, 39, 46, 43, 29, 30, 43, 42, 44]
 # Measured from the unmirrored key poses, from the upper left. Facing
@@ -86,7 +110,21 @@ wardrobe_sockets = {
     11: [(.82, .54), (.79, .54), (.50, .56), (.84, .55), (.88, .56)],
 }
 legacy_skins = ("keeper", "groundskeeper", "knight")
+dive_clips = ("dive-launch", "dive-extend", "dive-land", "dive-kneel")
+# Positions of the mitten drawn in against the torso, in trimmed coordinates.
+# The facing columns are E, SE, S, NE and N.
+dive_sockets = (
+    ((.80, .54), (.82, .56), (.67, .54), (.84, .53), (.17, .55)),
+    ((.44, .66), (.36, .68), (.24, .67), (.29, .53), (.20, .52)),
+    ((.52, .77), (.46, .80), (.31, .79), (.82, .70), (.20, .68)),
+    ((.39, .57), (.31, .57), (.75, .56), (.28, .51), (.22, .46)),
+)
 for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
+    dives = sheet_cells(f"{skin}-dive.png", 5, len(dive_clips))
+    # Fit the tallest launch to the crouched takeoff height; all twenty cells
+    # share that scale so the athlete keeps the same build through the dive.
+    dive_scale = 37 / max(pose.height for pose in dives[:5])
+    dive_mask = dive_material_mask(skin)
     if skin in wardrobe_skins:
         skin_assets = wardrobe_assets
         poses = sheet_cells(f"{skin}-poses.png", 5, 12)
@@ -100,8 +138,8 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
         sockets = throw_sockets[skin]
     for direction, col in zip(directions, (0, 1, 2, 1, 0, 3, None, 3)):
         flipped = direction in ("SW", "W", "NW")
+        source_col = 4 if col is None else col
         for row, height in enumerate(heights):
-            source_col = 4 if col is None else col
             if skin in wardrobe_skins:
                 pose = poses[row * 5 + source_col]
             elif row >= 8:
@@ -134,6 +172,25 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
             prefix = f"winter.{skin}.{palette}"
             for clip, rows in action_clips.items():
                 clips[f"{prefix}.{clip}.{direction}"] = [f"{prefix}.pose{row}.{direction}" for row in rows]
+        for row, clip in enumerate(dive_clips):
+            pose = dives[row * 5 + source_col]
+            pixels = pose.resize((round(pose.width * dive_scale), round(pose.height * dive_scale)),
+                                 Image.Resampling.NEAREST)
+            hand_x, hand_y = dive_sockets[row][source_col]
+            if flipped:
+                pixels = pixels.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                hand_x = 1 - hand_x
+            width, height = pixels.size
+            # Anchor a prone body by its center, since ground contact can
+            # move from the feet to the chest between different facings.
+            pivot_x = width / 2 if row in (1, 2) else sprites.foot_anchor(pixels)[0]
+            socket = {"x": round(width * hand_x), "y": round(height * hand_y)}
+            for palette in winter_palettes:
+                key = f"winter.{skin}.{palette}.{clip}.{direction}"
+                dive_assets.append((key, materials.team_variant(pixels, palette, winter_palettes, material_mask=dive_mask),
+                                    (round(pivot_x), height), 1 / 12))
+                anchors[key] = {"hand": socket, "heldProjectile": socket}
+                clips[key] = [key]
 
 # Match the front edge of the footprint to the sprite's ground contact.
 # Measure cover across the packed bases, logs, trunks and cabin foundation.
@@ -191,7 +248,8 @@ for name, root_x in (("scots-pine", 34), ("birch", 25), ("balsam-fir", 45)):
 # Group similar heights on packing shelves to avoid uploading empty rows.
 wardrobe_assets.sort(key=lambda entry: -entry[1].height)
 additional_uniforms.sort(key=lambda entry: -entry[1].height)
-frames, pages = sprites.pack_atlas(assets + wardrobe_assets + additional_uniforms, OUT, trim_last_page=True)
+dive_assets.sort(key=lambda entry: -entry[1].height)
+frames, pages = sprites.pack_atlas(assets + wardrobe_assets + additional_uniforms + dive_assets, OUT, trim_last_page=True)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets
 for name, rects in yard_occlusion.items():

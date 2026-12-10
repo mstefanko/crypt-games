@@ -1,5 +1,5 @@
 import type { Player } from "../../contract";
-import { FIXED as F } from "../../rules";
+import { FIXED as F, RULES } from "../../rules";
 import {
   SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS,
 } from "./spec";
@@ -18,8 +18,15 @@ export function startSnowballDive(p: Player, tick: number, heading: number) {
 }
 
 export function snowballDiveSpeed(p: Pick<Player, "slideTicks">) {
-  return (120 + 180 * p.slideTicks / SNOWBALL_DIVE_TICKS) * F;
+  const remaining = (p.slideTicks - 1) / (SNOWBALL_DIVE_TICKS - 1);
+  // Brake sharply from takeoff to the belly landing. Travel plus slowed
+  // recovery covers slightly less ground than running for the same time.
+  return Math.round(F * (25 + 345 * remaining * remaining));
 }
+
+export const SNOWBALL_DIVE_DISTANCE = Array.from({ length: SNOWBALL_DIVE_TICKS }, (_, i) =>
+  snowballDiveSpeed({ slideTicks: i + 1 }),
+).reduce((total, speed) => total + speed, 0) / RULES.hz;
 
 export function advanceSnowballDive(p: Player) {
   if (!p.slideTicks) {

@@ -28,13 +28,13 @@ import { sportTeamSize, usesDodgeRules } from "../../sports-spec";
 import {
   SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_GATHER_TICKS, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_RECOVERY_TICKS,
-  SNOWBALL_STANDING_HEIGHT, SNOW_BLOCKERS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
+  SNOWBALL_STANDING_HEIGHT, SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
   snowballFlightTicks,
 } from "../snowball/spec";
-import { movePastCover, routeSnowball, snowballCanStand, snowballShelterContact } from "../snowball/geometry";
+import { coverContact, movePastCover, routeSnowball, snowballCanStand, snowballShelterContact } from "../snowball/geometry";
 import {
   advanceSnowballDive, canSnowballDive, snowballDiveSpeed, startSnowballDive, validSnowballDiveTiming,
-  SNOWBALL_CROUCH_SCALE, SNOWBALL_DIVE_RECOVERY_SCALE,
+  SNOWBALL_CROUCH_SCALE, SNOWBALL_DIVE_DISTANCE, SNOWBALL_DIVE_RECOVERY_SCALE,
 } from "../snowball/movement";
 import { clampSnowTeamPoint, snowTeamBallLine, snowTeamSpawn } from "./snowball";
 export { DODGE, DODGE_DOWN_TICKS } from "./spec";
@@ -214,12 +214,14 @@ export function clampDodgePlayer(p: Player, length = 160) {
   p.y = Math.round(Math.max(-89 * F, Math.min(89 * F, p.y)));
 }
 function socket(s: State, p: Player) {
-  const v = headingVector(p.slideTicks ? p.slideHeading : p.heading);
-  const reach = (p.slideTicks || p.slideRecovery ? 14 : 11) * F;
+  const snow = snowTeams(s);
+  const diving = p.slideTicks || p.slideRecovery;
+  const v = headingVector(p.slideTicks || (snow && diving) ? p.slideHeading : p.heading);
+  const reach = (diving ? (snow ? 3 : 14) : 11) * F;
   s.ball.x = p.x + Math.round((v.x * reach) / 65536);
   s.ball.y = p.y + Math.round((v.y * reach) / 65536);
   s.ball.z = (p.slideTicks || p.slideRecovery ? 4 : 12) * F;
-  if (snowTeams(s)) {
+  if (snow) {
     s.ball.z = p.slideTicks || p.slideRecovery ? 4 * F
       : s.dodge!.athletes[p.id].ducking ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
     const target = clampBall(s, s.ball.x, s.ball.y);
@@ -1138,13 +1140,13 @@ export function dodgeAIResponse(seed: number, throwId: number, slot: number) {
     dive: owner.drawInteger("cryptball", "dodge-response", 5) === 0,
   };
 }
-function fireDodgeTarget(s: State, p: Player, ball: DodgeBall["physical"]) {
+function fireDodgeTarget(s: State, p: Player, ball: DodgeBall["physical"], distance = 32 * F) {
   const sideways = normalized(-ball.vy, ball.vx);
   const minX = p.team === 0 ? -159 * F : DODGE.halfStrip;
   const maxX = p.team === 0 ? -DODGE.halfStrip : 159 * F;
   const target = (sign: number) => {
-    const x = p.x + sign * sideways.x * 32 * F;
-    const y = p.y + sign * sideways.y * 32 * F;
+    const x = p.x + sign * sideways.x * distance;
+    const y = p.y + sign * sideways.y * distance;
     return snowTeams(s) ? clampSnowTeamPoint({ x, y }) : {
       x: Math.max(minX, Math.min(maxX, x)),
       y: Math.max(-89 * F, Math.min(89 * F, y)),
@@ -1219,8 +1221,8 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
         c.duckHeld = true;
         destination = p;
       } else {
-        destination = fireDodgeTarget(s, p, threat.ball.physical);
         c.slide = canSnowballDive(p, s.tick);
+        destination = fireDodgeTarget(s, p, threat.ball.physical, c.slide ? SNOWBALL_DIVE_DISTANCE : undefined);
       }
       if (p.charging) c.strikeHeld = true;
     } else if (held && !a.needsRelease && !a.pendingThrow && (open || p.charging) && s.dodge!.subphase !== "settling") {
@@ -1235,6 +1237,19 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
     const n = normalized(waypoint.x - p.x, waypoint.y - p.y);
     c.moveX = Math.abs(waypoint.x - p.x) > 3 * F ? n.x : 0;
     c.moveY = Math.abs(waypoint.y - p.y) > 3 * F ? n.y : 0;
+    if (c.slide && threat) {
+      // A route around cover can turn back toward the shot. Commit only if
+      // the actual launch heading has a clear, predominantly lateral escape.
+      const vector = headingVector(aimHeading(c.moveX, c.moveY));
+      const dx = Math.round(vector.x * SNOWBALL_DIVE_DISTANCE / 65536);
+      const dy = Math.round(vector.y * SNOWBALL_DIVE_DISTANCE / 65536);
+      const { vx, vy } = threat.ball.physical;
+      const end = clampSnowTeamPoint({ x: p.x + dx, y: p.y + dy });
+      c.slide = c.moveX * c.moveX + c.moveY * c.moveY > SNOWBALL_DEAD_ZONE ** 2 &&
+        Math.abs(dx * vy - dy * vx) > Math.abs(dx * vx + dy * vy) &&
+        end.x === p.x + dx && end.y === p.y + dy &&
+        !coverContact(p, { x: dx, y: dy }, 0, SNOW_BODY_RADIUS);
+    }
     out.set(p.id, c);
   }
   return out;

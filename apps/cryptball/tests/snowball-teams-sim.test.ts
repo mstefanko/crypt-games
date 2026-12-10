@@ -3,6 +3,7 @@ import { createCryptballSession, sportPlayerCount, sportTeamSize } from "../sim"
 import { CHECKPOINT_VERSION, type CommandFrame } from "../sim/contract";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { snowballCanStand } from "../sim/modes/snowball/geometry";
+import { RULES } from "../sim/rules";
 
 import {
   SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_DUCK_HEIGHT,
@@ -539,6 +540,24 @@ describe("4v4 Snowball authority", () => {
       expect(resumed.capture()).toEqual(saved);
       session.stepParticipants();
     }
+  });
+
+  it("brakes after launch and covers slightly less ground than running through recovery", () => {
+    const session = fixture();
+    const saved = session.capture();
+    const id = "player-4", startY = -65 * F;
+    Object.assign(saved.state.players[4], { x: 70 * F, y: startY });
+    session.restore(saved);
+    session.stepParticipants({ [id]: { slide: true, moveY: 1, aim: 128 } });
+    const player = () => session.observe().players[4];
+    expect(player().slideHeading).toBe(64);
+    expect((player().y - startY) / F).toBeGreaterThan(6);
+    advance(session, SNOWBALL_DIVE_TICKS - 1);
+    expect((player().y - startY) / F).toBeCloseTo(43, 1);
+    expect(player().vy).toBeLessThan(RULES.runSpeed / 3);
+    advance(session, SNOWBALL_DIVE_RECOVERY_TICKS, { [id]: { moveY: 1 } });
+    expect((player().y - startY) / F).toBeLessThan(RULES.runSpeed * (SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS) / (F * RULES.hz));
+    expect(heldBy(session)).toContain(id);
   });
 
   it("consumes simultaneous contacts and the last protected tick, then damages on hit tick plus 120", () => {
