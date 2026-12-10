@@ -6,7 +6,8 @@ export interface MusicStamp { matchId: string; epoch: number; generation: number
 export interface MusicIntent { scene: CryptScoreId; pressure: number; alert: boolean; attackTell: boolean }
 /** Presentation only. All inputs must be confirmed observations, never prediction. */
 export function musicIntent(s: Observation): MusicIntent {
-  const base = { scene: s.phase === 'results' ? 'results' as const : s.sportId, pressure: 0, alert: false, attackTell: false };
+  const scene: CryptScoreId = s.phase === 'results' ? 'results' : s.sportId === 'snowball-teams' ? 'snowball' : s.sportId;
+  const base = { scene, pressure: 0, alert: false, attackTell: false };
   if (s.phase === 'results') return base;
   if (s.snowball) {
     if (s.phase !== 'play') return base;

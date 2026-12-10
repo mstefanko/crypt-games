@@ -874,18 +874,42 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   color: #d9e2e6;
   font-size: 13px;
 }
-.snow-uniform select {
+.snow-uniform::before,
+.snow-roster-seat::before {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  background: var(--seat-color, var(--snow-uniform-color));
+  content: "";
+}
+.snow-roster-seat::before { margin-right: 0.35em; }
+.snow-mode-options {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 8px 8px;
+  border: 0;
+}
+.snow-mode-options legend { margin: auto; padding: 0 6px; font-size: 12px; }
+.snow-mode-options button[aria-pressed="true"] {
+  border-color: #a9e6dc;
+  background: #294352;
+  color: #fff4e1;
+}
+.snow-side-choice { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.snow-side-choice select {
   min-height: 44px;
   min-width: 96px;
   border: 1px solid #76959e;
-  border-left: 4px solid var(--snow-uniform-color);
   border-radius: 4px;
   background: #192a39;
   color: #fff0d3;
   padding: 4px 8px;
   font: inherit;
 }
-.snow-uniform select:focus-visible { outline: 2px solid #fff0d3; outline-offset: 3px; }
+.snow-side-choice select:focus-visible { outline: 2px solid #fff0d3; outline-offset: 3px; }
 @media (max-height: 560px) {
   .snow-character-select {
     --snow-portrait-height: 132px;
@@ -939,6 +963,12 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 .snowball-lobby .snow-character-caption { font-size: 14px; }
 .snowball-lobby .lobby-roster { display: block; }
 .snowball-lobby .lobby-roster > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 6px; }
+.snowball-team-lobby .lobby-roster {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+.snowball-team-lobby .lobby-roster > div { grid-template-columns: minmax(0, 1fr); }
 .snowball-lobby .lobby-roster strong { grid-column: 1 / -1; }
 .snowball-lobby .lobby-roster p { overflow-wrap: anywhere; }
 @media (max-width: 490px) {
@@ -950,6 +980,36 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   }
 }
 
+#mode-hud[data-mode="snowball-teams"] .mode-roster {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#mode-hud[data-mode="snowball-teams"] .mode-roster span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#game[data-sport="snowball-teams"] #prompt {
+  color: #242138;
+  text-shadow: none;
+  font-weight: bold;
+}
+@media (max-height: 560px), (max-width: 600px) {
+  #mode-hud[data-mode="snowball-teams"] {
+    top: 42px;
+    right: 8px;
+    bottom: 23px;
+    left: 8px;
+    font-size: 10px;
+  }
+  #mode-hud[data-mode="snowball-teams"] > div:first-child { padding: 2px 6px; }
+  #mode-hud[data-mode="snowball-teams"] .mode-roster {
+    position: absolute;
+    inset: auto 0 0;
+    gap: 2px 3px;
+  }
+  #mode-hud[data-mode="snowball-teams"] .mode-roster span { padding: 2px 4px; }
+}
 #mode-hud[data-mode="snowball"] { font-size: clamp(11px, 1.2vw, 14px); }
 .snow-placements {
   width: min(440px, 100%); margin: 8px 0; padding: 5px 10px;

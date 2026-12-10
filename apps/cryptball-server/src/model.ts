@@ -1,17 +1,21 @@
 import {
   ROSTER,
   sportTeamSize,
+  snowballSeatColor,
+  isSnowballSport,
+  usesDodgeRules,
   createCryptballSession,
   supportsPassControlTransfer,
   isTeamId,
   TEAM_IDS,
+  DEFAULT_TEAM_IDS,
   type TeamSelection,
 } from "@onepage/cryptball/sim";
 import type {
   CommandFrame,
   CryptballSession,
   SportId,
-  TeamId,
+  Team,
 } from "@onepage/cryptball/sim";
 import {
   BUILD,
@@ -37,6 +41,11 @@ import {
   type Seat,
   type Snapshot,
 } from "@onepage/cryptball/protocol";
+
+interface WaitingObserver extends Observer {
+  skin?: SnowballSkin;
+  preferredSide?: Team;
+}
 interface Peer extends Seat {
   safetyCancel: boolean;
   queue: (InputPacket & { executionTick: number })[];
@@ -59,7 +68,7 @@ interface Peer extends Seat {
 export class MatchAuthority {
   session: CryptballSession;
   peers = new Map<string, Peer>();
-  observers = new Map<string, Observer & { avatarColor?: TeamId; skin?: SnowballSkin }>();
+  observers = new Map<string, WaitingObserver>();
   queue: string[] = [];
   phase: RoomPhase = "waiting";
   epoch = 1;
@@ -86,14 +95,14 @@ export class MatchAuthority {
   ) {
     resolveSportId(sportId);
     this.matchmakingSportId = sportId;
-    this.shuffle = shuffle && sportId !== "snowball";
+    this.shuffle = shuffle && !isSnowballSport(sportId);
     let seed = 2166136261;
     for (const char of roomId)
       seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
     this.encounterSeed = seed >>> 0 || 1;
     this.session = createCryptballSession({
       sportId,
-      teamIds: [
+      teamIds: sportId === "snowball-teams" ? DEFAULT_TEAM_IDS : [
         TEAM_IDS[this.encounterSeed % 6]!,
         TEAM_IDS[
           ((this.encounterSeed % 6) + 1 + ((this.encounterSeed >>> 8) % 5)) % 6
@@ -103,7 +112,7 @@ export class MatchAuthority {
     });
   }
   get seatOrder() {
-    if (this.sportId === "snowball") return [0, 1, 2, 3, 4, 5, 6, 7];
+    if (isSnowballSport(this.sportId)) return [0, 1, 2, 3, 4, 5, 6, 7];
     return this.sportId === "crypt-guardian" ? [0, 1] : ROSTER.seatOrder;
   }
   get capacity() {
@@ -113,7 +122,7 @@ export class MatchAuthority {
     return this.session.observe().teamIds;
   }
   selectTeam(id: string, teamId: unknown): boolean {
-    if (this.sportId === "snowball") return false;
+    if (isSnowballSport(this.sportId)) return false;
     this.lobbyRevision++;
     const peer = this.peers.get(id);
     if (this.phase !== "waiting" || !peer?.connected || !isTeamId(teamId))
@@ -142,20 +151,47 @@ export class MatchAuthority {
     }
     return true;
   }
-  selectAvatar(id: string, teamId: unknown, skin?: unknown): boolean {
+  selectAvatar(id: string, skin: unknown): boolean {
     const peer = this.peers.get(id);
-    if (this.sportId !== "snowball" || this.phase !== "waiting" ||
-        !peer?.connected || (teamId === undefined && skin === undefined) ||
-        (teamId !== undefined && !isTeamId(teamId)) ||
-        (skin !== undefined && !isSnowballSkin(skin)))
-      return false;
-    if ((teamId !== undefined && peer.avatarColor !== teamId) ||
-        (skin !== undefined && peer.skin !== skin)) {
-      if (isTeamId(teamId)) peer.avatarColor = teamId;
-      if (isSnowballSkin(skin)) peer.skin = skin;
+    if (!isSnowballSport(this.sportId) || this.phase !== "waiting" ||
+        !peer?.connected || !isSnowballSkin(skin)) return false;
+    if (peer.skin !== skin) {
+      peer.skin = skin;
       this.lobbyRevision++;
     }
     return true;
+  }
+  selectSide(id: string, side: unknown): boolean {
+    const peer = this.peers.get(id);
+    if (this.sportId !== "snowball-teams" || this.phase !== "waiting" ||
+        !peer?.connected || (side !== 0 && side !== 1)) return false;
+    if (peer.team === side) return true;
+    const slot = this.freeSlots().find(slot => this.slotSide(slot) === side);
+    if (slot === undefined) return false;
+    peer.playerId = `player-${slot}`;
+    peer.ready = false;
+    this.assign();
+    this.lobbyRevision++;
+    return true;
+  }
+  private freeSlots() {
+    const occupied = new Set([...this.peers.values()].map(peer => peer.playerId));
+    return this.seatOrder.filter(slot => !occupied.has(`player-${slot}`));
+  }
+  private slotSide(slot: number): Team {
+    return slot < sportTeamSize(this.sportId) ? 0 : 1;
+  }
+  private chooseSlot(preferredSide?: Team, retainedPlayerId?: string) {
+    const slots = this.freeSlots();
+    if (retainedPlayerId !== undefined) {
+      const retained = slots.find(slot => `player-${slot}` === retainedPlayerId);
+      if (retained !== undefined) return retained;
+    }
+    if (this.sportId !== "snowball-teams") return slots[0]!;
+    const firstSide = slots.filter(slot => this.slotSide(slot) === 0);
+    const secondSide = slots.filter(slot => this.slotSide(slot) === 1);
+    return (preferredSide === 0 ? firstSide[0] : preferredSide === 1 ? secondSide[0] : undefined) ??
+      (firstSide.length >= secondSide.length ? firstSide[0]! : secondSide[0]!);
   }
   private admitsAsObserver(intent?: string) {
     return this.friends && (intent === "watch" || intent === "queue" ||
@@ -167,24 +203,26 @@ export class MatchAuthority {
       ? this.observers.size < this.watcherCapacity
       : this.phase === "waiting" && this.peers.size < this.capacity;
   }
-  admit(id: string, name: string, preferredTeamId?: unknown, intent?: string, skin?: unknown) {
+  admit(id: string, name: string, preferredTeamId?: unknown, intent?: string, skin?: unknown, preferredSide?: unknown) {
     if (skin !== undefined && !isSnowballSkin(skin)) throw Error("Unknown character.");
     if (preferredTeamId !== undefined && !isTeamId(preferredTeamId))
       throw Error("Unknown team.");
-    if (!this.friends) return this.join(id, name, preferredTeamId, skin);
+    if (preferredSide !== undefined && preferredSide !== 0 && preferredSide !== 1)
+      throw Error("Unknown side.");
+    if (!this.friends) return this.join(id, name, preferredTeamId, skin, preferredSide);
     if (!this.canJoin(intent)) throw Error("Court is full");
-    if (!this.admitsAsObserver(intent)) return this.join(id, name, preferredTeamId, skin);
-    const observer: Observer & { avatarColor?: TeamId; skin?: SnowballSkin } = {
-      skin: this.sportId === "snowball" && isSnowballSkin(skin) ? skin : undefined,
+    if (!this.admitsAsObserver(intent)) return this.join(id, name, preferredTeamId, skin, preferredSide);
+    const observer: WaitingObserver = {
+      skin: isSnowballSport(this.sportId) && isSnowballSkin(skin) ? skin : undefined,
       id, name: name.slice(0, 24), connected: true, generation: 1, queued: false,
-      ...(this.sportId === "snowball" && isTeamId(preferredTeamId) && { avatarColor: preferredTeamId }),
+      ...(this.sportId === "snowball-teams" && { preferredSide }),
     };
     this.observers.set(id, observer);
     this.lobbyRevision++;
     if (intent === "queue") this.playNext(id);
     return this.peers.get(id) ?? observer;
   }
-  join(id: string, name: string, preferredTeamId?: unknown, skin?: unknown): Peer {
+  join(id: string, name: string, preferredTeamId?: unknown, skin?: unknown, preferredSide?: Team, retainedPlayerId?: string): Peer {
     this.lobbyRevision++;
     if (skin !== undefined && !isSnowballSkin(skin)) throw Error("Unknown character.");
     if (preferredTeamId !== undefined && !isTeamId(preferredTeamId))
@@ -195,10 +233,9 @@ export class MatchAuthority {
       id,
       name: name.slice(0, 24),
       team: 0,
-      playerId: `player-${this.seatOrder.find((slot) => ![...this.peers.values()].some((p) => p.playerId === `player-${slot}`))}`,
+      playerId: `player-${this.chooseSlot(preferredSide, retainedPlayerId)}`,
       role: "field",
-      skin: this.sportId === "snowball" ? (isSnowballSkin(skin) ? skin : "knight") : undefined,
-      avatarColor: this.sportId === "snowball" && isTeamId(preferredTeamId) ? preferredTeamId : undefined,
+      skin: isSnowballSport(this.sportId) ? (isSnowballSkin(skin) ? skin : "knight") : undefined,
       connected: true,
       ready: false,
       active: false,
@@ -233,7 +270,7 @@ export class MatchAuthority {
     };
     this.peers.set(id, peer);
     this.assign();
-    if (this.sportId === "snowball") return peer;
+    if (isSnowballSport(this.sportId)) return peer;
     if (isTeamId(preferredTeamId) && !this.claimedSides.has(peer.team)) {
       const opposingSide = peer.team === 0 ? 1 : 0;
       if (
@@ -265,7 +302,9 @@ export class MatchAuthority {
   private assign() {
     for (const p of this.peers.values()) {
       const slot = Number(p.playerId.slice(7));
-      p.team = this.sportId === "snowball" || slot < sportTeamSize(this.sportId) ? 0 : 1;
+      p.team = this.slotSide(slot);
+      if (this.sportId === "snowball") p.avatarColor = snowballSeatColor(slot);
+      if (this.sportId === "snowball-teams") p.avatarColor = DEFAULT_TEAM_IDS[p.team];
     }
     this.session.setParticipants(
       [...this.peers.values()].map((p) => ({
@@ -277,7 +316,7 @@ export class MatchAuthority {
     );
   }
   ready(id: string) {
-    if (this.friends && this.sportId !== "snowball") return;
+    if (this.friends && !isSnowballSport(this.sportId)) return;
     this.lobbyRevision++;
     const p = this.peers.get(id);
     if (p) p.ready = true;
@@ -290,7 +329,7 @@ export class MatchAuthority {
   }
   start(id?: string) {
     if (id !== undefined && !this.peers.get(id)?.connected) return false;
-    if (this.friends && this.sportId !== "snowball") {
+    if (this.friends && !isSnowballSport(this.sportId)) {
       if (this.phase !== "waiting" || id === undefined ||
           [...this.peers.values()].filter(p => p.connected).length < 2)
         return false;
@@ -317,7 +356,7 @@ export class MatchAuthority {
   }
   private reconcileCountdown() {
     if (this.phase !== "countdown") return;
-    if (this.friends && this.sportId !== "snowball") {
+    if (this.friends && !isSnowballSport(this.sportId)) {
       if ([...this.peers.values()].filter(p => p.connected).length >= this.minimumPlayers)
         return;
     }
@@ -476,7 +515,7 @@ export class MatchAuthority {
     for (const queued of p.queue)
       if (
         queued.revision === queuedRevision &&
-          ((this.sportId !== "snowball" && queued.command.switch) || (supportsPassTransfer && transfer?.canSwitch && queued.command.pass)) &&
+          ((!isSnowballSport(this.sportId) && queued.command.switch) || (supportsPassTransfer && transfer?.canSwitch && queued.command.pass)) &&
         queued.epoch === this.epoch &&
         queued.generation === p.generation
       )
@@ -601,7 +640,7 @@ export class MatchAuthority {
       const observer = this.observers.get(id);
       if (!observer?.connected) continue;
       this.observers.delete(id);
-      const peer = this.join(id, observer.name, observer.avatarColor, observer.skin);
+      const peer = this.join(id, observer.name, undefined, observer.skin, observer.preferredSide);
       peer.generation = observer.generation + 1;
       peer.ready = this.replayCountdown;
     }
@@ -657,7 +696,11 @@ export class MatchAuthority {
     }
     this.createNextSession();
     for (const member of nextFriendsSeats) {
-      const peer = this.join(member.id, member.name, member.avatarColor, member.skin);
+      const peer = this.join(
+        member.id, member.name, undefined, member.skin,
+        "playerId" in member ? undefined : member.preferredSide,
+        "playerId" in member && isSnowballSport(this.sportId) ? member.playerId : undefined,
+      );
       peer.generation = member.generation + 1;
     }
 
@@ -692,6 +735,9 @@ export class MatchAuthority {
       [...this.observers.values(), ...this.peers.values()].map(p => [p.id, p]),
     );
     const seats = chosen.map(id => previous.get(id)!);
+    // Keep returning Snowball players in their existing slots before filling vacancies.
+    if (isSnowballSport(this.sportId))
+      seats.sort((a, b) => Number("playerId" in b) - Number("playerId" in a));
     for (const id of chosen) this.observers.delete(id);
     for (const id of returning) {
       if (chosen.includes(id) || this.observers.size >= this.watcherCapacity) continue;
@@ -702,7 +748,7 @@ export class MatchAuthority {
         connected: true,
         generation: peer.generation + 1,
         queued: false,
-        avatarColor: peer.avatarColor,
+        preferredSide: this.sportId === "snowball-teams" ? peer.team : undefined,
         skin: peer.skin,
       });
     }
@@ -749,7 +795,7 @@ export class MatchAuthority {
       checkpoint.state.epoch = this.epoch;
       // New modes retain their opening possession/guardian wake tells.
       if (
-        !["cryptcheck", "crypt-dodge", "crypt-guardian", "snowball"].includes(this.sportId)
+        !usesDodgeRules(this.sportId) && !["cryptcheck", "crypt-guardian", "snowball"].includes(this.sportId)
       ) {
         checkpoint.state.phase = "play";
         checkpoint.state.phaseTicks = 0;
@@ -766,9 +812,9 @@ export class MatchAuthority {
             team,
             kind: peer ? "human" : "bot",
             ...(peer && { participantId: peer.id, name: peer.name }),
-            ...(this.sportId === "snowball" && {
+            ...(isSnowballSport(this.sportId) && {
               skin: peer?.skin ?? SNOWBALL_SKINS[Number(playerId.slice(7)) % SNOWBALL_SKINS.length],
-              avatarColor: peer?.avatarColor ?? TEAM_IDS[Number(playerId.slice(7)) % TEAM_IDS.length],
+              avatarColor: this.sportId === "snowball-teams" ? DEFAULT_TEAM_IDS[team] : snowballSeatColor(Number(playerId.slice(7))),
             }),
           };
         }),

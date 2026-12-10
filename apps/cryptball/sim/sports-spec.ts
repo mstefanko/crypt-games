@@ -8,19 +8,23 @@ export const SPORT_IDS = [
   "cryptcheck",
   "crypt-dodge",
   "snowball",
+  "snowball-teams",
   "crypt-guardian",
 ] as const;
 export function isSportId(value: unknown): value is SportId {
   return SPORT_IDS.includes(value as SportId);
 }
+export function isSnowballSport(sportId: SportId): boolean {
+  return sportId === "snowball" || sportId === "snowball-teams";
+}
 export function usesDodgeRules(sportId: SportId): boolean {
-  return sportId === "crypt-dodge";
+  return sportId === "crypt-dodge" || sportId === "snowball-teams";
 }
 export function sportPlayerCount(sportId: SportId): number {
-  return sportId === "snowball" ? 8 : sportId === "crypt-guardian" ? 2 : ROSTER.playerCount;
+  return isSnowballSport(sportId) ? 8 : sportId === "crypt-guardian" ? 2 : ROSTER.playerCount;
 }
 export function sportTeamSize(sportId: SportId): number {
-  return sportId === "snowball" ? 8 : ROSTER.teamSize;
+  return sportId === "snowball" ? 8 : sportId === "snowball-teams" ? 4 : ROSTER.teamSize;
 }
 export interface SportDescriptor {
   id: SportId;
@@ -71,6 +75,24 @@ export const SPORTS: Readonly<Record<SportId, SportDescriptor>> = Object.freeze(
         duck: "Duck behind cover",
       },
       scoring: "Last survivor or highest ranked at 90 seconds",
+    },
+    "snowball-teams": {
+      id: "snowball-teams",
+      label: "Snowball Fight · 4v4",
+      description: "Four per team, three lives per athlete and two snowballs in the cabin yard.",
+      rules: [
+        "Cross the yard freely and use obstacles for cover",
+        "Catch on primary press; charge and release while holding",
+        "Catch an enemy throw, then throw within five seconds for an uncatchable fire return",
+        "Pass or throw before the six-second possession deadline",
+      ],
+      controls: {
+        strike: "Catch / throw",
+        pass: "Teammate pass",
+        dash: "Dash",
+        slide: "Diving catch",
+      },
+      scoring: "90-second rounds; first to two round wins",
     },
     "crypt-guardian": {
       id: "crypt-guardian",
@@ -179,6 +201,12 @@ export const SPORT_BALL_PROFILES = Object.freeze({
     dribbleOffset: 12,
   }),
   snowball: Object.freeze({
+    radius: 5,
+    rollingDeceleration: 48,
+    boardRestitution: 0.45,
+    dribbleOffset: 12,
+  }),
+  "snowball-teams": Object.freeze({
     radius: 5,
     rollingDeceleration: 48,
     boardRestitution: 0.45,

@@ -1,13 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { createCryptballSession, SPORT_IDS, usesDodgeRules } from "../sim/session";
+import { createCryptballSession, SPORT_IDS, isSnowballSport, usesDodgeRules } from "../sim/session";
 import { MAX_PACKET_BYTES, MAX_SNOWBALL_PACKET_BYTES, encodeSnapshot, decodeSnapshot } from "../protocol";
 import type { CommandFrame } from "../sim/contract";
 import { aimHeading } from "../sim/rules";
 
 describe("full regulation multiplayer authority", () => {
   for (const sportId of SPORT_IDS) {
-    const humanCounts = sportId === "snowball" ? [2, 5, 8] : sportId === "crypt-guardian" ? [1, 2] : [2, 3, 4];
+    const humanCounts = isSnowballSport(sportId) ? [2, 5, 8] : sportId === "crypt-guardian" ? [1, 2] : [2, 3, 4];
     for (const humans of humanCounts) {
       it(`${sportId}: ${humans} humans play a complete seeded match with coherent replicas and bot ownership`, () => {
         const authority = new MatchAuthority(
@@ -131,7 +131,7 @@ describe("full regulation multiplayer authority", () => {
         }
         expect(authority.phase).toBe("results");
         expect(samples).toBeGreaterThan(sportId === "snowball" ? 0 : sportId === "rift-volley" || sportId === "crypt-guardian" || usesDodgeRules(sportId) ? 2 : 40);
-        expect(maximumBytes).toBeLessThanOrEqual(sportId === "snowball" ? MAX_SNOWBALL_PACKET_BYTES : MAX_PACKET_BYTES);
+        expect(maximumBytes).toBeLessThanOrEqual(isSnowballSport(sportId) ? MAX_SNOWBALL_PACKET_BYTES : MAX_PACKET_BYTES);
         const final = authority.session.observe();
         if (sportId === "rift-volley") {
           const winning = Math.max(...final.score),

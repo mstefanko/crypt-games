@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { MatchAuthority } from "../../cryptball-server/src/model";
 import { decodeSnapshot, encodeSnapshot } from "../protocol";
-import { SPORT_IDS } from "../sim/session";
+import { isSnowballSport, SPORT_IDS } from "../sim/session";
 describe("authoritative club choice", () => {
   it("honors Foxes over an unclaimed default and preserves readiness for unchanged fallback", () => {
     const m = new MatchAuthority("foxes");
@@ -28,7 +28,7 @@ describe("authoritative club choice", () => {
     m.join("d", "d", "hornets");
     expect(m.teamIds).toEqual(["bats", "rams"]);
   });
-  it.each(SPORT_IDS.filter((sportId) => sportId !== "snowball"))("validates %s waiting selections and persists teams into snapshots and rematches", (sportId) => {
+  it.each(SPORT_IDS.filter((sportId) => !isSnowballSport(sportId)))("validates %s waiting selections and persists teams into snapshots and rematches", (sportId) => {
     const m = new MatchAuthority("teams", false, sportId);
     const cp = m.session.capture(); cp.state.teamIds = ["rams", "foxes"]; m.session.restore(cp);
     m.join("a", "a"); m.join("b", "b");

@@ -12,7 +12,8 @@ import { promisify } from "node:util";
 import { Client, type Room } from "@colyseus/sdk";
 import { SPORT_IDS } from "../sim/session";
 import type { Lobby, Snapshot } from "../protocol";
-import { TEAM_IDS } from "../sim/team-identities";
+import { DEFAULT_TEAM_IDS } from "../sim/team-identities";
+import { snowballSeatColor } from "../sim/snowball-colors";
 let BUILD: string,
   PROTOCOL: number,
   decodeSnapshot: (typeof import("../protocol"))["decodeSnapshot"];
@@ -326,7 +327,7 @@ describe("real Colyseus sockets", () => {
       ).status,
     ).toBe(403);
   });
-  it.each([["cryptball", 4], ["snowball", 8]] as const)("fills the %s private room with %i real players and reconnects without changing ownership", async (sportId, capacity) => {
+  it.each([["cryptball", 4], ["snowball", 8], ["snowball-teams", 8]] as const)("fills the %s private room with %i real players and reconnects without changing ownership", async (sportId, capacity) => {
     const options = { build: BUILD, protocol: PROTOCOL };
     const first = track(
       await new Client(endpoint).create("cryptball", {
@@ -340,10 +341,10 @@ describe("real Colyseus sockets", () => {
         track(await new Client(endpoint).joinById(first.room.roomId, options)),
       );
     const returning = peers[capacity - 1];
-    if (sportId === "snowball") {
-      returning.room.send("avatar", { teamId: TEAM_IDS[0] });
+    if (sportId !== "cryptball") {
+      returning.room.send("avatar", { skin: "captain" });
       await until(() => first.lobby?.seats.find(seat =>
-        seat.id === returning.room.sessionId)?.avatarColor === TEAM_IDS[0]);
+        seat.id === returning.room.sessionId)?.skin === "captain");
     }
     for (const peer of peers) peer.room.send("ready");
     await until(() => first.lobby?.phase === "playing", 10000);
@@ -404,8 +405,11 @@ describe("real Colyseus sockets", () => {
       returning.lobby!.seats.find((s) => s.id === returning.room.sessionId)
         ?.role,
     ).toBe("field");
-    if (sportId === "snowball")
-      expect(returning.lobby!.seats.find(s => s.id === returning.room.sessionId)?.avatarColor).toBe(TEAM_IDS[0]);
+    if (sportId !== "cryptball") {
+      const seat = returning.lobby!.seats.find(s => s.id === returning.room.sessionId)!;
+      expect(seat.skin).toBe("captain");
+      expect(seat.avatarColor).toBe(sportId === "snowball" ? snowballSeatColor(7) : DEFAULT_TEAM_IDS[seat.team]);
+    }
     returning.room.send("resume");
   }, 18000);
   it.skipIf(globalThis.process.env.CRYPTBALL_FULL_SOCKET !== "1")(

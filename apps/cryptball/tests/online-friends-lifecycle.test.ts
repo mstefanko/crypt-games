@@ -1,3 +1,4 @@
+import type { Lobby } from "../protocol";
 import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
@@ -180,7 +181,7 @@ it.skipIf(process.platform === "win32")(
   },
   15000,
 );
-it.each([["cryptball", 4], ["snowball", 8]] as const)(
+it.each([["cryptball", 4], ["snowball", 8], ["snowball-teams", 8]] as const)(
   "%s fills %i player seats and eight watcher seats with reconnect and directed departures",
   async (sportId, capacity) => {
   await stop();
@@ -214,6 +215,32 @@ it.each([["cryptball", 4], ["snowball", 8]] as const)(
     host.client.reconnect(restored.reconnectionToken),
   ).rejects.toThrow();
 }, 20000);
+
+it("admits Snowball team friends with a preferred side and seats a watcher on request", async () => {
+  const host = await directory();
+  const sportId = "snowball-teams";
+  const court = await join(host, { sportId, preferredSide: 1, avatar: { skin: "pilot" } });
+  let lobby: Lobby | undefined;
+  court.onMessage("lobby", value => { lobby = value; });
+  const friend = await directory(host.state.groupKey);
+  const options = { sportId, courtId: court.roomId, intent: "watch" };
+  await expect(reserve(friend, { ...options, preferredSide: 2 })).rejects.toThrow("Unknown Snowball side");
+  const watcher = await join(friend, { ...options, preferredSide: 0, avatar: { skin: "captain" } });
+  await until(() => lobby?.spectators?.some(member => member.id === watcher.sessionId) === true);
+  expect(lobby!.seats).toEqual([
+    expect.objectContaining({ id: court.sessionId, playerId: "player-4", team: 1, skin: "pilot", avatarColor: "foxes" }),
+  ]);
+  watcher.send("play-next");
+  await until(() => lobby?.seats.length === 2);
+  expect(lobby!.seats).toContainEqual(
+    expect.objectContaining({ id: watcher.sessionId, playerId: "player-0", team: 0, skin: "captain", avatarColor: "rams" }),
+  );
+  watcher.send("side", { side: 1 });
+  await until(() => lobby?.seats.every(seat => seat.team === 1) === true);
+  expect(lobby!.seats).toContainEqual(
+    expect.objectContaining({ id: watcher.sessionId, playerId: "player-5", skin: "captain", avatarColor: "foxes" }),
+  );
+});
 
 it("rejects superseded transfers and tickets issued to members who explicitly left", async () => {
   const member = await directory(),

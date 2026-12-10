@@ -1,3 +1,4 @@
+import { isSnowballSport } from "../sim/sports-spec";
 import type { CryptballEvent, Observation } from "./contract";
 import type { Seat } from "../protocol";
 
@@ -17,7 +18,7 @@ export function touchSwitchAvailable(seats: readonly Pick<Seat, "id" | "team">[]
 /** This mirrors authority eligibility using detached state and reserved seat IDs. */
 export function eligibleTouchTeammates(state: Observation, seats: readonly Pick<Seat, "id" | "team" | "playerId">[] | null = null, participantId: string | null = null) {
   const controlled=state.players.find(p=>p.id===state.controlledId);
-  if(!controlled || state.sportId === "snowball")return [];
+  if(!controlled || isSnowballSport(state.sportId))return [];
   if(seats && state.sportId!=="crypt-guardian" && !touchSwitchAvailable(seats,participantId,controlled.team))return [];
   const reserved=new Set((seats??[]).filter(s=>s.id!==participantId).map(s=>s.playerId));
   return state.players.filter(p=>p.id!==controlled.id && !reserved.has(p.id)

@@ -1,7 +1,9 @@
-import type { Observation } from './contract';
+import { isSnowballSport } from "../sim/sports-spec";
+import { TEAMS } from "../sim/team-identities";
+import type { Observation, SportId } from './contract';
 import { snowballDodgePhase } from '../sim/modes/snowball/spec';
 
-export const isNewMode = (sport: string) => sport === 'crypt-dodge' || sport === 'crypt-guardian' || sport === 'snowball';
+export const isNewMode = (sport: SportId) => sport === 'crypt-dodge' || sport === 'crypt-guardian' || isSnowballSport(sport);
 export function guardianPose(s: Observation): string {
   const g = s.guardian;
   if (!g) return 'idle-a';
@@ -36,13 +38,15 @@ export function modeStatus(s: Observation, touch = false) {
   }
   if (s.dodge) {
     const d = s.dodge, mine = d.athletes[s.controlledId];
-    if (!mine?.lives) return touch ? 'OUT · TAP AN ALLY RING TO SWITCH' : 'OUT · Q switches to an eligible surviving ally';
+    const winterTeams = s.sportId === 'snowball-teams';
+    if (!winterTeams && !mine?.lives) return touch ? 'OUT · TAP AN ALLY RING TO SWITCH' : 'OUT · Q switches to an eligible surviving ally';
     if (d.subphase === 'countdown') return `ROUND ${d.round} · THROWS IN ${Math.max(1, Math.ceil(s.phaseTicks / 60))}`;
-    if (d.subphase === 'round-end') return d.roundWinner === 'draw' ? 'DRAWN ROUND · REPLAYING' : `ROUND ${d.round} WON · ${d.roundWinner === 0 ? 'LEFT' : 'RIGHT'} SIDE`;
+    if (d.subphase === 'round-end') return d.roundWinner === 'draw' ? 'DRAWN ROUND · REPLAYING' : `ROUND ${d.round} WON · ${winterTeams && d.roundWinner !== null ? TEAMS[s.teamIds[d.roundWinner]].name.toUpperCase() : d.roundWinner === 0 ? 'LEFT SIDE' : 'RIGHT SIDE'}`;
+    if (!mine?.lives) return "OUT · WATCHING THIS ROUND";
     if (d.subphase === 'settling') return 'TIME · LAST LIVE THROW';
     if (d.subphase === 'sudden-death') return `SUDDEN DEATH · NEXT DING WINS · ${Math.ceil(d.suddenDeathTicks / 60)}s`;
     const heldBall = d.balls.find(ball => !ball.retired && ball.mode.state === "held" && ball.mode.holderId === s.controlledId);
-    const deadline = d.possessionDeadline;
+    const deadline = winterTeams ? heldBall?.possessionDeadline ?? 0 : d.possessionDeadline;
     const possession = deadline > s.tick ? ` · POSSESSION ${Math.ceil((deadline - s.tick) / 60)}s` : "";
     return `${heldBall ? touch ? 'HOLD / RELEASE TO THROW · TAP TO PASS' : 'HOLD J / RELEASE TO THROW · K PASSES' : touch ? 'TAP TO CATCH · FLICK TO DIVE' : 'J CATCHES · SHIFT DIVES'}${possession}`;
   }

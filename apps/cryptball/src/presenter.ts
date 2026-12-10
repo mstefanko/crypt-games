@@ -1,3 +1,5 @@
+import { isSnowballSport } from "../sim/sports-spec";
+import { SNOWBALL_UNIFORMS, snowballSeatColor, type SnowballColor } from "../sim/snowball-colors";
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
 import { SNOWBALL_HEALTH } from "../sim/modes/snowball/spec";
 import { headingVector, RULES } from "../sim/rules";
@@ -28,7 +30,7 @@ import { guardianIsGuarding } from "../sim/modes/crypt-guardian/boss";
 import { guardianPassTarget } from "../sim/modes/crypt-guardian/ball";
 import { passReceiver, type DodgeBall } from "../sim/modes/crypt-dodge";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
-import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS, type TeamId } from "../sim/team-identities";
+import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS } from "../sim/team-identities";
 import { WinterArena, WINTER_ATHLETE_SCALE, WINTER_SIDE_COLORS } from "./winter-arena";
 const assetPrefixes = TEAM_IDS.map((id) => TEAMS[id].assetPrefix);
 /** Detached observations drive every pose; no gameplay is changed by rendering. */
@@ -43,7 +45,7 @@ export class CryptballPresenter {
   private winterReady?: Promise<void>;
   private winter?: WinterArena;
   private avatarSkins: ReadonlyMap<string, SnowballSkin> = new Map();
-  private avatarColors: ReadonlyMap<string, TeamId> = new Map();
+  private avatarColors: ReadonlyMap<string, SnowballColor> = new Map();
   private duckTransitions = new Map<string, { ducking: boolean; tick: number }>();
   private stadiumForeground = new Container();
   private hockeyAtlas = new AtlasLoader();
@@ -269,7 +271,7 @@ export class CryptballPresenter {
   /** The net is split by floor depth so nearer athletes can cover its far mesh. */
   private paintSport(sport: SportId) {
     const volley = sport === "rift-volley";
-    const winter = sport === "snowball";
+    const winter = isSnowballSport(sport);
     this.winter?.show(winter);
     this.stadiumForeground.visible = !winter;
     for (const cp of this.ambient.values()) cp.sprite.visible = !winter;
@@ -435,7 +437,7 @@ export class CryptballPresenter {
   setAvatarSkins(skins: ReadonlyMap<string, SnowballSkin>) {
     this.avatarSkins = skins;
   }
-  setAvatarColors(colors: ReadonlyMap<string, TeamId>) {
+  setAvatarColors(colors: ReadonlyMap<string, SnowballColor>) {
     this.avatarColors = new Map(colors);
   }
 
@@ -455,7 +457,7 @@ export class CryptballPresenter {
         this.newLoaded = true;
         this.stage.canvas.dataset.newModesAtlasReady = "true";
       }).catch(error => { this.newReady = undefined; this.newAtlas.dispose(); this.newAtlas = new AtlasLoader(); throw error; });
-      if (sport !== "snowball") return this.newReady;
+      if (!isSnowballSport(sport)) return this.newReady;
       this.winterReady ??= this.winterAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/snowball/manifest.json`).then(() => {
         if (this.disposed) return;
         this.winter = new WinterArena(this.winterAtlas, this.actors);
@@ -589,7 +591,7 @@ export class CryptballPresenter {
     touchMode = false,
     weatherActive = false,
   ) {
-    const winter = s.sportId === "snowball";
+    const winter = isSnowballSport(s.sportId);
     if (winter && !this.winter) return;
     if (!this.loaded || this.disposed || s.sportId === "cryptcheck" && !this.hockeyLoaded || isNewMode(s.sportId) && !this.newLoaded) return;
     for (const [key,label] of this.labels) if (key.startsWith("player-name.")) label.visible = false;
@@ -661,8 +663,10 @@ export class CryptballPresenter {
       const effectEvents = s.sportId === "cryptcheck" ? events.filter(e => !["strike", "pass", "slide", "dash"].includes(e.type)) : events;
       this.fx.emit(effectEvents, reducedMotion, colors, s.sportId);
       for (const e of events) {
-        if (winter && e.type === "snowball-splat" && typeof e.x === "number" && typeof e.y === "number") {
-          const lift = typeof e.z === "number" ? e.z : typeof e.height === "number" ? e.height : 0;
+        const snowImpact = e.type === "snowball-splat" ||
+          s.sportId === "snowball-teams" && (e.type === "dodge-ding" || e.type === "snow-cover-hit");
+        if (winter && snowImpact && typeof e.x === "number" && typeof e.y === "number") {
+          const lift = typeof e.z === "number" ? e.z : typeof e.height === "number" ? e.height : e.type === "dodge-ding" ? 12 * 256 : 0;
           this.winter?.impact(e.x / 256, e.y / 256, lift / 256, presentationTick,
             typeof e.coverId === "string" ? e.coverId : undefined);
         }
@@ -737,11 +741,14 @@ export class CryptballPresenter {
     const placedNames: {x: number; y: number; width: number}[] = [];
     for (const [i, p] of s.players.entries()) {
       if (s.mode === "practice" && s.sportId !== "rift-volley" && !isNewMode(s.sportId) && p.team === 1) continue;
-      const identity = (winter && (this.avatarColors.get(p.id) ?? TEAM_IDS[Number(p.id.split("-").at(-1)) % TEAM_IDS.length])) || (s.teamIds ?? DEFAULT_TEAM_IDS)[p.team];
-      const accent = Number.parseInt(TEAMS[identity].color.slice(1), 16);
+      const club = (s.teamIds ?? DEFAULT_TEAM_IDS)[p.team];
+      const uniform = s.snowball
+        ? SNOWBALL_UNIFORMS[this.avatarColors.get(p.id) ?? snowballSeatColor(Number(p.id.slice(7)))]
+        : TEAMS[club];
+      const accent = Number.parseInt(uniform.color.slice(1), 16);
       const winterAthlete = s.snowball?.athletes[p.id];
       const foot = this.project(p.x / 256, p.y / 256),
-        team = TEAMS[identity].assetPrefix,
+        team = uniform.assetPrefix,
         contact = this.contacts.get(p.id),
         anim = specialPose(p, s, athleteAnimation(p, s, contact)),
         heading = spriteHeading(isNewMode(s.sportId) && ["throw-release", "throw-follow", "pass-release"].includes(anim.clip) && typeof contact?.heading === "number" ? contact.heading : athleteHeading(p, s), s.sportId);
@@ -767,7 +774,7 @@ export class CryptballPresenter {
       badge.tint = colors[p.team];
       badge.alpha = 0.75;
       badge.visible = !winter;
-      if (winter && winterAthlete?.health) {
+      if (winter && (winterAthlete?.health || s.dodge?.athletes[p.id]?.lives)) {
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: 0xf5faff, width: 4 });
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: accent, width: 2 });
         if (anim.clip === "dodge-low") {
@@ -795,7 +802,7 @@ export class CryptballPresenter {
       const ducking = anim.clip === "duck";
       let clip = anim.clip, phase = ducking ? 1 : anim.phase;
       let instance = anim.instance;
-      if (winter && !reducedMotion) {
+      if (s.snowball && !reducedMotion) {
         let transition = this.duckTransitions.get(p.id);
         if (transition?.ducking !== ducking) {
           transition = { ducking, tick: transition ? presentationTick : presentationTick - 5 };
@@ -911,7 +918,7 @@ export class CryptballPresenter {
           ghost.visible = true;
         }
       }
-      if (p.id === s.controlledId && (!winter || winterAthlete?.health)) {
+      if (p.id === s.controlledId && (!winter || winterAthlete?.health || s.dodge?.athletes[p.id]?.lives)) {
         const offset = reducedMotion
           ? 0
           : (Math.floor(presentationTick / 8) * Math.PI) / 3;
@@ -1034,6 +1041,10 @@ export class CryptballPresenter {
       [...this.sprites.entries()].filter(([key, sprite]) => key.startsWith("charge.glow.") && key.endsWith(".0") && sprite.visible).length,
     );
     const speed = Math.hypot(s.ball.vx, s.ball.vy) / 256;
+    if (s.sportId === "snowball-teams") {
+      const local = s.players.find(p => p.id === s.controlledId);
+      this.winter?.fadeCover(local && this.project(local.x / 256, local.y / 256));
+    }
     if (s.snowball) this.paintSnowball(s, presentationTick, reducedMotion);
     else {
       const visual = ballVisual(s.sportId, this.orbTravel, presentationTick, this.ballContact, reducedMotion);
@@ -1099,7 +1110,7 @@ export class CryptballPresenter {
         if (entry.retired) continue;
         const extraVisual=ballVisual(s.sportId,this.orbTravel,presentationTick,this.ballContacts.get(entry.id),reducedMotion);
         const b = entry.physical, pos = this.project(b.x / 256, b.y / 256);
-        const sprite = this.image(`ball.extra.${entry.id}`, extraVisual.frame, this.actors, pos.x, pos.y - b.z / 256);
+        const sprite = this.image(`ball.extra.${entry.id}`, extraVisual.frame, this.actors, pos.x, pos.y - extraVisual.groundLift - b.z / 256);
         const holder = this.positionHeldBall(s, entry.mode.state === "held" ? entry.mode.holderId : null, sprite);
         sprite.zIndex = holder ? holder.sprite.zIndex+.02 : pos.y + .02;
         const fire = this.paintDodgeBallCues(s, s.dodge?.balls.find(ball => ball.id === entry.id), sprite, extraVisual.frame, presentationTick, reducedMotion);
@@ -1220,7 +1231,7 @@ export class CryptballPresenter {
     s: Observation, entry: DodgeBall | undefined, ball: Sprite, ballFrame: string, tick: number, reducedMotion: boolean,
   ) {
     if (!entry || entry.retired) return false;
-    const winter = s.sportId === "snowball";
+    const winter = isSnowballSport(s.sportId);
     const frame = (winter ? this.winterAtlas : this.newAtlas).manifest?.frames[ballFrame];
     if (!frame) return false;
     const x = ball.x + frame.width / 2 - ball.pivot.x;
@@ -1276,10 +1287,10 @@ export class CryptballPresenter {
       const color = s.guardian ? 0xa8eee1 : p.team === 0 ? 0xa8eee1 : 0xffb28e;
       for(let n=0;n<total;n++) {
         const x = foot.x + (n - (total - 1) / 2) * 7;
-        diamond(x, foot.y - 49, count > n, color);
+        diamond(x, foot.y - (s.sportId === "snowball-teams" ? 40 : 49), count > n, color);
       }
 
-      if ((d && !d.lives) || a && a.status !== 'active') {
+      if ((d && !d.lives && s.sportId !== "snowball-teams") || a && a.status !== 'active') {
         const soul=this.image(`mode.soul.${p.id}`,'new.object.soul',this.actors,foot.x,foot.y-(reduced?7:7+Math.sin(s.tick/12)*2));soul.zIndex=foot.y+1;soul.alpha=a?.status==='down'?1:.55;
         this.polish.ellipse(foot.x,foot.y,11,5).stroke({color:0xc9a2f2,width:1});
         if(a?.reviveTicks) this.polish.arc(foot.x,foot.y-14,9,-Math.PI/2,-Math.PI/2+Math.PI*2*a.reviveTicks/90).stroke({color:0xa8eee1,width:2});
@@ -1288,7 +1299,7 @@ export class CryptballPresenter {
     }
     const controlled=s.players.find(p=>p.id===s.controlledId);
     const carrying=!!s.dodge?.balls.some(b=>!b.retired && b.mode.holderId===s.controlledId) || !!s.guardian && (s.guardian.orbs?.some(b=>b.possessionId===s.controlledId) ?? s.possessionId===s.controlledId);
-    if (controlled && carrying && !s.dodge?.athletes[controlled.id]?.ducking) {
+    if (controlled && carrying) {
       const ally = s.guardian ? guardianPassTarget(s, controlled) : passReceiver(s, controlled, controlled.heading);
       if (ally) {
         const f = this.project(ally.x / 256, ally.y / 256);

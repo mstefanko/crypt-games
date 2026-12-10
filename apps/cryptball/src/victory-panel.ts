@@ -1,7 +1,8 @@
+import { isSnowballColor, SNOWBALL_UNIFORMS, snowballSeatColor } from "../sim/snowball-colors";
 import { isSnowballSkin, SNOWBALL_SKINS, type Lobby } from "../protocol";
 import type { Observation, SportId, Stats } from "./contract";
-import { isSportId, SPORTS } from "../sim/sports-spec";
-import { isTeamId, TEAM_IDS, TEAMS } from "../sim/team-identities";
+import { isSnowballSport, isSportId, SPORTS } from "../sim/sports-spec";
+import { isTeamId, TEAMS } from "../sim/team-identities";
 
 interface VictoryPanelOptions {
   lobby: Lobby;
@@ -23,6 +24,7 @@ function quantity(count: number, singular: string, plural = `${singular}s`) {
 function matchStats(sport: SportId, { shots, goals, passes }: Stats) {
   const passCount = quantity(passes, "pass", "passes");
   switch (sport) {
+    case "snowball-teams":
     case "crypt-dodge": return `${quantity(shots, "throw")} · ${passCount}`;
     case "rift-volley": return `${quantity(shots, "attack")} · ${quantity(goals, "point")} · ${quantity(passes, "set")}`;
     default: return `${quantity(shots, "shot")} · ${quantity(goals, "goal")} · ${passCount}`;
@@ -108,7 +110,7 @@ export function victoryContent(options: VictoryPanelOptions) {
   const winningPlayer = roster.find(({ playerId }) => playerId === snowball?.winnerId);
   const winningTeam = typeof winner === "number" ? teamIds[winner] : undefined;
   const winnerSlot = Number(snowball?.winnerId?.slice(7) ?? 0);
-  const snowColor = isTeamId(winningPlayer?.avatarColor) ? winningPlayer.avatarColor : TEAM_IDS[winnerSlot % TEAM_IDS.length]!;
+  const snowColor = isSnowballColor(winningPlayer?.avatarColor) ? winningPlayer.avatarColor : snowballSeatColor(winnerSlot);
   const snowSkin = isSnowballSkin(winningPlayer?.skin) ? winningPlayer.skin : SNOWBALL_SKINS[winnerSlot % SNOWBALL_SKINS.length]!;
   const present = new Set([...lobby.seats, ...(lobby.spectators ?? [])].map(({ id }) => id));
   const contestant = (playerId: string) => {
@@ -129,10 +131,10 @@ export function victoryContent(options: VictoryPanelOptions) {
       .filter(Boolean).join(" · ")
     : "";
   const art = snowball
-    ? snowball.winnerId ? `<img class="victory-portrait" src="${assets}snowball/select/${snowSkin}-${TEAMS[snowColor].assetPrefix}.png" alt="">` : ""
+    ? snowball.winnerId ? `<img class="victory-portrait" src="${assets}snowball/select/${snowSkin}-${SNOWBALL_UNIFORMS[snowColor].assetPrefix}.png" alt="">` : ""
     : winningTeam ? crest(winningTeam) : teamIds.map(crest).join("");
-  const background = snowball ? "snowball/select/clearing.webp" : `crypt-menu-v2/${sportId}.webp`;
-  const accent = snowball ? TEAMS[snowColor].color : winningTeam ? TEAMS[winningTeam].color : "#f0ce9a";
+  const background = isSnowballSport(sportId) ? "snowball/select/clearing.webp" : `crypt-menu-v2/${sportId}.webp`;
+  const accent = snowball ? SNOWBALL_UNIFORMS[snowColor].color : winningTeam ? TEAMS[winningTeam].color : "#f0ce9a";
   const teamScore = !snowball ? `<div class="victory-score" aria-label="Final score">
     <span style="--club-color:${TEAMS[teamIds[0]].color}">${TEAMS[teamIds[0]].name} <b>${score[0]}</b></span>
     <span aria-hidden="true">–</span>

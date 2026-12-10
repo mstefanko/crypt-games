@@ -80,17 +80,20 @@ describe("shared court action policy", () => {
     expect(resolveCourtAction(s, "contextual").press).toEqual({});
   });
   it("catches immediately empty-handed in dodge and escapes empty-handed in guardian", () => {
-    const d = stateFor("crypt-dodge");
-    for (const b of d.dodge!.balls) {
-      b.mode.holderId = null;
-      b.mode.state = "dead-loose";
+    for (const sport of ["crypt-dodge", "snowball-teams"] as const) {
+      const d = stateFor(sport);
+      for (const b of d.dodge!.balls) {
+        b.mode.holderId = null;
+        b.mode.state = "dead-loose";
+      }
+      expect(resolveCourtAction(d, "contextual").press).toEqual({
+        strikePressed: true,
+      });
+      d.dodge!.balls[1]!.mode.holderId = d.controlledId;
+      d.dodge!.balls[1]!.mode.state = "held";
+      expect(resolveCourtAction(d, "contextual").press).toEqual({ pass: true });
+      expect(resolveCourtAction(d, "commit").press).toEqual({ slide: true });
     }
-    expect(resolveCourtAction(d, "contextual").press).toEqual({
-      strikePressed: true,
-    });
-    d.dodge!.balls[0]!.mode.holderId = d.controlledId;
-    d.dodge!.balls[0]!.mode.state = "held";
-    expect(resolveCourtAction(d, "contextual").press).toEqual({ pass: true });
     const g = stateFor("crypt-guardian");
     for (const b of g.guardian!.orbs) b.possessionId = null;
     expect(resolveCourtAction(g, "contextual").press).toEqual({ slide: true });

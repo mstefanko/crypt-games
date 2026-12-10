@@ -11,8 +11,9 @@ import {
   validSnowballSeats,
 } from "../protocol";
 import { SNOWBALL_MAX_SHOTS_PER_OWNER, SNOWBALL_FLIGHT_TICKS, SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
+import { SNOWBALL_COLORS } from "../sim/snowball-colors";
 import { rankSnowball } from "../sim/modes/snowball/results";
-import { TEAM_IDS } from "../sim/team-identities";
+import { DEFAULT_TEAM_IDS, TEAM_IDS } from "../sim/team-identities";
 import {
   SPORT_IDS,
   type SportId,
@@ -189,7 +190,7 @@ describe("multiplayer result and rematch", () => {
     const match = new MatchAuthority("frozen", false, "snowball");
     match.join("a", "Ada", "gators", "keeper");
     match.join("b", "Bea", "rams", "cowboy");
-    expect(match.selectAvatar("b", "rams", "pilot")).toBe(true);
+    expect(match.selectAvatar("b", "pilot")).toBe(true);
     expect(match.lobby().seats.find(seat => seat.id === "b")).toMatchObject({ skin: "pilot" });
     match.setBotFill("a", fill);
     match.ready("a");
@@ -211,8 +212,8 @@ describe("multiplayer result and rematch", () => {
     expect(lobby.result).toMatchObject({
       epoch: 1, sportId: "snowball", teamIds: lobby.teamIds,
       roster: expect.arrayContaining([
-        { playerId: "player-0", team: 0, kind: "human", participantId: "a", name: "Ada", avatarColor: "gators", skin: "keeper" },
-        { playerId: "player-1", team: 0, kind: "human", participantId: "b", name: "Bea", avatarColor: "rams", skin: "pilot" },
+        { playerId: "player-0", team: 0, kind: "human", participantId: "a", name: "Ada", avatarColor: "rams", skin: "keeper" },
+        { playerId: "player-1", team: 0, kind: "human", participantId: "b", name: "Bea", avatarColor: "foxes", skin: "pilot" },
       ]),
     });
     expect(lobby.result?.roster).toHaveLength(fill ? 8 : 2);
@@ -378,6 +379,7 @@ describe("sport-specific online authority", () => {
     expect(match.lobby().seats.map((seat) => seat.playerId)).toEqual(
       [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `player-${i}`),
     );
+    expect(match.lobby().seats.map(seat => seat.avatarColor)).toEqual(SNOWBALL_COLORS);
     expect(validSnowballSeats(match.lobby())).toBe(true);
     const duplicate = match.lobby();
     duplicate.seats[1].playerId = duplicate.seats[0].playerId;
@@ -458,21 +460,21 @@ describe("sport-specific online authority", () => {
     const teams = [...match.teamIds];
     expect(match.selectTeam("a", TEAM_IDS[1])).toBe(false);
     expect(match.selectAvatar("a", "wrong")).toBe(false);
-    expect(match.selectAvatar("a", TEAM_IDS[1], "cowboy")).toBe(true);
+    expect(match.selectAvatar("a", "cowboy")).toBe(true);
     expect(match.teamIds).toEqual(teams);
     match.drop("a");
-    expect(match.selectAvatar("a", TEAM_IDS[2])).toBe(false);
+    expect(match.selectAvatar("a", "keeper")).toBe(false);
     match.reconnect("a");
     match.suspend("a", false);
     match.ready("a");
     match.ready("b");
     expect(match.start("a")).toBe(true);
     for (let i = 0; i < 180; i++) match.advance();
-    expect(match.selectAvatar("a", TEAM_IDS[2])).toBe(false);
+    expect(match.selectAvatar("a", "keeper")).toBe(false);
     if (friends) {
       match.admit("c", "C", "gators", "watch", "gentleman");
       expect(match.observers.has("c")).toBe(true);
-      expect(match.selectAvatar("c", TEAM_IDS[2])).toBe(false);
+      expect(match.selectAvatar("c", "keeper")).toBe(false);
       expect(match.playNext("c")).toBe(true);
       expect(match.peers.has("c")).toBe(false);
     }
@@ -480,9 +482,21 @@ describe("sport-specific online authority", () => {
     match.rematch("a");
     match.rematch("b");
     expect(match.lobby().phase).toBe("countdown");
-    expect(match.lobby().seats.find(seat => seat.id === "a")).toMatchObject({ avatarColor: TEAM_IDS[1], skin: "cowboy" });
-    expect(match.lobby().seats.find((seat) => seat.id === "b")?.avatarColor).toBe(TEAM_IDS[0]);
-    if (friends) expect(match.lobby().seats.find(seat => seat.id === "c")).toMatchObject({ avatarColor: "gators", skin: "gentleman" });
+    expect(match.lobby().seats.find(seat => seat.id === "a")).toMatchObject({ avatarColor: TEAM_IDS[0], skin: "cowboy" });
+    expect(match.lobby().seats.find((seat) => seat.id === "b")?.avatarColor).toBe(TEAM_IDS[1]);
+    if (friends) expect(match.lobby().seats.find(seat => seat.id === "c")).toMatchObject({ avatarColor: "owls", skin: "gentleman" });
+  });
+
+  it("reuses the earliest vacated Battle Royale color without moving other seats", () => {
+    const match = new MatchAuthority("winter", true, "snowball");
+    match.join("a", "Ada");
+    match.join("b", "Bea");
+    const c = match.join("c", "Cem", undefined, "witch");
+    match.remove("b");
+    expect(match.join("d", "Dev", undefined, "witch")).toMatchObject({
+      playerId: "player-1", avatarColor: SNOWBALL_COLORS[1], skin: "witch",
+    });
+    expect(c).toMatchObject({ playerId: "player-2", avatarColor: SNOWBALL_COLORS[2], skin: "witch" });
   });
 
   it("keeps eliminated Snowball seats inert through reconnect", () => {
@@ -544,8 +558,75 @@ describe("sport-specific online authority", () => {
     expect(match.session.observe().players.map(player => player.id).sort()).toEqual(
       fill ? Array.from({length: 8}, (_, i) => `player-${i}`) : ["player-0", "player-2"]
     );
-    expect(match.lobby().seats.find(seat => seat.id === "c")).toMatchObject({ playerId: "player-2", skin: "keeper", avatarColor: "gators", team: 0 });
+    expect(match.lobby().seats.find(seat => seat.id === "c")).toMatchObject({ playerId: "player-2", skin: "keeper", avatarColor: "owls", team: 0 });
     const state = match.session.capture().state;
     expect(state.snowball?.activeIds).toEqual(expect.arrayContaining(["player-0", "player-2"]));
+  });
+});
+
+describe("Snowball teams", () => {
+  it("balances human seats and lets a player switch to a free side with the same skin", () => {
+    const match = new MatchAuthority("winter", false, "snowball-teams", true);
+    const a = match.join("a", "Ada", undefined, "keeper");
+    const b = match.join("b", "Bea", undefined, "keeper");
+    expect([a.playerId, b.playerId]).toEqual(["player-0", "player-4"]);
+    expect(match.teamIds).toEqual(DEFAULT_TEAM_IDS);
+    expect(match.lobby().shuffle).toBe(false);
+    for (const id of ["c", "d", "e"]) match.join(id, id, undefined, "keeper", 1);
+    expect(match.selectSide("a", 1)).toBe(false);
+    match.remove("d");
+    match.ready("a");
+    expect(match.selectSide("a", 1)).toBe(true);
+    expect(a).toMatchObject({ team: 1, playerId: "player-6", skin: "keeper", avatarColor: DEFAULT_TEAM_IDS[1], ready: false });
+    expect(match.session.observeFor("a").controlledId).toBe(a.playerId);
+    expect(validSnowballSeats(match.lobby())).toBe(true);
+    expect(match.join("f", "Fay").playerId).toBe("player-0");
+    const incorrect = match.lobby();
+    incorrect.seats[0].avatarColor = DEFAULT_TEAM_IDS[0];
+    expect(validSnowballSeats(incorrect)).toBe(false);
+  });
+
+  it("starts with four per side, fills vacancy bots, and preserves returning seats through a friends rematch", () => {
+    const match = new MatchAuthority("winter", true, "snowball-teams", false, true);
+    const a = match.join("a", "Ada", undefined, "keeper", 1);
+    const b = match.join("b", "Bea", undefined, "keeper");
+    expect(match.setBotFill("a", false)).toBe(false);
+    const identities = [a, b].map(({ playerId, team, skin, avatarColor }) => ({ playerId, team, skin, avatarColor }));
+    match.drop("a");
+    expect(match.reconnect("a")).toMatchObject(identities[0]);
+    match.suspend("a", false);
+    match.ready("a");
+    match.ready("b");
+    expect(match.start("a")).toBe(true);
+    for (let i = 0; i < 180; i++) match.advance();
+    const snapshot = decodeSnapshot(encodeSnapshot(match.snapshot("a", [])));
+    expect(snapshot.sportId).toBe("snowball-teams");
+    expect(snapshot.checkpoint.state.players.map(player => player.team)).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+    expect(snapshot.checkpoint.state.dodge).toBeTruthy();
+    const input = packet(match, "a");
+    expect(validateInput({ ...input, command: { pass: true, slide: true } }, "snowball-teams")).toBeTruthy();
+    expect(validateInput({ ...input, command: { duckHeld: true } }, "snowball-teams")).toBeNull();
+    expect(validateInput({ ...input, command: { switch: true } }, "snowball-teams")).toBeNull();
+    expect(match.selectSide("a", 0)).toBe(false);
+
+    match.admit("watcher", "Watch", undefined, "watch", "captain", 1);
+    expect(match.lobby().seats).toHaveLength(2);
+    expect(match.playNext("watcher")).toBe(true);
+    const checkpoint = match.session.capture();
+    checkpoint.state.phase = "results";
+    checkpoint.state.phaseTicks = 0;
+    match.session.restore(checkpoint);
+    match.advance();
+    const roster = match.lobby().result!.roster;
+    expect(roster.filter(entry => entry.kind === "bot")).toHaveLength(6);
+    expect(roster.find(entry => entry.participantId === "a")).toMatchObject(identities[0]);
+    for (const entry of roster) expect(entry.avatarColor).toBe(DEFAULT_TEAM_IDS[entry.team]);
+
+    match.rematch("a");
+    match.rematch("b");
+    expect(match.lobby()).toMatchObject({ sportId: "snowball-teams", epoch: 2, phase: "countdown" });
+    expect(match.peers.get("a")).toMatchObject(identities[0]);
+    expect(match.peers.get("b")).toMatchObject(identities[1]);
+    expect(match.peers.get("watcher")).toMatchObject({ team: 1, playerId: "player-5", skin: "captain", avatarColor: DEFAULT_TEAM_IDS[1] });
   });
 });

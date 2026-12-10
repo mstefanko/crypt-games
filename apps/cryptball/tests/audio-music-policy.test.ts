@@ -14,8 +14,9 @@ describe('confirmed music policy', () => {
       s.score = [...score]; expect(musicIntent(s).pressure).toBe(pressure);
     }
   });
-  it('reduces Dodge round pauses and distinguishes round from final victory', () => {
-    const s = createCryptballSession({ sportId: 'crypt-dodge' }).observe();
+  it.each(['crypt-dodge', 'snowball-teams'] as const)('%s reduces round pauses and distinguishes round from final victory', sportId => {
+    const s = createCryptballSession({ sportId }).observe();
+    expect(musicIntent(s).scene).toBe(sportId === 'snowball-teams' ? 'snowball' : 'crypt-dodge');
     s.phase = 'play'; s.score = [1, 0]; expect(musicIntent(s).pressure).toBe(1);
     const before = musicObservation(s);
     s.tick++; s.phase = 'goal'; s.dodge!.subphase = 'round-end'; s.score = [1, 1];

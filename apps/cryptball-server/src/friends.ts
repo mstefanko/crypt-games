@@ -1,7 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Room, matchMaker, type Client } from "@colyseus/core";
-import { BUILD, PROTOCOL, isSnowballSkin, resolveSportId } from "@onepage/cryptball/protocol";
-import { isTeamId } from "@onepage/cryptball/sim";
+import { BUILD, PROTOCOL, isSnowballSport, isSnowballSkin, resolveSportId } from "@onepage/cryptball/protocol";
 import { service } from "./room";
 import type {
   CourtIntent,
@@ -333,7 +332,8 @@ export class FriendsLobbyRoom extends Room {
       courtId?: unknown;
       intent?: unknown;
       newCourt?: unknown;
-      avatar?: { skin?: unknown; color?: unknown };
+      avatar?: { skin?: unknown };
+      preferredSide?: unknown;
     };
     const requestId =
       typeof value?.requestId === "string" ? value.requestId : "";
@@ -359,9 +359,11 @@ export class FriendsLobbyRoom extends Room {
     revokeMemberTickets(member.memberId);
     try {
       const sportId = resolveSportId(value.sportId);
-      if (sportId === "snowball" && value.avatar &&
-          (!isSnowballSkin(value.avatar.skin) || !isTeamId(value.avatar.color)))
-        throw Error("Unknown Snowball character or color");
+      if (isSnowballSport(sportId) && value.avatar !== undefined && !isSnowballSkin(value.avatar?.skin))
+        throw Error("Unknown Snowball character");
+      if (value.preferredSide !== undefined &&
+          (sportId !== "snowball-teams" || (value.preferredSide !== 0 && value.preferredSide !== 1)))
+        throw Error("Unknown Snowball side");
       if (sportId === "crypt-guardian") throw Error("Guardian is solo only");
       const intent: CourtIntent =
         value.intent === "watch" || value.intent === "queue"
@@ -444,7 +446,7 @@ export class FriendsLobbyRoom extends Room {
         memberId: member.memberId,
         admissionTicket,
         skin: value.avatar?.skin,
-        preferredTeamId: value.avatar?.color,
+        preferredSide: value.preferredSide,
         intent,
         name: member.name,
       });

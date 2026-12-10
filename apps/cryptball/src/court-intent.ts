@@ -21,6 +21,7 @@ export const COURT_ACTIONS: Record<
   "rift-volley": { commit: { slide: true }, level: true },
   cryptcheck: { commit: { check: true }, level: false },
   snowball: { commit: {}, level: false },
+  "snowball-teams": { commit: { slide: true }, level: false },
   "crypt-dodge": { commit: { slide: true }, level: false },
   "crypt-guardian": { commit: { slide: true }, level: false },
 };
@@ -35,6 +36,7 @@ export function resolveCourtAction(
   switch (state.sportId) {
     case "snowball":
       return edge(state.snowball?.athletes[p.id]?.health ? { strikePressed: true } : {});
+    case "snowball-teams":
     case "crypt-dodge":
       return edge(
         state.dodge?.balls.some(

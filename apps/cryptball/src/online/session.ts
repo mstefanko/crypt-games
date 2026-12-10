@@ -17,6 +17,7 @@ import {
   type CryptballEvent,
   type SportId,
   type TeamId,
+  type Team,
 } from "@onepage/cryptball/sim";
 import {
   BUILD,
@@ -29,6 +30,7 @@ import {
   quantizeCommand,
   resolveSportId,
   isSportId,
+  isSnowballSport,
   validSnowballSeats,
   type Lobby,
   type SnowballSkin,
@@ -41,7 +43,7 @@ export type OnlineStatus =
   | "reconnecting"
   | "interrupted"
   | "left";
-type SnowballAppearance = { color: TeamId; skin: SnowballSkin };
+type SnowballAppearance = { skin: SnowballSkin };
 
 export interface OnlineOptions {
   groupKey?: string;
@@ -50,6 +52,7 @@ export interface OnlineOptions {
   shuffle?: boolean;
   sportId?: SportId;
   preferredTeamId?: TeamId;
+  preferredSide?: Team;
   skin?: SnowballSkin;
   discoveredSnowballAppearance?: SnowballAppearance;
   onTeamError?: (message: string) => void;
@@ -283,7 +286,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     let replayRevision = nextRevision === undefined ? undefined : nextRevision + (restoredTransfer?.pending ? 1 : 0);
     for (const packet of history)
       if (packet.seq > snapshot.terminalSeq && !rejectedSequences.has(packet.seq) &&
-          ((sportId !== "snowball" && packet.command.switch) || (supportsPassTransfer && restoredTransfer?.canSwitch && packet.command.pass)) &&
+          ((!isSnowballSport(sportId) && packet.command.switch) || (supportsPassTransfer && restoredTransfer?.canSwitch && packet.command.pass)) &&
           packet.revision === replayRevision)
         replayRevision = replayRevision! + 1;
     const pendingOwnership = replayRevision === previousRevision;
@@ -335,7 +338,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
             seq: packet.seq,
           },
         };
-      session.stepParticipants({ ...remote, [id]: replayHeld }, { automaticSwitches: !["crypt-dodge", "crypt-guardian", "snowball"].includes(sportId) });
+      session.stepParticipants({ ...remote, [id]: replayHeld }, { automaticSwitches: !["crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"].includes(sportId) });
       if (launchCandidate) launchSamples.push(session.sampleBallPose());
       replayHeld = heldCommand(replayHeld, sportId);
     }
@@ -401,18 +404,18 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       room?.send(suspended ? "suspend" : "resume");
   }
   function selectAppearance(appearance: SnowballAppearance) {
-    if (lobby?.sportId !== "snowball" || lobby.phase !== "waiting" || !room || observer ||
+    if (!lobby || !isSnowballSport(lobby.sportId) || lobby.phase !== "waiting" || !room || observer ||
         status === "reconnecting" || status === "interrupted" || status === "left") return false;
     const seat = lobby.seats.find(seat => seat.id === room?.sessionId && seat.connected);
     if (!seat) return false;
-    const previous = pendingAppearances.at(-1) ?? { color: seat.avatarColor, skin: seat.skin };
-    if (previous.color === appearance.color && previous.skin === appearance.skin) return true;
+    const previous = pendingAppearances.at(-1)?.skin ?? seat.skin;
+    if (previous === appearance.skin) return true;
     pendingAppearances.push(appearance);
-    room.send("avatar", { teamId: appearance.color, skin: appearance.skin });
+    room.send("avatar", { skin: appearance.skin });
     return true;
   }
 
-  function bind(next: Room, initialAppearance?: SnowballAppearance, reservedColor?: TeamId) {
+  function bind(next: Room, initialAppearance?: SnowballAppearance) {
     room = next;
     joinedAt = performance.now();
     next.reconnection.minUptime = 0;
@@ -443,16 +446,12 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       const initialWaiting = value.phase === "waiting" && !lobby;
       lobby = value;
       const seat = value.seats.find(seat => seat.id === next.sessionId && seat.connected);
-      if (value.sportId === "snowball" && value.phase === "waiting" && seat) {
+      if (isSnowballSport(value.sportId) && value.phase === "waiting" && seat) {
         // Every change broadcasts a lobby echo. Consume only the earliest matching
         // request so cycling back to a previous choice still preserves the latest intent.
         const inFlight = pendingAppearances[0];
-        if (inFlight && inFlight.color === seat.avatarColor && inFlight.skin === seat.skin) pendingAppearances.shift();
+        if (inFlight && inFlight.skin === seat.skin) pendingAppearances.shift();
         if (initialAppearance) selectAppearance(initialAppearance);
-        if (reservedColor && !seat.avatarColor) {
-          next.send("avatar", { teamId: reservedColor });
-        }
-        reservedColor = undefined;
       } else {
         pendingAppearances.length = 0;
       }
@@ -663,7 +662,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       setStatus("connecting");
       discoveringSport = true;
       const next = await client.consumeSeatReservation(reservation);
-      bind(next, undefined, options.preferredTeamId);
+      bind(next);
       return next.roomId;
     },
     playNext() {
@@ -672,16 +671,17 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     async connect(kind: "quick" | "private" | "join", code?: string) {
       setStatus("connecting");
-      discoveringSport = kind === "join" || (kind === "quick" && options.shuffle === true);
+      discoveringSport = kind === "join" || (kind === "quick" && !isSnowballSport(sportId) && options.shuffle === true);
       const join = {
         ...(kind === "join" ? {} : { sportId }),
         build: BUILD,
         protocol: PROTOCOL,
         name: options.name?.trim() || "Guest",
         preferredTeamId: options.preferredTeamId,
+        preferredSide: options.preferredSide,
         skin: options.skin,
         private: kind === "private",
-        shuffle: sportId !== "snowball" && options.shuffle === true,
+        shuffle: !isSnowballSport(sportId) && options.shuffle === true,
       };
       try {
         let next: Room | undefined;
@@ -753,7 +753,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       scheduler.capture(
         quantizeCommand(command),
         now,
-        ["cryptcheck", "crypt-dodge", "crypt-guardian", "snowball"].includes(sportId),
+        ["cryptcheck", "crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"].includes(sportId),
         sportId,
       );
       diagnostics.queuedEdges = scheduler.queuedEdges;
@@ -801,7 +801,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         session.stepParticipants({
           ...remote,
           [id]: t === tick ? predicted : localHeld,
-        }, { automaticSwitches: !["crypt-dodge", "crypt-guardian", "snowball"].includes(sportId) });
+        }, { automaticSwitches: !["crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"].includes(sportId) });
         if (t === tick - 1) previousPrediction = confirmedObservation(participantObservation(id));
         diagnostics.predictedSteps++;
         if (t === tick) {
@@ -908,6 +908,10 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     selectTeam(teamId: TeamId) {
       if (lobby?.phase === "waiting") room?.send("team", { teamId });
+    },
+    selectSide(side: Team) {
+      if (lobby?.phase === "waiting" && lobby.sportId === "snowball-teams")
+        room?.send("side", { side });
     },
     setBotFill(fill: boolean) {
       if (lobby?.phase === "waiting" && lobby.sportId === "snowball")

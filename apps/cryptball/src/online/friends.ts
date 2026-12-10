@@ -119,6 +119,7 @@ export function createFriendsSession(
       intent: CourtIntent = "play",
       newCourt = false,
       avatar?: FriendsCourtRequest["avatar"],
+      preferredSide?: FriendsCourtRequest["preferredSide"],
     ) {
       const requestId = crypto.randomUUID();
       return new Promise<Parameters<Client["consumeSeatReservation"]>[0]>(
@@ -138,6 +139,7 @@ export function createFriendsSession(
             courtId,
             intent,
             ...(avatar && { avatar }),
+            ...(preferredSide !== undefined && { preferredSide }),
             ...(newCourt ? { newCourt: true } : {}),
           };
           room.send("court", request);

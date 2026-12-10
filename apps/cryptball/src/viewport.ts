@@ -11,10 +11,11 @@ export const SPORT_FRAME_HEIGHT: Record<SportId, number> = {
   cryptcheck: 348,
   "crypt-dodge": 360,
   snowball: 348,
+  "snowball-teams": 348,
   "crypt-guardian": 368,
 };
 export const SPORT_FRAME_TOP: Record<SportId, number> = {
-  cryptball: 32, cryptkick: 32, cryptcheck: 32, "rift-volley": 0, "crypt-dodge": 0, "crypt-guardian": 0, snowball: 25,
+  cryptball: 32, cryptkick: 32, cryptcheck: 32, "rift-volley": 0, "crypt-dodge": 0, "crypt-guardian": 0, snowball: 25, "snowball-teams": 25,
 };
 export function cryptballFrame(width: number, height: number, sport: SportId, playing: boolean) {
   const tight = playing && width / height >= 1.8;

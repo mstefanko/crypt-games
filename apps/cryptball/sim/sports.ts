@@ -101,6 +101,7 @@ export function stepSport(
     case "snowball":
       return stepSnowball(s, humans);
     case "crypt-dodge":
+    case "snowball-teams":
       return stepDodge(s, humans, rng);
     case "crypt-guardian":
       return guardianStep(s, humans, rng);

@@ -5,7 +5,7 @@ import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
 import { SNOW_COVER, SNOW_SPAWNS, SNOWBALL_DODGE_CLEARANCE_TICKS, SNOWBALL_DODGE_RECOVERY_TICKS } from "../sim/modes/snowball/spec";
 import { RULES } from "../sim/rules";
-import { TEAM_IDS, TEAMS } from "../sim/team-identities";
+import { SNOWBALL_COLORS, SNOWBALL_UNIFORMS } from "../sim/snowball-colors";
 import { athleteAnimation, athleteHeading } from "../src/animation";
 import { athleteClipId } from "../src/sport-presentation";
 import { ballVisual } from "../src/ball-presentation";
@@ -87,9 +87,9 @@ it("provides directional winter action art and hand sockets for every skin and a
   const clips = ["idle", "run", "carry", "carry-run", "duck", "gather", "throw-windup",
     "throw-release", "throw-follow", "hit-recoil", "knockdown-fall", "knockdown", "get-up",
     "dodge-low", "dodge-travel", "dodge-recover"];
-  for (const skin of SNOWBALL_SKINS) for (const team of TEAM_IDS)
+  for (const skin of SNOWBALL_SKINS) for (const team of SNOWBALL_COLORS)
     for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]) for (const clip of clips) {
-      const id = athleteClipId("snowball", TEAMS[team].assetPrefix, "warrior", clip, heading, skin);
+      const id = athleteClipId("snowball", SNOWBALL_UNIFORMS[team].assetPrefix, "warrior", clip, heading, skin);
       const frames: string[] = atlas.clips[id];
       expect(frames.length, id).toBeGreaterThan(0);
       for (const name of frames) expect(atlas.frames[name].anchors.heldProjectile, name).toBeDefined();
@@ -101,10 +101,10 @@ it("provides directional winter action art and hand sockets for every skin and a
 });
 
 it("uses a low travel silhouette and rising recovery for every winter identity and facing", () => {
-  for (const skin of SNOWBALL_SKINS) for (const team of TEAM_IDS)
+  for (const skin of SNOWBALL_SKINS) for (const team of SNOWBALL_COLORS)
     for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]) {
       const frames = (clip: string): string[] => atlas.clips[
-        athleteClipId("snowball", TEAMS[team].assetPrefix, "warrior", clip, heading, skin)];
+        athleteClipId("snowball", SNOWBALL_UNIFORMS[team].assetPrefix, "warrior", clip, heading, skin)];
       const low = frames("dodge-low")[0];
       expect(frames("duck")).not.toContain(low);
       expect(atlas.frames[low].height).toBeLessThan(atlas.frames[frames("dodge-travel")[0]].height);

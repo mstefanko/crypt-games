@@ -2,7 +2,7 @@ import { TEAM_IDS } from "../../sim/team-identities";
 import { createCryptballSession, sportTeamSize } from "../../sim/session";
 
 const legacySports = ["cryptkick", "rift-volley", "cryptcheck"] as const;
-const sports = [...legacySports, "crypt-dodge", "crypt-guardian", "snowball"] as const;
+const sports = [...legacySports, "crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"] as const;
 function hash(value: unknown) {
   const text = JSON.stringify(value);
   let a = 2166136261,

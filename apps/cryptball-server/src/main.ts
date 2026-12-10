@@ -7,6 +7,7 @@ import {
   emptyRejectionReasons,
   INPUT_REJECTIONS,
   resolveSportId,
+  isSnowballSport,
 } from "@onepage/cryptball/protocol";
 const origins = new Set(
   (
@@ -134,7 +135,7 @@ matches.getFilterOptions = (options: {
   const sportId = resolveSportId(options.sportId);
   return extractFilters({
     ...options,
-    shuffle: sportId !== "snowball" && options.shuffle === true,
+    shuffle: !isSnowballSport(sportId) && options.shuffle === true,
     sportId,
   });
 };

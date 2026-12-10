@@ -7,6 +7,7 @@ export type SportId =
   | "cryptcheck"
   | "crypt-dodge"
   | "snowball"
+  | "snowball-teams"
   | "crypt-guardian";
 export interface HockeySkaterState {
   carryHeading: number;

@@ -237,6 +237,7 @@ for (const [sportId, label] of [
   ["cryptcheck", "Cryptcheck · Hockey"],
   ["crypt-dodge", "Crypt Dodge"],
   ["snowball", "Snowball Fight"],
+  ["snowball-teams", "Snowball Fight · 4v4"],
 ] as const) {
   test(`${label} private invitation hydrates the sport, starts a match, and reconnects on reload`, async ({
     browser, baseURL,
@@ -263,13 +264,12 @@ for (const [sportId, label] of [
       fixture.send("ready");
       const url = new URL("/games/cryptball/", baseURL);
       url.searchParams.set("room", fixture.roomId);
-      const originalUniform = creator.getByLabel("Uniform color");
       const nextCharacter = creator.getByRole("button", { name: "Next character" });
       if (sportId === "snowball") {
         await creator.addInitScript(() => {
           if (!localStorage.getItem("cryptball-preferences")) {
             localStorage.setItem("cryptball-preferences", JSON.stringify({
-              skin: "knight", avatarColor: "foxes", teamId: "owls",
+              skin: "knight", avatarColor: "hornets", teamId: "owls",
             }));
           }
         });
@@ -277,12 +277,12 @@ for (const [sportId, label] of [
       await creator.goto(url.href);
       await enterName(creator, "Juniper");
       if (sportId === "snowball") {
-        await expect(creator.getByLabel("Uniform color")).toHaveValue("foxes");
+        await expect(creator.getByRole("combobox", { name: "Uniform color" })).toHaveCount(0);
         await expect.poll(() => creator.evaluate(() =>
           JSON.parse(localStorage.getItem("cryptball-preferences")!).teamId,
         )).toBe("owls");
-        await originalUniform.evaluate(select => { select.setAttribute("data-open-picker", "original"); });
-        await originalUniform.focus();
+        await nextCharacter.evaluate(button => { button.setAttribute("data-focus-check", "original"); });
+        await nextCharacter.focus();
         url.searchParams.set("sport", "snowball");
       }
       await returning.goto(url.href);
@@ -311,21 +311,28 @@ for (const [sportId, label] of [
       if (sportId === "snowball") {
         await expect(creator.locator(".lobby-roster")).toContainText("Frost");
         await creator.bringToFront();
-        await expect(originalUniform).toBeFocused();
-        await expect(originalUniform).toHaveAttribute("data-open-picker", "original");
+        await expect(nextCharacter).toBeFocused();
+        await expect(nextCharacter).toHaveAttribute("data-focus-check", "original");
         await nextCharacter.press("Enter");
         await expect(creator.getByRole("group", { name: "Character selection" })).toContainText("Lantern Keeper");
         await expect(returning.getByRole("group", { name: "Character selection" })).toContainText("Pirate Captain");
-        await creator.getByLabel("Uniform color").selectOption("bats");
-        await returning.getByLabel("Uniform color").selectOption("gators");
         await expect.poll(() => fixtureLobby?.seats.find(seat => seat.name === "Juniper")).toMatchObject({
-          skin: "keeper", avatarColor: "bats",
+          skin: "keeper", avatarColor: "foxes",
         });
         await expect.poll(() => fixtureLobby?.seats.find(seat => seat.name === "Frost")).toMatchObject({
-          skin: "captain", avatarColor: "gators",
+          skin: "captain", avatarColor: "owls",
         });
         await creator.screenshot({ path: info.outputPath("online-waiting.png") });
         await returning.screenshot({ path: info.outputPath("online-waiting-short.png") });
+      }
+      if (sportId === "snowball-teams") {
+        await expect(creator.locator(".lobby-roster p")).toHaveCount(8);
+        await expect(creator.getByRole("combobox", { name: "Side", exact: true })).toHaveValue("1");
+        await creator.getByRole("combobox", { name: "Side", exact: true }).selectOption("0");
+        await expect.poll(() => fixtureLobby?.seats.find(s => s.name === "Juniper")?.team).toBe(0);
+        await expect(creator.getByRole("group", { name: "Character selection" }).locator("img"))
+          .toHaveAttribute("src", /-ivory\.png$/);
+        await creator.getByRole("button", { name: "Ready", exact: true }).click();
       }
       expect(new URL(await copyInvite(returning)).searchParams.get("sport")).toBe(sportId);
       if (sportId === "snowball")
@@ -371,7 +378,7 @@ for (const [sportId, label] of [
       if (sportId === "snowball") {
         await expect(returning.locator("#game")).toHaveAttribute("data-controlled-id", returningSeat!);
         await expect.poll(() => fixtureLobby?.seats.find(seat => seat.playerId === returningSeat)).toMatchObject({
-          skin: "captain", avatarColor: "gators", connected: true,
+          skin: "captain", avatarColor: "owls", connected: true,
         });
       }
       await returning.keyboard.press("Escape");
@@ -406,6 +413,11 @@ for (const [sportId, label] of [
         await expect(returning.locator("#game")).not.toHaveAttribute("data-controlled-action", "duck");
         await touch.detach();
 
+      }
+      if (sportId === "snowball-teams") {
+        await expect(returning.locator("#game")).toHaveAttribute("data-controlled-id", returningSeat!);
+        await expect(returning.locator("#game")).toHaveAttribute("data-dodge-lives", /^(?:[0-3],){7}[0-3]$/);
+        await expect(returning.locator("canvas")).toHaveAttribute("data-rendered-balls", "2");
       }
       if (sportId === "crypt-dodge") {
         await expect(returning.locator("canvas")).toHaveAttribute("data-new-modes-atlas-ready", "true");
@@ -491,7 +503,7 @@ test("Snowball Fight shows a full eight-player match on two independent screens"
       await enterName(page, i ? "Winter" : "Frost");
       await expect(page.locator(".lobby-roster")).toContainText(names[0]);
       await page.getByRole("button", { name: i ? "Next character" : "Previous character" }).click();
-      await page.getByLabel("Uniform color").selectOption(i ? "bats" : "hornets");
+      await expect(page.getByRole("combobox", { name: "Uniform color" })).toHaveCount(0);
     }
     for (const name of names.slice(1)) {
       const socket = await client.joinById(host.roomId, {...options, name});

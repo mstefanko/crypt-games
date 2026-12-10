@@ -338,13 +338,13 @@ test("Snowball friends keep custom appearance in their waiting seat and give wat
     await host.getByRole("button", { name: "Play with friends", exact: true }).click();
     await expect(editor(host)).toBeVisible();
     await editor(host).getByRole("button", { name: "Next character" }).click();
-    await editor(host).getByLabel("Uniform color").selectOption("bats");
+    await expect(editor(host).getByRole("combobox", { name: "Uniform color" })).toHaveCount(0);
     await identify(host, "Cedar");
     await host.getByRole("button", { name: "Copy lobby link", exact: true }).click();
     const link = await host.evaluate(() => navigator.clipboard.readText());
-    await snowball(host).getByRole("button", { name: "Play Snowball Fight", exact: true }).click();
+    await snowball(host).getByRole("button", { name: "New Battle Royale court", exact: true }).click();
     await expect(editor(host)).toContainText("Lantern Keeper");
-    await expect(editor(host).getByLabel("Uniform color")).toHaveValue("bats");
+    await expect(editor(host).locator("img")).toHaveAttribute("src", /keeper-ivory\.png$/);
 
     await guest.goto(link);
     await expect(editor(guest)).toHaveCount(0);
@@ -362,5 +362,31 @@ test("Snowball friends keep custom appearance in their waiting seat and give wat
     await expect(editor(host)).toContainText("Lantern Keeper");
   } finally {
     await Promise.all([host, guest, viewer].map(page => page.close()));
+  }
+});
+
+test("Snowball honors a preferred side before quick matchmaking and friends court creation", async ({ browser }) => {
+  const quick = await browser.newPage();
+  const friends = await browser.newPage();
+  try {
+    for (const page of [quick, friends]) {
+      await page.goto("/games/cryptball/?sport=snowball");
+      await page.getByRole("button", { name: "Play online", exact: true }).click();
+      await page.getByRole("button", { name: "4v4", exact: true }).click();
+      await page.getByRole("button", { name: page === quick ? "Find a match" : "Play with friends", exact: true }).click();
+      const preference = page.getByRole("combobox", { name: "Preferred 4v4 side" });
+      await expect(preference).toHaveValue("");
+      await preference.selectOption({ label: "Foxes" });
+      await expect(page.locator(".snow-character-portrait")).toHaveAttribute("src", /-ember\.png$/);
+      await identify(page, page === quick ? "Aspen" : "Frost");
+      if (page === friends) {
+        await expect(preference).toHaveValue("1");
+        await page.getByRole("button", { name: "New 4v4 court" }).click();
+      }
+      await expect(page.getByRole("combobox", { name: "Side", exact: true })).toHaveValue("1");
+      await expect(page.locator(".lobby-roster > div").last()).toContainText(page === quick ? "Aspen" : "Frost");
+    }
+  } finally {
+    await Promise.all([quick.close(), friends.close()]);
   }
 });

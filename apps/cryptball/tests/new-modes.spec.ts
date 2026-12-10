@@ -118,12 +118,12 @@ test('Snowball contestants pack with E and dodge once while holding Space', asyn
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
 });
 
-test('Snowball character selection wraps, previews every uniform, and saves the choice', async ({ page }, info) => {
+test('Snowball character selection wraps, keeps the assigned solo uniform, and saves the character', async ({ page }, info) => {
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();
   const previous = page.getByRole('button', { name: 'Previous character' });
   const next = page.getByRole('button', { name: 'Next character' });
-  const color = page.getByLabel('Uniform color');
+  const colorPicker = page.getByRole('combobox', { name: 'Uniform color' });
   const name = (text: string) => page.locator('#overlay').getByText(text, { exact: true });
   const portrait = page.locator('#overlay img[src*="/snowball/select/"]');
   const loaded = () => expect.poll(() => portrait.evaluate((image: HTMLImageElement) =>
@@ -145,23 +145,18 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
   await next.press('Space');
   await expect(name('Lantern Keeper')).toBeVisible();
 
-  const paletteIds = await color.locator('option').evaluateAll(options =>
-    options.map(option => (option as HTMLOptionElement).value),
-  );
-  expect(paletteIds).toHaveLength(6);
+  await expect(colorPicker).toHaveCount(0);
   const portraits = new Set<string>();
   for (const [index, character] of [
     'Lantern Keeper', 'Graveyard Groundskeeper', 'Snow Cowboy', 'Snow Pilot', 'Snow Gentleman', 'Crypt Witch', 'Pirate Captain', 'Crypt Knight',
   ].entries()) {
     if (index > 0) await next.click();
     await expect(name(character)).toBeVisible();
-    for (const palette of paletteIds) {
-      await color.selectOption(palette);
-      await loaded();
-      portraits.add((await portrait.getAttribute('src'))!);
-    }
+    await loaded();
+    await expect(portrait).toHaveAttribute('src', /-ivory\.png$/);
+    portraits.add((await portrait.getAttribute('src'))!);
   }
-  expect(portraits.size).toBe(8 * paletteIds.length);
+  expect(portraits.size).toBe(8);
   await previous.click();
 
   await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -169,11 +164,30 @@ test('Snowball character selection wraps, previews every uniform, and saves the 
   await page.reload();
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await expect(name('Pirate Captain')).toBeVisible();
-  await expect(color).toHaveValue(paletteIds.at(-1)!);
+  await expect(portrait).toHaveAttribute('src', /captain-ivory\.png$/);
   await expect(page.getByText(/start with a packed snowball/i)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Begin', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('textbox', { name: 'Player name' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
   await active(page);
   await expect(page.locator('#game')).toHaveAttribute('data-controlled-action', 'ready');
+});
+
+test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/games/cryptball/?sport=snowball');
+  await page.getByRole('button', { name: 'Single player', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Battle Royale', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: '4v4', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Side', exact: true }).selectOption({ label: 'Foxes' });
+  await page.getByRole('button', { name: 'Next character' }).click();
+  await expect(page.locator('.snow-character-portrait')).toHaveAttribute('src', /keeper-ember\.png$/);
+  await page.getByRole('button', { name: 'Begin', exact: true }).click();
+  await active(page);
+  await expect(page.locator('#game')).toHaveAttribute('data-controlled-id', 'player-4');
+  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-players', '8');
+  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-balls', '2');
+  await expect(page.locator('#game')).toHaveAttribute('data-dodge-lives', /^(?:[0-3],){7}[0-3]$/);
+  expect(errors).toEqual([]);
 });

@@ -19,9 +19,11 @@ def load_tool(name):
 
 
 materials = load_tool("cryptball-team-palettes")
+winter_palettes = {**materials.PALETTES, "rose": .93, "silver": .60}
 sprites = load_tool("cryptball-sprite-tools")
 assets = []
 wardrobe_assets = []
+additional_uniforms = []
 clips = {}
 anchors = {}
 scenery = (
@@ -122,12 +124,13 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
             if flipped:
                 hand_x = 1 - hand_x
             socket = {"x": round(width * hand_x), "y": round(height * hand_y)}
-            for palette in materials.PALETTES:
+            for palette in winter_palettes:
                 prefix = f"winter.{skin}.{palette}"
                 key = f"{prefix}.pose{row}.{direction}"
-                skin_assets.append((key, materials.team_variant(pixels, palette), (round(pivot[0]), height), 1 / 12))
+                sheet = skin_assets if palette in materials.PALETTES else additional_uniforms
+                sheet.append((key, materials.team_variant(pixels, palette, winter_palettes), (round(pivot[0]), height), 1 / 12))
                 anchors[key] = {"hand": socket, "heldProjectile": {**socket, "y": max(0, socket["y"] - 2)}}
-        for palette in materials.PALETTES:
+        for palette in winter_palettes:
             prefix = f"winter.{skin}.{palette}"
             for clip, rows in action_clips.items():
                 clips[f"{prefix}.{clip}.{direction}"] = [f"{prefix}.pose{row}.{direction}" for row in rows]
@@ -187,7 +190,8 @@ for name, root_x in (("scots-pine", 34), ("birch", 25), ("balsam-fir", 45)):
 
 # Group similar heights on packing shelves to avoid uploading empty rows.
 wardrobe_assets.sort(key=lambda entry: -entry[1].height)
-frames, pages = sprites.pack_atlas(assets + wardrobe_assets, OUT, trim_last_page=True)
+additional_uniforms.sort(key=lambda entry: -entry[1].height)
+frames, pages = sprites.pack_atlas(assets + wardrobe_assets + additional_uniforms, OUT, trim_last_page=True)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets
 for name, rects in yard_occlusion.items():

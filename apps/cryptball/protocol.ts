@@ -1,4 +1,4 @@
-import { isTeamId, validateTeamSelection, type TeamId, type TeamSelection } from "./sim/team-identities";
+import { DEFAULT_TEAM_IDS, validateTeamSelection, type TeamSelection } from "./sim/team-identities";
 import { pack, unpack } from "msgpackr";
 import type {
   CommandFrame,
@@ -8,11 +8,13 @@ import type {
   Stats,
 } from "./sim/contract";
 import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
-import { isSportId, sportPlayerCount } from "./sim/sports-spec";
+import { isSnowballSport, isSportId, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sim/sports-spec";
 import { isSnowballId, SNOWBALL_MAX_SHOTS } from "./sim/modes/snowball/spec";
-export { isSportId };
-// v22 carries the finished roster and the room-wide rematch lifecycle.
-export const PROTOCOL = 22;
+import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
+export { isSnowballSport, isSportId };
+export type { SnowballColor };
+// v23 uses seat-derived uniforms, skin-only appearance, and adds Snowball 4v4.
+export const PROTOCOL = 23;
 export const REMATCH_TICKS = 1800;
 export const REMATCH_EXPIRED = 4003;
 export const FRIENDS_OBSERVER_CAP = 8;
@@ -30,9 +32,9 @@ export const TICK_MS = 1000 / 60;
 export const MAX_PACKET_BYTES = 16384;
 // A full roster adds controller state, held inputs, and concurrent events.
 // Leave room above measured rally sizes for the bounded receipt ledger.
-export const MAX_SNOWBALL_PACKET_BYTES = 24576;
+export const MAX_SNOWBALL_PACKET_BYTES = 32768;
 const snapshotBudget = (sportId: unknown) =>
-  sportId === "snowball" ? MAX_SNOWBALL_PACKET_BYTES : MAX_PACKET_BYTES;
+  isSportId(sportId) && isSnowballSport(sportId) ? MAX_SNOWBALL_PACKET_BYTES : MAX_PACKET_BYTES;
 export const HISTORY_LIMIT = 128;
 export const NETWORK_LIMITS = Object.freeze({
   unsentEdges: 8,
@@ -150,7 +152,7 @@ export interface Seat {
   ready: boolean;
   active: boolean;
   generation: number;
-  avatarColor?: TeamId;
+  avatarColor?: SnowballColor;
   skin?: SnowballSkin;
 }
 export interface Observer {
@@ -167,7 +169,7 @@ export interface MatchResultEntry {
   participantId?: string;
   name?: string;
   skin?: SnowballSkin;
-  avatarColor?: TeamId;
+  avatarColor?: SnowballColor;
   stats?: Stats;
 }
 export interface MatchResult {
@@ -212,9 +214,14 @@ const isRosterPlayer = (value: unknown, sportId: SportId): value is string =>
   Number(value.slice(7)) < sportPlayerCount(sportId);
 
 export function validSnowballSeats(lobby: Lobby): boolean {
-  if (lobby.sportId !== "snowball") return true;
+  if (!isSnowballSport(lobby.sportId)) return true;
   const seats = lobby.seats;
-  return !lobby.shuffle && typeof lobby.fillBots === "boolean" &&
+  const teams = lobby.sportId === "snowball-teams";
+  return !lobby.shuffle &&
+    (teams
+      ? lobby.teamIds?.[0] === DEFAULT_TEAM_IDS[0] &&
+        lobby.teamIds?.[1] === DEFAULT_TEAM_IDS[1] && lobby.fillBots === undefined && lobby.botFillOwner === undefined
+      : typeof lobby.fillBots === "boolean") &&
     lobby.capacity === sportPlayerCount(lobby.sportId) &&
     Array.isArray(seats) &&
     seats.length <= lobby.capacity &&
@@ -226,8 +233,9 @@ export function validSnowballSeats(lobby: Lobby): boolean {
       [seat.connected, seat.ready, seat.active].every((flag) => typeof flag === "boolean") &&
       Number.isSafeInteger(seat.generation) && seat.generation >= 1 &&
       isRosterPlayer(seat.playerId, lobby.sportId) &&
-      seat.team === 0 &&
-      (seat.avatarColor === undefined || isTeamId(seat.avatarColor)) && isSnowballSkin(seat.skin),
+      seat.team === (Number(seat.playerId.slice(7)) < sportTeamSize(lobby.sportId) ? 0 : 1) &&
+      seat.avatarColor === (teams ? DEFAULT_TEAM_IDS[seat.team] : snowballSeatColor(Number(seat.playerId.slice(7)))) &&
+      isSnowballSkin(seat.skin),
     ) &&
     (lobby.botFillOwner === undefined || seats.some(seat => seat.id === lobby.botFillOwner && seat.connected)) &&
     new Set(seats.map((seat) => seat.id)).size === seats.length &&
@@ -386,6 +394,25 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
       )
     ) throw Error("Invalid Snowball remote input");
   }
+  if (s.sportId === "snowball-teams") {
+    const { controllers, players, dodge, teamIds } = s.checkpoint.state;
+    const playerCount = sportPlayerCount(s.sportId);
+    if (!dodge || teamIds[0] !== DEFAULT_TEAM_IDS[0] || teamIds[1] !== DEFAULT_TEAM_IDS[1] ||
+        !Array.isArray(players) || players.length !== playerCount ||
+        players.some(player => !player || !isRosterPlayer(player.id, s.sportId) ||
+          player.team !== (Number(player.id.slice(7)) < sportTeamSize(s.sportId) ? 0 : 1)) ||
+        new Set(players.map(player => player.id)).size !== playerCount ||
+        !Array.isArray(controllers) || controllers.length > playerCount ||
+        !s.remote || typeof s.remote !== "object" || Array.isArray(s.remote) ||
+        Object.entries(s.remote).some(([id, command]) =>
+          !controllers.some(controller => controller?.id === id) ||
+          !validCommand(command, s.sportId) ||
+          Object.keys(command).some(key => ![
+            "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "cancel",
+          ].includes(key)),
+        ))
+      throw Error("Invalid Snowball team roster or remote input");
+  }
   return s;
 }
 const FLAGS = [
@@ -427,6 +454,7 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
   const c = value as CommandFrame;
   if (
     (sportId === "snowball" && [c.switchTarget, c.switch, c.pass, c.passHeld, c.slide, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
+    (sportId === "snowball-teams" && (c.switch || c.switchTarget !== undefined)) ||
     ((c.duckHeld !== undefined || c.pack !== undefined) && sportId !== "snowball") ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )
@@ -464,7 +492,7 @@ export function heldCommand(
       ? { passHeld: c.passHeld }
       : {}),
     ...(sportId === "snowball" && c.duckHeld !== undefined ? { duckHeld: c.duckHeld } : {}),
-    ...(!["cryptcheck", "crypt-dodge", "crypt-guardian", "snowball"].includes(sportId) && c.slide !== undefined
+    ...(!usesDodgeRules(sportId) && !["cryptcheck", "crypt-guardian", "snowball"].includes(sportId) && c.slide !== undefined
       ? { slide: c.slide }
       : {}),
   };

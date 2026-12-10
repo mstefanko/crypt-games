@@ -1,3 +1,4 @@
+import { usesDodgeRules } from "../sim/sports-spec";
 import type { Player, Observation, CryptballEvent, SportId } from "./contract";
 import { TUNING } from "../sim/spec";
 import { RULES } from "../sim/rules";
@@ -20,7 +21,7 @@ export function athleteHeading(p: Player, s: Observation): number {
   const winter = s.snowball?.athletes[p.id];
   if (winter && winter.phase === "throw") return winter.heading;
   if (winter?.health && snowballDodgePhase(p)) return p.dashHeading;
-  const dodger = s.sportId === "crypt-dodge" ? s.dodge?.athletes[p.id] : undefined;
+  const dodger = usesDodgeRules(s.sportId) ? s.dodge?.athletes[p.id] : undefined;
   if (dodger?.lives && dodger.downUntil > s.tick) return dodger.downHeading;
   const prepared = s.dodge?.athletes[p.id]?.pendingThrow;
   if (prepared) return prepared.heading;
@@ -45,6 +46,7 @@ export function athleteAnimation(
 ): { clip: string; phase: number; instance: string; lift?: number } {
   switch (s.sportId) {
     case "snowball": return snowballAnimation(p, s, contact);
+    case "snowball-teams":
     case "crypt-dodge": return dodgeAnimation(p, s, contact);
     case "crypt-guardian": return dodgeAnimation(p, s, contact);
     case "cryptcheck": return hockeyAnimation(p, s, contact);
@@ -230,15 +232,15 @@ function knockdownPose(remaining: number, {downFall, downHold, downGetup}: {
 function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
   const d = s.dodge?.athletes[p.id], age = contact ? s.tick - (typeof contact.presentationTick === "number" ? contact.presentationTick : contact.tick) : 999;
   let clip = "idle", phase = 0, instance = "dodge:idle";
-  if (s.sportId === "crypt-dodge" && d?.lives && d.downUntil > s.tick) {
+  if (usesDodgeRules(s.sportId) && d?.lives && d.downUntil > s.tick) {
     const pose = knockdownPose(d.downUntil - s.tick, DODGE);
     return {...pose, instance: `dodge:down:${d.downUntil}:${pose.clip}`, lift: 0};
   }
-  if (p.staggerTicks > 0 || d?.lives === 0) { clip = "hit-recoil"; instance = "dodge:hit"; }
+  if (p.staggerTicks > 0 || d?.lives === 0) { clip = d?.lives === 0 && s.sportId === "snowball-teams" ? "knockdown" : "hit-recoil"; instance = "dodge:hit"; }
   else if (p.slideTicks || p.slideRecovery) { clip = p.slideTicks ? "dive" : "dive-recover"; phase = p.slideTicks ? 1 - p.slideTicks / 18 : 1 - p.slideRecovery / 15; instance = `dodge:dive:${s.tick + p.slideTicks}`; }
   else if (age >= 0 && age < 12 && ["dodge-catch", "guardian-catch"].includes(contact?.type ?? "")) { clip = "catch-contact"; instance = `dodge:catch:${contact?.tick}`; }
-  else if (d?.pendingThrow || p.charging) { clip = "throw-windup"; instance = "dodge:windup"; }
-  else if (age >= 0 && age < 16 && ["dodge-throw", "guardian-throw"].includes(contact?.type ?? "")) { clip = age < 4 ? "throw-release" : "throw-follow"; instance = `dodge:throw:${contact?.tick}`; }
+  else if (d?.pendingThrow || p.charging) { clip = "throw-windup"; if (s.sportId === "snowball-teams") phase = Math.min(1, p.chargeTicks / 30); instance = "dodge:windup"; }
+  else if (age >= 0 && age < 16 && ["dodge-throw", "guardian-throw"].includes(contact?.type ?? "")) { clip = age < 4 ? "throw-release" : "throw-follow"; if (s.sportId === "snowball-teams") phase = Math.max(0, (age - 4) / 12); instance = `dodge:throw:${contact?.tick}`; }
   else if (age >= 0 && age < 10 && ["dodge-pass", "guardian-pass"].includes(contact?.type ?? "")) { clip = "pass-release"; instance = `dodge:pass:${contact?.tick}`; }
   else if (s.guardian?.athletes[p.id].catchUntil && s.guardian.athletes[p.id].catchUntil > s.tick) { clip = "catch-ready"; instance = `guardian:ready:${s.guardian.athletes[p.id].catchUntil}`; }
   else if (d?.catchKind && s.tick - d.catchStart < 32) { clip = s.tick - d.catchStart < 14 ? "catch-ready" : "catch-contact"; instance = `dodge:ready:${d.catchStart}`; }

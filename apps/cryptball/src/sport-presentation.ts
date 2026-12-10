@@ -1,3 +1,4 @@
+import { isSnowballSport } from "../sim/sports-spec";
 import type { SportId } from "./contract";
 
 /** Renderer-owned exhaustive mode policy; adding a mode cannot inherit volley art. */
@@ -7,12 +8,24 @@ export const SPORT_ART_PROFILES = {
   "rift-volley": { athletes: "sports", floor: "sports.floor.volley", ball: "volley" },
   "crypt-dodge": { athletes: "dodge", floor: null, ball: "dodge" },
   "crypt-guardian": { athletes: "dodge", floor: null, ball: "orb" },
+  "snowball-teams": { athletes: "winter", floor: "winter.ground", ball: "snowball" },
   snowball: { athletes: "winter", floor: "winter.ground", ball: "snowball" },
   cryptcheck: { athletes: "hockey", floor: "hockey.floor", ball: "puck" },
 } as const satisfies Record<SportId, { athletes: "legacy" | "sports" | "hockey" | "dodge" | "winter"; floor: string | null; ball: string }>;
 
+const WINTER_DODGE_CLIPS: Record<string, string> = {
+  dive: "dodge-low",
+  "dive-recover": "dodge-recover",
+  "catch-ready": "gather",
+  "catch-contact": "carry",
+  "pass-release": "throw-release",
+};
+
 export function athleteClipId(sport: SportId, team: string, archetype: string, clip: string, heading: string, skin = "knight") {
-  if (sport === "snowball") return `winter.${skin}.${team}.${clip}.${heading}`;
+  if (isSnowballSport(sport)) {
+    const winterClip = sport === "snowball-teams" ? WINTER_DODGE_CLIPS[clip] ?? clip : clip;
+    return `winter.${skin}.${team}.${winterClip}.${heading}`;
+  }
   // Temporary victim poses share the authored body scale, palettes and pivot.
   // Both modes use the weapon-free poses while recovering.
   if (sport === "cryptcheck" || sport === "crypt-dodge") {

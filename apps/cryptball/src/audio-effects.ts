@@ -1,4 +1,5 @@
 import type { Patch, Score } from "@onepage/game-runtime/audio";
+import { usesDodgeRules } from "../sim/sports-spec";
 import type { CryptballEvent, SportId } from "./contract";
 import type { TeamId } from "../sim/team-identities";
 import { cryptPatch } from "./audio-score";
@@ -83,7 +84,7 @@ export function specialCue(kind: TeamId, stage: "tell" | "active" | "second" | "
 
 export function eventCue(event: CryptballEvent, sport: SportId): AudioCue | null {
   const type = event.type, hockey = sport === "cryptcheck";
-  if (type === "match-end" && (sport === "snowball" || sport === "crypt-dodge" || sport === "crypt-guardian")) return null;
+  if (type === "match-end" && (sport === "snowball" || usesDodgeRules(sport) || sport === "crypt-guardian")) return null;
   if (sport === "snowball" && (type.startsWith("snowball-") || type === "dash")) return snowballEffectCue(event, "local");
   if (["special", "special-burst", "special-success", "special-release"].includes(type)) {
     if (!["rams", "foxes", "owls", "gators", "bats", "hornets"].includes(String(event.kind))) return null;

@@ -9,8 +9,8 @@ it("samples movement, aim and action edges and requires a neutral controller aft
   const pad = new SnowballGamepad();
   expect(pad.sample()).toMatchObject({ move: {x: 0, y: -.8}, aim: {x: .6, y: 0} });
   for (const i of [0, 1, 2, 4, 5]) buttons[i].pressed = true;
-  expect(pad.sample()).toMatchObject({strikePressed: true, strikeHeld: true, duckHeld: true, pack: true, dash: true});
-  expect(pad.sample()).toMatchObject({strikePressed: false, strikeHeld: true, duckHeld: true, pack: false, dash: false});
+  expect(pad.sample()).toMatchObject({strikePressed: true, strikeHeld: true, duckHeld: true, slide: true, pack: true, dash: true});
+  expect(pad.sample()).toMatchObject({strikePressed: false, strikeHeld: true, duckHeld: true, slide: false, pack: false, dash: false});
   buttons[0].pressed = false;
   expect(pad.sample()).toMatchObject({strikeReleased: true, duckHeld: true});
   pad.reset();

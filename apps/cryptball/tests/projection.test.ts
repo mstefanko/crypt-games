@@ -28,20 +28,20 @@ describe("registered frontal court camera", () => {
   });
 });
 
-it("fits both snowball backlines in frame and inverts the long-yard pointer", () => {
+it.each(["snowball", "snowball-teams"] as const)("fits both %s backlines and inverts the long-yard pointer", sport => {
   for (const [x, screenX] of [[-SNOW_HALF_LENGTH, 122], [SNOW_HALF_LENGTH, 518]]) {
-    const p = projectCourt(x, -SNOW_HALF_WIDTH, "snowball");
+    const p = projectCourt(x, -SNOW_HALF_WIDTH, sport);
     expect(p).toEqual({ x: screenX, y: 132 });
-    expect(unprojectCourt(p.x, p.y, "snowball")).toEqual({ x, y: -SNOW_HALF_WIDTH });
+    expect(unprojectCourt(p.x, p.y, sport)).toEqual({ x, y: -SNOW_HALF_WIDTH });
   }
   for (const [x, y] of [[205, 62], [-104, -34], [0, 0]]) {
-    const p = projectCourt(x, y, "snowball");
-    const world = unprojectCourt(p.x, p.y, "snowball");
+    const p = projectCourt(x, y, sport);
+    const world = unprojectCourt(p.x, p.y, sport);
     expect(world.x).toBeCloseTo(x, 9);
     expect(world.y).toBeCloseTo(y, 9);
   }
-  const o = projectCourt(0, 0, "snowball"), p = projectCourt(24, 24, "snowball");
-  const heading = screenVectorToWorld(p.x - o.x, p.y - o.y, "snowball");
+  const o = projectCourt(0, 0, sport), p = projectCourt(24, 24, sport);
+  const heading = screenVectorToWorld(p.x - o.x, p.y - o.y, sport);
   expect(heading.x).toBeCloseTo(Math.SQRT1_2, 9);
   expect(heading.y).toBeCloseTo(Math.SQRT1_2, 9);
 });

@@ -1,6 +1,7 @@
 export * from "./specials";
 import { advanceSpecials } from "./specials";
 export * from "./team-identities";
+export { snowballSeatColor } from "./snowball-colors";
 import {
   DEFAULT_TEAM_IDS,
   validateTeamSelection,
@@ -14,6 +15,7 @@ import { DeterministicRandom } from "@onepage/game-simulation/random";
 import { validateTick } from "@onepage/game-simulation/tick-deadline";
 import type {
   State,
+  Team,
   CommandFrame,
   Observation,
   CryptballSession,
@@ -41,7 +43,7 @@ import { aiCommands } from "./team-ai";
 import { resetSport, stepSport, advanceSportPhase } from "./sports";
 import { configureGuardianPractice } from "./modes/crypt-guardian/index";
 import type { GuardianWeapon } from "./modes/crypt-guardian/types";
-import { isSportId, isCooperativeSport, sportHasSpecials, sportPlayerCount, supportsPassControlTransfer, usesDodgeRules } from "./sports-spec";
+import { isSportId, isSnowballSport, sportTeamSize, isCooperativeSport, sportHasSpecials, sportPlayerCount, supportsPassControlTransfer, usesDodgeRules } from "./sports-spec";
 import { clearSnowballInput, isSnowballId } from "./modes/snowball";
 export * from "./modes/snowball/spec";
 export type * from "./modes/snowball/types";
@@ -54,6 +56,7 @@ export {
   usesDodgeRules,
   VOLLEY_RULES,
   isSportId,
+  isSnowballSport,
   isCooperativeSport,
   sportHasSpecials,
   supportsPassControlTransfer,
@@ -74,6 +77,7 @@ export function createInitialState(
   teamIds: TeamSelection = DEFAULT_TEAM_IDS,
   seed?: number,
   snowballActiveIds?: string[],
+  snowballTeam?: Team,
 ): State {
   if (!isSportId(sportId)) throw Error("Invalid sport");
   validateTeamSelection(teamIds);
@@ -84,6 +88,11 @@ export function createInitialState(
     throw Error("Invalid Snowball roster");
   const roster = snowballActiveIds ? [...snowballActiveIds].sort() :
     Array.from({ length: sportPlayerCount(sportId) }, (_, i) => `player-${i}`);
+  if (snowballTeam !== undefined &&
+      (sportId !== "snowball-teams" || (snowballTeam !== 0 && snowballTeam !== 1)))
+    throw Error("Invalid Snowball team");
+  const localTeam = snowballTeam ?? 0;
+  const localId = roster[localTeam * sportTeamSize(sportId)];
   const s: State = {
     specials: [
       { cooldownTicks: 720, rechargeTicks: 720, active: null },
@@ -105,10 +114,10 @@ export function createInitialState(
     controllers: [
       {
         id: "local",
-        team: 0,
-        playerId: roster[0],
+        team: localTeam,
+        playerId: localId,
         active: true,
-        canSwitch: sportId !== "snowball",
+        canSwitch: !isSnowballSport(sportId),
         pendingSwitch: null,
         switchReady: 0,
         revision: 0,
@@ -125,7 +134,7 @@ export function createInitialState(
     remainingTicks: RULES.regulationTicks,
     overtime: false,
     score: [0, 0],
-    controlledId: roster[0],
+    controlledId: localId,
     players: roster.map((id) => makePlayer(Number(id.slice(7)), sportId)),
     ball: {
       z: 0,
@@ -430,6 +439,7 @@ export function createCryptballSession(
     seed?: number;
     config?: Partial<Omit<MatchConfig, "version">>;
     snowballActiveIds?: string[];
+    snowballTeam?: Team;
     guardianPractice?: { weapon?: GuardianWeapon; immortal?: boolean };
   } = {},
 ): CryptballSession {
@@ -440,6 +450,7 @@ export function createCryptballSession(
     options.teamIds,
     options.seed,
     options.snowballActiveIds,
+    options.snowballTeam,
   );
   if (options.guardianPractice)
     configureGuardianPractice(state, options.guardianPractice);
@@ -484,7 +495,7 @@ export function createCryptballSession(
         ...p,
         active: p.active ?? true,
         canSwitch:
-          state.sportId !== "snowball" &&
+          !isSnowballSport(state.sportId) &&
           state.players.find((q) => q.id === p.playerId)?.role !== "keeper" &&
           (isCooperativeSport(state.sportId) ||
             participants.filter((q) => q.team === p.team).length === 1),

@@ -6,7 +6,7 @@ import {
 } from "./specials";
 import { validateTeamSelection } from "./team-identities";
 import { ROSTER, validateMatchConfig } from "./spec";
-import { isSportId, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sports-spec";
+import { isSportId, isSnowballSport, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sports-spec";
 import { validateDodgeState } from "./modes/crypt-dodge/index";
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
@@ -35,7 +35,7 @@ export function validateCheckpoint(
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
   if (checkpoint.version < CHECKPOINT_VERSION) {
-    if (s.sportId === "snowball") throw Error(checkpoint.version >= 18
+    if (isSnowballSport(s.sportId)) throw Error(checkpoint.version >= 18
       ? "Incompatible Snowball yard checkpoint"
       : "Incompatible team Snowball checkpoint");
     s.snowball = null;
@@ -514,7 +514,7 @@ export function validateCheckpoint(
       ) ||
       typeof c.active !== "boolean" ||
       typeof c.canSwitch !== "boolean" ||
-      (s.sportId === "snowball" && (c.canSwitch || c.pendingSwitch !== null))
+      (isSnowballSport(s.sportId) && (c.canSwitch || c.pendingSwitch !== null))
     )
       throw Error("Invalid controller");
     participants.add(c.id);

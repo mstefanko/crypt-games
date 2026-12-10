@@ -157,9 +157,12 @@ export class CryptballRoom extends Room {
       this.sendLobby();
     });
     this.onMessage("avatar", (c, value) => {
-      const teamId = value && typeof value === "object" ? value.teamId : undefined;
-      if (this.authority.selectAvatar(c.sessionId, teamId, value?.skin)) this.sendLobby();
-      else c.send("avatar-error", "Choose a personal color while the lobby is waiting.");
+      if (this.authority.selectAvatar(c.sessionId, value?.skin)) this.sendLobby();
+      else c.send("avatar-error", "Choose a character while the lobby is waiting.");
+    });
+    this.onMessage("side", (c, value) => {
+      if (this.authority.selectSide(c.sessionId, value?.side)) this.sendLobby();
+      else c.send("team-error", "Choose an available side while the lobby is waiting.");
     });
     this.onMessage("bot-fill", (c, value) => {
       if (this.authority.setBotFill(c.sessionId, value?.fill)) this.sendLobby();
@@ -222,6 +225,7 @@ export class CryptballRoom extends Room {
     options: {
       name?: unknown;
       preferredTeamId?: unknown;
+      preferredSide?: unknown;
       skin?: unknown;
       intent?: CourtIntent;
     },
@@ -236,6 +240,7 @@ export class CryptballRoom extends Room {
       options.preferredTeamId,
       ticket?.intent ?? options.intent,
       options.skin,
+      options.preferredSide,
     );
     // Commit the transfer only after destination admission succeeds.
     if (ticket) {

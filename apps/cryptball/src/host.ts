@@ -1,3 +1,5 @@
+import { isSnowballSport } from "../sim/sports-spec";
+import { SNOWBALL_UNIFORMS, snowballSeatColor } from "../sim/snowball-colors";
 import { savedCourtToken } from "./online/connection";
 import { characterSelect } from "./character-select";
 import { SnowballGamepad } from "./snowball-gamepad";
@@ -54,6 +56,9 @@ export async function mountCryptball() {
     : "cryptball";
   const performanceDiagnostics = installPerformanceDiagnostics({ clientBuild: BUILD,
     clientRevision: import.meta.env.VITE_CRYPTBALL_REVISION ?? "unknown", mode: sportId });
+  const menuSportIds = SPORT_IDS.filter(id => id !== "snowball-teams");
+  let snowballSide: 0 | 1 = 0;
+  let preferredOnlineSide: 0 | 1 | undefined;
   const sport = () => SPORTS[sportId];
   let guardianPractice: { weapon?: "cannon" | "hook" | "maul"; immortal?: boolean } = {};
   let guardianSeed = (Date.now() ^ 0xc7ba11) >>> 0;
@@ -64,6 +69,7 @@ export async function mountCryptball() {
     cryptcheck: "Tap to pass with the puck or poke without it. Hold / release to shoot; flick to body-check.",
     "rift-volley": "Tap to serve, set a reachable ball, or dig a low falling ball. Hold / release to attack; flick to dig.",
     snowball: "Stand still and tap the action to pack. When ready, hold and release to throw. Hold Duck behind low cover.",
+    "snowball-teams": "Collect loose snowballs. Empty-handed: touch to catch. Carrying: tap to pass, hold and release to throw. Flick to dive.",
     "crypt-dodge": "Empty-handed: touch to catch immediately. Carrying: tap to pass, hold / release to throw. Flick to dive.",
     "crypt-guardian": "Collect an orb; tap to pass, hold / release to throw. Empty-handed: tap to evade, hold to catch. Hold near a downed ally to revive; flick to escape.",
   };
@@ -73,6 +79,7 @@ export async function mountCryptball() {
     cryptcheck: "push-pass with the puck or poke",
     "rift-volley": "serve, set, or dig a low falling ball",
     snowball: "aim",
+    "snowball-teams": "pass while carrying or catch",
     "crypt-dodge": "pass while carrying or catch",
     "crypt-guardian": "pass while carrying, hold near a downed ally to revive, or dive",
   };
@@ -82,10 +89,13 @@ export async function mountCryptball() {
       const actions = `${touchGuidance[sportId]} Drag the action finger to aim.`;
       if (sportId === "snowball")
         return `${sides} ${actions} To dodge sideways, lift the movement thumb, touch near its starting ring again, and flick across the shot's path. Tap the score to pause.`;
+      if (sportId === "snowball-teams") return `${sides} ${actions} Tap the score to pause. Lift both fingers together to cancel a charge.`;
       return `${sides} ${actions} To dash, lift the movement thumb, touch near its starting ring again, and drag quickly. Tap an ally ring to pass when playable or switch off-ball. Tap the score to pause. Lift both fingers together to cancel a charge.`;
     }
     if (sportId === "snowball")
       return "WASD / arrows or left stick move. Stand still and press E / gamepad X to pack. J / left mouse / gamepad A also packs. With a snowball, hold and release that action to throw. Aim with the mouse or right stick. Hold C / LB to duck. Move sideways and press Space / L / RB to dodge across a shot's path.";
+    if (sportId === "snowball-teams")
+      return "WASD / arrows or left stick move. J / left mouse / gamepad A catches or charges and releases a throw. K / middle mouse / gamepad X passes. Shift / I / LB dives. Space / L / RB dashes. Aim with the mouse or right stick.";
     return `WASD / arrows move · J / left mouse ${sport().controls.strike.toLowerCase()} · K / middle mouse ${sport().controls.pass.toLowerCase()} · Right-click to ${secondaryGuidance[sportId]} · Shift / I ${sport().controls.slide.toLowerCase()}${sportId === "cryptcheck" ? " · E body-check" : ""} · Space / L ${sport().controls.dash.toLowerCase()} · Q switches`;
   }
   const canvas = document.createElement("canvas");
@@ -177,7 +187,6 @@ export async function mountCryptball() {
     music: 0.7,
     effects: 0.8,
     skin: "knight" as SnowballSkin,
-    avatarColor: DEFAULT_TEAM_IDS[0] as TeamId,
     teamId: DEFAULT_TEAM_IDS[0] as TeamId,
     opponentId: DEFAULT_TEAM_IDS[1] as TeamId,
     reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -189,7 +198,6 @@ export async function mountCryptball() {
     if (p) {
       if (typeof p.leftHanded === "boolean") prefs.leftHanded = p.leftHanded;
       if (isSnowballSkin(p.skin)) prefs.skin = p.skin;
-      if (isTeamId(p.avatarColor)) prefs.avatarColor = p.avatarColor;
       if (isTeamId(p.teamId)) prefs.teamId = p.teamId;
       if (isTeamId(p.opponentId)) prefs.opponentId = p.opponentId;
       prefs.opponentId = resolveTeamSelection(prefs.teamId, prefs.opponentId)[1];
@@ -467,7 +475,7 @@ export async function mountCryptball() {
     if (focusPrimary) (buttons.firstElementChild as HTMLElement)?.focus();
   }
   function localTeams(): TeamSelection {
-    return resolveTeamSelection(prefs.teamId, prefs.opponentId);
+    return isSnowballSport(sportId) ? DEFAULT_TEAM_IDS : resolveTeamSelection(prefs.teamId, prefs.opponentId);
   }
   function teamIcon(id: TeamId) {
     const img = document.createElement("img");
@@ -477,6 +485,7 @@ export async function mountCryptball() {
     return img;
   }
   function title() {
+    if (isSnowballSport(sportId)) { sportId = "snowball"; snowballSide = 0; preferredOnlineSide = undefined; }
     releaseLandscape();
     if (friendsSession) {
       const homeUrl = new URL(location.href);
@@ -510,9 +519,9 @@ export async function mountCryptball() {
       "CRYPT GAMES",
       "",
       [
-        ["Single player", () => sportId === "snowball" ? snowballSetup("match") : start("match")],
+        ["Single player", () => isSnowballSport(sportId) ? snowballSetup("match") : start("match")],
         ["Play online", onlineChoices],
-        ["Practice", () => sportId === "crypt-guardian" ? guardianPracticeSetup() : sportId === "snowball" ? snowballSetup("practice") : start("practice")],
+        ["Practice", () => sportId === "crypt-guardian" ? guardianPracticeSetup() : isSnowballSport(sportId) ? snowballSetup("practice") : start("practice")],
         ["Settings", () => settings("title")],
         ["Credits", credits],
       ],
@@ -555,7 +564,7 @@ export async function mountCryptball() {
     const legend = document.createElement("legend");
     legend.textContent = "Choose a sport";
     selector.append(legend);
-    for (const id of SPORT_IDS) {
+    for (const id of menuSportIds) {
       const choice = button(SPORTS[id].label, () => {
         shuffle = false;
         sportId = id;
@@ -568,7 +577,7 @@ export async function mountCryptball() {
           .querySelector<HTMLButtonElement>(`[data-sport="${id}"]`)
           ?.focus();
       });
-      decorateActivity(choice, id, SPORTS[id].label, ({cryptball:"Arena ball",cryptkick:"Soccer","rift-volley":"Volleyball",cryptcheck:"Hockey","crypt-dodge":"Dodgeball",snowball:"Winter yard · Free-for-all","crypt-guardian":"Solo boss battle"})[id]);
+      decorateActivity(choice, id, SPORTS[id].label, ({cryptball:"Arena ball",cryptkick:"Soccer","rift-volley":"Volleyball",cryptcheck:"Hockey","crypt-dodge":"Dodgeball",snowball:"Winter yard · Battle Royale or 4v4","crypt-guardian":"Solo boss battle"})[id]);
       choice.dataset.sport = id;
       choice.setAttribute("aria-pressed", String(id === sportId && !shuffle));
       selector.append(choice);
@@ -596,6 +605,9 @@ export async function mountCryptball() {
       ["Back", title],
     ]);
     overlay.className = "online-choice-menu";
+    if (isSnowballSport(sportId)) {
+      overlay.insertBefore(snowballVariant(), overlay.querySelector(".menu-actions"));
+    }
   }
   function onlineFailure(message: string) {
     screen = "online-error";
@@ -605,7 +617,7 @@ export async function mountCryptball() {
       : message;
     menu("Online play unavailable", detail, [
       ["Retry matchmaking", () => joinOnline("quick")],
-      ["Single player", () => sportId === "snowball" ? snowballSetup("match") : start("match")],
+      ["Single player", () => isSnowballSport(sportId) ? snowballSetup("match") : start("match")],
       ["Back", title],
     ]);
   }
@@ -615,9 +627,9 @@ export async function mountCryptball() {
       "Your name",
       "Shown in the lobby and above your athlete. Up to 24 characters.",
       [["Back", onlineChoices]],
-      sportId === "snowball" ? "SNOWBALL FIGHT" : undefined,
+      isSnowballSport(sportId) ? sport().label.toUpperCase() : undefined,
     );
-    playerNameForm(groupKey ? "Join group" : "Continue", sportId === "snowball", () => {
+    playerNameForm(groupKey ? "Join group" : "Continue", isSnowballSport(sportId), () => {
       void enterFriends(groupKey);
     });
   }
@@ -642,7 +654,17 @@ export async function mountCryptball() {
       overlay.querySelector(".menu-actions button")?.classList.remove("primary");
     }
     form.append(name);
-    if (chooseCharacter) form.append(preferredCharacter());
+    if (chooseCharacter) {
+      let card = preferredCharacter();
+      if (sportId === "snowball-teams") {
+        form.append(onlineSidePreference(() => {
+          const updated = preferredCharacter();
+          card.replaceWith(updated);
+          card = updated;
+        }));
+      }
+      form.append(card);
+    }
     form.append(submit);
     if (chooseCharacter) overlay.insertBefore(form, overlay.querySelector(".menu-actions"));
     else overlay.append(form);
@@ -746,8 +768,9 @@ export async function mountCryptball() {
       roster.textContent = `In the lobby · ${browsing.map(member => member.name).join(", ")}`;
       container.append(roster);
     }
-    const sports = SPORT_IDS.filter(id => id !== "crypt-guardian").map(id => {
-      const courts = directory!.courts.filter(court => court.sportId === id);
+    const sports = menuSportIds.filter(id => id !== "crypt-guardian").map(id => {
+      const courts = directory!.courts.filter(court => court.sportId === id ||
+        id === "snowball" && court.sportId === "snowball-teams");
       const needsOne = courts.some(court => court.phase === "waiting" &&
         court.participants.filter(player => player.connected).length === 1);
       return { id, courts, priority: needsOne ? 0 : courts.length ? 1 : 2 };
@@ -776,6 +799,7 @@ export async function mountCryptball() {
         );
         description.textContent = [
           `Court ${court.number}`,
+          ...(id === "snowball" ? [snowballVariantName(court.sportId)] : []),
           status,
           `${present}/${court.capacity} players`,
           ...names,
@@ -791,14 +815,14 @@ export async function mountCryptball() {
             row.append(
               button(
                 "Join court",
-                () => void joinFriendsCourt(id, court.courtId, "play"),
+                () => void joinFriendsCourt(court.sportId, court.courtId, "play"),
               ),
             );
           }
           if (court.watcherCapacity > 0) {
           const watch = button(
             "Watch",
-            () => void joinFriendsCourt(id, court.courtId, "watch"),
+            () => void joinFriendsCourt(court.sportId, court.courtId, "watch"),
           );
           watch.disabled = court.spectators >= court.watcherCapacity;
           if (watch.disabled) watch.textContent = "Viewing full";
@@ -807,7 +831,7 @@ export async function mountCryptball() {
             row.append(
               button(
                 "Play next",
-                () => void joinFriendsCourt(id, court.courtId, "queue"),
+                () => void joinFriendsCourt(court.sportId, court.courtId, "queue"),
               ),
             );
           }
@@ -815,7 +839,12 @@ export async function mountCryptball() {
         }
         section.append(row);
       }
-      if (courts.length) {
+      if (id === "snowball") {
+        section.append(onlineSidePreference());
+        for (const mode of ["snowball", "snowball-teams"] as const) {
+          section.append(button(`New ${snowballVariantName(mode)} court`, () => void joinFriendsCourt(mode, undefined, "play", true)));
+        }
+      } else if (courts.length) {
         section.append(
           button(
             `New ${SPORTS[id].label} court`,
@@ -981,7 +1010,7 @@ export async function mountCryptball() {
     if (!recovering) watcherRetry = 0;
     let next: OnlineSession | null = null;
     const owner = friendsSession;
-    const avatar = id === "snowball" ? { skin: prefs.skin, color: prefs.avatarColor } : undefined;
+    const avatar = isSnowballSport(id) ? { skin: prefs.skin } : undefined;
     const current = () =>
       generation === onlineJoinGeneration &&
       request === courtRequest &&
@@ -991,7 +1020,8 @@ export async function mountCryptball() {
     try {
       const reservation = restore
         ? null
-        : await friendsSession.court(id, courtId, intent, newCourt, avatar);
+        : await friendsSession.court(id, courtId, intent, newCourt, avatar,
+            id === "snowball-teams" ? preferredOnlineSide : undefined);
       if (generation !== onlineJoinGeneration || request !== courtRequest) return;
       if (!source) notice.textContent = "Opening court…";
       const { createOnlineSession } = await import("./online/session");
@@ -999,7 +1029,6 @@ export async function mountCryptball() {
       next = createOnlineSession({
         name: playerName,
         sportId: id,
-        preferredTeamId: id === "snowball" ? prefs.avatarColor : undefined,
         onTeamError: (message) => { if (current() && online === next) showLobbyError(message); },
         autoReady: false,
         groupKey: directory?.groupKey,
@@ -1119,25 +1148,103 @@ export async function mountCryptball() {
       }
     }
   }
-  function preferredCharacter() {
+  function snowballVariantName(id: SportId) {
+    return id === "snowball-teams" ? "4v4" : "Battle Royale";
+  }
+  function snowballVariant(refresh?: () => void) {
+    const group = document.createElement("fieldset");
+    group.className = "snow-mode-options";
+    const legend = document.createElement("legend");
+    legend.textContent = "Snowball mode";
+    group.append(legend);
+    for (const id of ["snowball", "snowball-teams"] as const) {
+      const choice = button(snowballVariantName(id), () => {
+        if (sportId === id) return;
+        sportId = id;
+        for (const item of group.querySelectorAll("button")) {
+          item.setAttribute("aria-pressed", String(item === choice));
+        }
+        refresh?.();
+        overlay.querySelector<HTMLButtonElement>(`[data-focus-key="mode-${id}"]`)?.focus();
+      });
+      choice.type = "button";
+      choice.dataset.focusKey = `mode-${id}`;
+      choice.setAttribute("aria-pressed", String(sportId === id));
+      group.append(choice);
+    }
+    return group;
+  }
+  function snowballSideSelect(selected: 0 | 1, onChange: (side: 0 | 1) => void, seats: Lobby["seats"] = []) {
+    const label = document.createElement("label");
+    label.className = "snow-side-choice";
+    label.textContent = "Side";
+    const select = document.createElement("select");
+    select.dataset.focusKey = "snow-side";
+    select.setAttribute("aria-label", "Side");
+    for (const side of [0, 1] as const) {
+      const name = TEAMS[DEFAULT_TEAM_IDS[side]].name;
+      const full = side !== selected && seats.filter(seat => seat.team === side).length >= 4;
+      const option = new Option(full ? `${name} · Full` : name, String(side));
+      option.disabled = full;
+      select.append(option);
+    }
+    select.value = String(selected);
+    select.onchange = () => {
+      const side = select.value === "1" ? 1 : 0;
+      select.value = String(selected);
+      onChange(side);
+    };
+    label.append(select);
+    return label;
+  }
+  function onlineSidePreference(refresh?: () => void) {
+    const label = document.createElement("label");
+    label.className = "snow-side-choice";
+    label.textContent = "Preferred 4v4 side";
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Preferred 4v4 side");
+    select.append(new Option("Auto-assign", ""));
+    DEFAULT_TEAM_IDS.forEach((id, side) => select.append(new Option(TEAMS[id].name, String(side))));
+    select.value = preferredOnlineSide?.toString() ?? "";
+    select.onchange = () => {
+      preferredOnlineSide = select.value === "" ? undefined : select.value === "1" ? 1 : 0;
+      refresh?.();
+    };
+    label.append(select);
+    return label;
+  }
+  function preferredCharacter(local = false) {
+    const teams = sportId === "snowball-teams";
     return characterSelect({
       skin: prefs.skin,
-      color: prefs.avatarColor,
+      color: teams ? DEFAULT_TEAM_IDS[local ? snowballSide : preferredOnlineSide ?? 0] : snowballSeatColor(0),
+      uniformLabel: local ? undefined : "Uniform assigned at the court",
       onSkin(skin) { prefs.skin = skin; save(); },
-      onColor(color) { prefs.avatarColor = color; save(); },
       announce: announceCharacter,
     });
   }
   function snowballSetup(mode: "match" | "practice") {
     screen = "snow-character-setup";
-    menu("Snowball Fight", mode === "practice"
-      ? "Start with a packed snowball and practice aiming, throwing and dodging against seven computers."
-      : "Play against seven computers.", [
+    const teams = sportId === "snowball-teams";
+    menu("Snowball Fight", teams ? "Three lives per athlete. First to two rounds. Both sides can cross midfield."
+      : mode === "practice"
+        ? "Start with a packed snowball and practice aiming, throwing and dodging against seven computers."
+        : "Be the last player standing against seven computers.", [
       ["Begin", () => start(mode)],
       ["Back", title],
     ], mode === "practice" ? "PRACTICE" : "SINGLE PLAYER");
     overlay.classList.add("snow-character-setup");
-    overlay.insertBefore(preferredCharacter(), overlay.querySelector(".menu-actions"));
+    const actions = overlay.querySelector(".menu-actions");
+    overlay.insertBefore(snowballVariant(() => snowballSetup(mode)), actions);
+    if (teams) {
+      const side = snowballSideSelect(snowballSide, selected => {
+        snowballSide = selected;
+        snowballSetup(mode);
+        overlay.querySelector<HTMLSelectElement>('[data-focus-key="snow-side"]')?.focus();
+      });
+      overlay.insertBefore(side, actions);
+    }
+    overlay.insertBefore(preferredCharacter(true), actions);
   }
   function showLobbyError(message: string) {
     notice.textContent = message;
@@ -1214,7 +1321,7 @@ export async function mountCryptball() {
     if (lobby.result && online.finalObservation && onlineVictory?.result.epoch !== lobby.result.epoch)
       onlineVictory = { session: online, result: lobby.result, snapshot: online.finalObservation };
     sportId = lobby.sportId;
-    if (sportId === "snowball" && paintedLobby !== lobby) {
+    if (isSnowballSport(sportId) && paintedLobby !== lobby) {
       presenter.setAvatarColors(new Map(lobby.seats.flatMap(s => s.avatarColor ? [[s.playerId, s.avatarColor] as const] : [])));
       presenter.setAvatarSkins(new Map(lobby.seats.flatMap(s => s.skin ? [[s.playerId, s.skin] as const] : [])));
       paintedLobby = lobby;
@@ -1243,10 +1350,13 @@ export async function mountCryptball() {
     onlineLobbyKey = key;
     screen = "online-lobby";
     const seat = lobby.seats.find((seat) => seat.id === online?.participantId);
-    const appearance = sportId === "snowball" && seat?.connected && !online.spectator && lobby.phase === "waiting"
+    const battleRoyale = sportId === "snowball";
+    const snowballTeams = sportId === "snowball-teams";
+    const winter = isSnowballSport(sportId);
+    const appearance = winter && seat?.connected && !online.spectator && lobby.phase === "waiting"
       ? {
           skin: online.pendingAppearance?.skin ?? seat.skin ?? "knight",
-          color: online.pendingAppearance?.color ?? seat.avatarColor ?? TEAM_IDS[Number(seat.playerId.slice(7)) % TEAM_IDS.length]!,
+          color: seat.avatarColor ?? (snowballTeams ? lobby.teamIds[seat.team] : snowballSeatColor(Number(seat.playerId.slice(7)))),
         }
       : undefined;
     const existingLineup = overlay.querySelector<HTMLElement>(".snow-lobby-lineup");
@@ -1257,12 +1367,12 @@ export async function mountCryptball() {
       lobby.phase === "waiting" &&
       (!friendsSession || !!seat) &&
       lobby.seats.length >= (sportId === "crypt-guardian" ? 1 : 2) &&
-      (friendsSession && sportId !== "snowball" ? lobby.seats.filter(seat => seat.connected).length >= 2 : lobby.seats.every(s => s.ready && s.connected));
-    const matchup = sportId === "snowball" ? "Free-for-all · 2–8 players" : sportId === "crypt-guardian" ? "2 allies versus the guardian" : "2 versus 2";
+      (friendsSession && !winter ? lobby.seats.filter(seat => seat.connected).length >= 2 : lobby.seats.every(s => s.ready && s.connected));
+    const matchup = battleRoyale ? "Battle Royale · 2–8 players" : snowballTeams ? "4v4 · First to two rounds" : sportId === "crypt-guardian" ? "2 allies versus the guardian" : "2 versus 2";
     menu(
       lobby.phase === "countdown"
         ? `Starting in ${Math.ceil(lobby.countdown / 60)}`
-        : sportId === "snowball" ? canStart ? "Ready to start" : "Waiting for contestants"
+        : winter ? canStart ? "Ready to start" : "Waiting for players"
         : friendsSession ? lobby.seats.filter(seat => seat.connected).length < 2 ? "Needs 1 more player" : "Ready to start" : "The next match",
       friendsSession
         ? `${sport().label} · ${matchup}`
@@ -1271,10 +1381,10 @@ export async function mountCryptball() {
         : `${shuffle ? "Shuffle · " : ""}${sport().label} · Public court · ${matchup}`,
       [
         ...(!seat && friendsSession ? [[lobby.spectators?.find(viewer => viewer.id === online?.participantId)?.queued ? "Queued for next match" : "Play next", () => online?.playNext()] as [string, () => void]] : []),
-        ...((!friendsSession || sportId === "snowball") && lobby.phase === "waiting" && seat
+        ...((!friendsSession || winter) && lobby.phase === "waiting" && seat
           ? [[seat.ready ? "Ready ✓" : "Ready", () => online?.ready()] as [string, () => void]] : []),
         ...(canStart
-          ? [[friendsSession || sportId === "snowball" && !lobby.fillBots ? "Start match" : "Start with bots", () => online?.start()] as [string, () => void]]
+          ? [[friendsSession || battleRoyale && !lobby.fillBots ? "Start match" : "Start with bots", () => online?.start()] as [string, () => void]]
           : []),
         ["Leave", friendsSession ? leaveFriendsCourt : title],
       ],
@@ -1283,8 +1393,9 @@ export async function mountCryptball() {
       retainedLineup,
     );
     overlay.className = friendsSession ? "setup-menu lobby-menu friends-waiting" : "setup-menu lobby-menu";
-    if (sportId === "snowball") {
+    if (winter) {
       overlay.classList.add("snowball-lobby");
+      overlay.classList.toggle("snowball-team-lobby", snowballTeams);
       overlay.style.setProperty("--snowball-lobby-art", `url("${import.meta.env.BASE_URL}assets/crypt-menu-v2/snowball.webp")`);
     }
     const readyButton = overlay.querySelector<HTMLButtonElement>(".menu-actions button");
@@ -1292,44 +1403,57 @@ export async function mountCryptball() {
     if (seat?.ready && readyButton?.textContent === "Ready ✓") readyButton.disabled = true;
     const roster = document.createElement("div");
     roster.className = "lobby-roster";
-    for (const team of (sportId === "crypt-guardian" || sportId === "snowball" ? [0] : [0, 1])) {
+    for (const team of (sportId === "crypt-guardian" || battleRoyale ? [0] : [0, 1])) {
       const column = document.createElement("div");
       const identity = TEAMS[lobby.teamIds[team]!];
-      if (sportId !== "snowball") column.style.color = identity.color;
+      if (!battleRoyale) column.style.color = identity.color;
       const heading = document.createElement("strong");
       heading.textContent = sportId === "crypt-guardian" ? `ALLIES ${team * 2 + 1}–${team * 2 + 2}` : identity.name.toUpperCase();
-      if (sportId === "snowball") heading.textContent = "Contestants";
+      if (battleRoyale) heading.textContent = "Contestants";
       else heading.prepend(teamIcon(lobby.teamIds[team]!));
       column.append(heading);
       const seats = lobby.seats.filter((s) => s.team === team);
-      for (let n = 0; n < (sportId === "snowball" ? lobby.capacity : 2); n++) {
+      for (let n = 0; n < (battleRoyale ? lobby.capacity : snowballTeams ? 4 : 2); n++) {
         const row = document.createElement("p");
-        const seat = sportId === "snowball" ? seats.find(candidate => candidate.playerId === `player-${n}`) : seats[n];
+        const seat = winter
+          ? seats.find(candidate => candidate.playerId === `player-${n + team * 4}`)
+          : seats[n];
+        if (winter && seat) {
+          const uniform = SNOWBALL_UNIFORMS[seat.avatarColor ?? (snowballTeams ? lobby.teamIds[seat.team] : snowballSeatColor(n))];
+          row.style.setProperty("--seat-color", uniform.color);
+          row.classList.add("snow-roster-seat");
+        }
         row.textContent = seat
-          ? `${seat.name}${seat.connected ? (friendsSession && sportId !== "snowball" ? "" : seat.ready ? " · Ready" : " · Not ready") : " · Reconnecting"}`
-          : sportId === "snowball" ? lobby.fillBots ? "Computer at kickoff" : "Open spot" : "Computer teammate";
+          ? `${seat.name}${seat.connected ? (friendsSession && !winter ? "" : seat.ready ? " · Ready" : " · Not ready") : " · Reconnecting"}`
+          : battleRoyale ? lobby.fillBots ? "Computer at kickoff" : "Open spot" : "Computer teammate";
         column.append(row);
       }
       roster.append(column);
     }
     overlay.insertBefore(roster, overlay.lastChild);
-    if (sportId === "snowball") {
+    if (winter) {
       const rules = document.createElement("p");
       rules.className = "fine";
-      rules.textContent = "Every hit counts, even during a truce. At time, health decides, then hits, then kickoff order.";
+      rules.textContent = battleRoyale
+        ? "At time, health decides, then hits, then kickoff order."
+        : "Three lives per athlete. Computers fill open spots on each side.";
       overlay.insertBefore(rules, retainedLineup ?? roster);
-      const fill = document.createElement("input");
-      fill.type = "checkbox";
-      fill.dataset.focusKey = "lobby-bot-fill";
-      fill.checked = lobby.fillBots === true;
-      fill.disabled = lobby.phase !== "waiting" || online.participantId !== lobby.botFillOwner;
-      fill.onchange = () => online?.setBotFill(fill.checked);
-      const label = document.createElement("label");
-      label.append(fill, "Fill empty spots with bots");
       const choices = document.createElement("div");
       choices.className = "snow-lobby-choices";
-      choices.append(label);
-      overlay.insertBefore(choices, retainedLineup ?? roster);
+      if (battleRoyale) {
+        const fill = document.createElement("input");
+        fill.type = "checkbox";
+        fill.dataset.focusKey = "lobby-bot-fill";
+        fill.checked = lobby.fillBots === true;
+        fill.disabled = lobby.phase !== "waiting" || online.participantId !== lobby.botFillOwner;
+        fill.onchange = () => online?.setBotFill(fill.checked);
+        const label = document.createElement("label");
+        label.append(fill, "Fill empty spots with bots");
+        choices.append(label);
+      } else if (appearance && seat) {
+        choices.append(snowballSideSelect(seat.team, side => online?.selectSide(side), lobby.seats));
+      }
+      if (choices.childElementCount) overlay.insertBefore(choices, retainedLineup ?? roster);
       if (retainedLineup) {
         retainedLineup.querySelector(".lobby-roster")!.replaceWith(roster);
       } else if (appearance) {
@@ -1340,13 +1464,8 @@ export async function mountCryptball() {
         lineup.append(characterSelect({
           ...appearance,
           onSkin(skin) {
-            if (!current.selectAppearance({ ...appearance, skin })) return false;
+            if (!current.selectAppearance({ skin })) return false;
             appearance.skin = prefs.skin = skin;
-            save();
-          },
-          onColor(color) {
-            if (!current.selectAppearance({ ...appearance, color })) return false;
-            appearance.color = prefs.avatarColor = color;
             save();
           },
           announce: announceCharacter,
@@ -1424,16 +1543,16 @@ export async function mountCryptball() {
     if (sportId === "crypt-guardian" && kind !== "join") {
       onlineFailure("Crypt Guardian is a solo activity for now."); return;
     }
-    if (!playerName || sportId === "snowball") {
-      if (sportId === "snowball") screen = "online-name";
-      const canResume = sportId === "snowball" && kind !== "private" && savedCourtToken(sportId, code);
+    if (!playerName || isSnowballSport(sportId)) {
+      if (isSnowballSport(sportId)) screen = "online-name";
+      const canResume = isSnowballSport(sportId) && kind !== "private" && savedCourtToken(sportId, code);
       const description = canResume
         ? "Rejoining keeps your current character. Your selection applies to a new seat."
         : "Shown above your athlete. Up to 24 characters.";
       menu("Your name", description, [
-        ["Back", sportId === "snowball" && kind !== "join" ? onlineChoices : title],
-      ], sportId === "snowball" ? "SNOWBALL FIGHT" : undefined);
-      playerNameForm("Continue", sportId === "snowball", () => { void connectOnline(kind, code); });
+        ["Back", isSnowballSport(sportId) && kind !== "join" ? onlineChoices : title],
+      ], isSnowballSport(sportId) ? sport().label.toUpperCase() : undefined);
+      playerNameForm("Continue", isSnowballSport(sportId), () => { void connectOnline(kind, code); });
       return;
     }
     void connectOnline(kind, code);
@@ -1454,9 +1573,9 @@ export async function mountCryptball() {
         name: playerName,
         shuffle,
         sportId,
-        skin: sportId === "snowball" && kind !== "join" ? prefs.skin : undefined,
-        preferredTeamId: sportId === "snowball" && kind !== "join" ? prefs.avatarColor : undefined,
-        discoveredSnowballAppearance: kind === "join" ? { skin: prefs.skin, color: prefs.avatarColor } : undefined,
+        preferredSide: sportId === "snowball-teams" ? preferredOnlineSide : undefined,
+        skin: isSnowballSport(sportId) && kind !== "join" ? prefs.skin : undefined,
+        discoveredSnowballAppearance: kind === "join" ? { skin: prefs.skin } : undefined,
 
         onPerformance: performanceDiagnostics.enabled
           ? event => performanceDiagnostics.onlineEvent(event, `online:${generation}`) : undefined,
@@ -1537,10 +1656,10 @@ export async function mountCryptball() {
     }
     announcePauseShortcut();
     if (newGuardian) guardianSeed = (guardianSeed + 0x9e3779b9) >>> 0;
-    session = createCryptballSession({ mode, sportId, teamIds: localTeams(), seed: guardianSeed, ...(mode === "practice" && sportId === "crypt-guardian" ? {guardianPractice} : {}) });
+    session = createCryptballSession({ mode, sportId, teamIds: localTeams(), seed: guardianSeed, ...(sportId === "snowball-teams" && { snowballTeam: snowballSide }), ...(mode === "practice" && sportId === "crypt-guardian" ? {guardianPractice} : {}) });
     canvas.setAttribute("aria-label", `${sport().label} court`);
     practicePrompt =
-      sportId === "snowball" ? controlsText() : sportId === "rift-volley"
+      isSnowballSport(sportId) ? controlsText() : sportId === "rift-volley"
         ? "Move under the ball. K sets high; hold J and release to attack."
         : sportId === "cryptkick"
           ? "Move to the ball to dribble. Hold J, then release to kick."
@@ -1548,8 +1667,8 @@ export async function mountCryptball() {
             ? "Push to skate; release movement to coast. Move opposite to brake. K passes; tap J for a wrist shot, hold and release for a slapshot."
             : "Move close to the orb. Hold J, then release to strike.";
     observation = session.observe();
-    if (sportId === "snowball") {
-      presenter.setAvatarColors(new Map([[observation.controlledId, prefs.avatarColor]]));
+    if (isSnowballSport(sportId)) {
+      presenter.setAvatarColors(new Map());
       presenter.setAvatarSkins(new Map([[observation.controlledId, prefs.skin]]));
     }
     if (observation.guardian) guardianSeed = observation.guardian.descriptor.seed;
@@ -1565,7 +1684,7 @@ export async function mountCryptball() {
     screen = "starting";
     startingReady = false;
     warmFrames = 0;
-    menu(mode === "practice" && sportId === "snowball" ? "Opening practice" : "Get ready", "Opening the stadium…", []);
+    menu(mode === "practice" && isSnowballSport(sportId) ? "Opening practice" : "Get ready", "Opening the stadium…", []);
     localMusicMatch++;
     audio.resetMatch();
     observeMusic();
@@ -1620,7 +1739,7 @@ export async function mountCryptball() {
     screen = "help";
     menu(
       "How to play",
-      `${sport().description} ${sport().rules.join(". ")}. ${sport().scoring} ${controlsText()}${sportId === "snowball" ? "" : touchMode ? " Movement and action regions can be swapped in Settings. Teammate rings appear when switching is available." : ". Aim with the mouse or your last movement direction. Hold the primary action to charge, then release. Q switches to a computer teammate."}${sportId === "cryptcheck" ? " Release movement to coast; move against your glide to brake before reversing. Aim turns your stick independently of your glide." : ""}`,
+      `${sport().description} ${sport().rules.join(". ")}. ${sport().scoring} ${controlsText()}${isSnowballSport(sportId) ? "" : touchMode ? " Movement and action regions can be swapped in Settings. Teammate rings appear when switching is available." : ". Aim with the mouse or your last movement direction. Hold the primary action to charge, then release. Q switches to a computer teammate."}${sportId === "cryptcheck" ? " Release movement to coast; move against your glide to brake before reversing. Aim turns your stick independently of your glide." : ""}`,
       [
         [
           "Back",
@@ -1734,6 +1853,7 @@ export async function mountCryptball() {
     const mine = state.players.find(p=>p.id===state.controlledId);
     const carrying = !!state.dodge?.balls.some(b=>!b.retired && b.mode.holderId===state.controlledId) || !!state.guardian && (state.guardian.orbs?.some(b=>b.possessionId===state.controlledId) ?? state.possessionId===state.controlledId);
     const reviveNear = !carrying && !!state.guardian && !!mine && state.guardian.athletes[mine.id]?.status === "active" && !!reviveTarget(state,mine);
+    const winterTeams = state.sportId === "snowball-teams";
     const snow = state.snowball, snowMine = snow?.athletes[state.controlledId];
     const survivors = snow?.activeIds.filter(id => snow.athletes[id]?.health > 0).length;
     touch.setContext({
@@ -1742,7 +1862,7 @@ export async function mountCryptball() {
       revive: reviveNear,
       preparedThrow: snowMine?.phase === "charge" || !!state.dodge?.athletes[state.controlledId]?.pendingThrow,
     });
-    if (!snow) modeSummary.textContent=state.guardian ? `${state.guardian.descriptor.name} · ${state.guardian.descriptor.weapon.toUpperCase()} · ${state.guardian.hp} / ${state.guardian.maxHp} HP` : "3 LIVES · BEST OF THREE";
+    if (!snow) writeText(modeSummary, state.guardian ? `${state.guardian.descriptor.name} · ${state.guardian.descriptor.weapon.toUpperCase()} · ${state.guardian.hp} / ${state.guardian.maxHp} HP` : winterTeams ? `ROUND ${state.dodge?.round ?? 1} · FIRST TO TWO` : "3 LIVES · BEST OF THREE");
     if (snow) {
       const symbol = snowMine?.phase === "gather" ? "◐" : snowMine?.phase === "empty" ? "○" : "●";
       const action = snowMine?.health === 0 ? "Out · spectating" : modeStatus(state, touchMode);
@@ -1753,7 +1873,24 @@ export async function mountCryptball() {
     const rosterSize = snow ? 0 : state.players.length;
     while(rosterCards.length>rosterSize) rosterCards.pop()!.remove();
     while(rosterCards.length<rosterSize) { const card=document.createElement("span");roster.append(card);rosterCards.push(card); }
-    rosterCards.forEach((card,i)=>{const p=state.players[i]!;const d=state.dodge?.athletes[p.id],a=state.guardian?.athletes[p.id];card.textContent=`${p.id===state.controlledId?"YOU":state.guardian?"ALLY "+(i+1):`P${i+1} ${online?.spectator ? TEAMS[state.teamIds[p.team]].name.toUpperCase() : p.team===mine?.team?"ALLY":"RIVAL"}`} ${d?d.lives?"◆".repeat(d.lives)+"◇".repeat(3-d.lives):"✕ OUT":a?a.status==="active"?"♥".repeat(a.hp)+"♡".repeat(5-a.hp):a.status==="down"?`DOWN ${Math.floor(a.reviveTicks/90*100)}%`:"✕ OUT":""}`;card.dataset.player=p.id;});
+    rosterCards.forEach((card, i) => {
+      const p = state.players[i]!;
+      const dodge = state.dodge?.athletes[p.id];
+      const guardian = state.guardian?.athletes[p.id];
+      const club = TEAMS[state.teamIds[p.team]];
+      const label = p.id === state.controlledId ? "YOU" : state.guardian ? `ALLY ${i + 1}`
+        : winterTeams ? online?.lobby?.seats.find(seat => seat.playerId === p.id)?.name ?? `P${i + 1}`
+        : `P${i + 1} ${online?.spectator ? club.name.toUpperCase() : p.team === mine?.team ? "ALLY" : "RIVAL"}`;
+      const status = dodge
+        ? dodge.lives ? "◆".repeat(dodge.lives) + "◇".repeat(3 - dodge.lives) : "✕ OUT"
+        : guardian?.status === "active" ? "♥".repeat(guardian.hp) + "♡".repeat(5 - guardian.hp)
+        : guardian?.status === "down" ? `DOWN ${Math.floor(guardian.reviveTicks / 90 * 100)}%` : guardian ? "✕ OUT" : "";
+      writeText(card, `${label} ${status}`);
+      card.dataset.player = p.id;
+      card.style.borderColor = winterTeams ? club.color : "";
+      if (winterTeams) card.setAttribute("aria-label", `${label}, ${club.name}, ${dodge?.lives ?? 0} lives`);
+      else card.removeAttribute("aria-label");
+    });
 
     if(state.dodge){game.dataset.controlledCatch=state.dodge.athletes[state.controlledId]?.catchKind??"none";game.dataset.controlledCatchStart=String(state.dodge.athletes[state.controlledId]?.catchStart??-1); }
     game.dataset.tick = String(state.tick);
@@ -1763,7 +1900,7 @@ export async function mountCryptball() {
     const evasion = snowMine && controlled && snowballDodgePhase(controlled);
     game.dataset.controlledAction = snowMine
       ? evasion === "recover" ? "dodge-recover" : evasion ? "dodge" : snowMine.ducking ? "duck" : snowMine.phase
-      : state.dodge?.athletes[state.controlledId]?.ducking ? "duck" : skater?.downTicks ? "knockdown" : skater?.check ? "check" : controlled?.slideTicks ? "slide" : controlled?.slideRecovery ? "slide-recover" : controlled?.action?.kind ?? "idle";
+      : skater?.downTicks ? "knockdown" : skater?.check ? "check" : controlled?.slideTicks ? "slide" : controlled?.slideRecovery ? "slide-recover" : controlled?.action?.kind ?? "idle";
     game.dataset.passes = String(state.stats.passes);
     game.dataset.controlledId = state.controlledId;
     game.dataset.charging = String(!!controlled?.charging);
@@ -1819,9 +1956,10 @@ export async function mountCryptball() {
                 : `${TEAMS[state.teamIds[state.volley.lastContactTeam === 1 ? 1 : 0]].name.toUpperCase()} · ${state.volley.teamContacts} / 3 CONTACTS · ${touchMode ? "TAP SETS / LOW BALL DIGS · FLICK DIGS" : "K SETS · SHIFT DIGS"}`
               : " ",
     );
-    if (newMode) writeText(prompt, snow ? "" : modeStatus(state, touchMode));
+    if (newMode) writeText(prompt, snow ? "" : online?.spectator && winterTeams ? "WATCHING" : modeStatus(state, touchMode));
     if(state.guardian){game.dataset.guardianHp=String(state.guardian.hp);game.dataset.guardianSeed=String(state.guardian.descriptor.seed);game.dataset.guardianStatus=state.players.map(p=>state.guardian!.athletes[p.id].status).join(",");}
     if (snow) game.dataset.snowballHealth = snow.activeIds.map(id => snow.athletes[id].health).join(",");
+    else delete game.dataset.snowballHealth;
     if(state.dodge){game.dataset.dodgeLives=state.players.map(p=>state.dodge!.athletes[p.id].lives).join(",");game.dataset.dodgeBall=state.dodge.ball.state;game.dataset.dodgeHolder=state.dodge.ball.holderId??"";}
     drawTouchCues();
   }
@@ -1841,7 +1979,8 @@ export async function mountCryptball() {
     }
     if (screen !== "play") return;
     const gesture = touch.consume(performance.now());
-    const controller = sportId === "snowball" ? pad.sample() : undefined;
+    const winterTeams = sportId === "snowball-teams";
+    const controller = isSnowballSport(sportId) ? pad.sample() : undefined;
     if (controller?.cancel) online?.releaseInput();
     const dx =
         Number(keys.has("KeyD") || keys.has("ArrowRight")) -
@@ -1878,7 +2017,7 @@ export async function mountCryptball() {
       ...secondaryAction?.held,
       ...(controller?.cancel && { cancel: true }),
       ...(controller?.dash && { dash: true }),
-      ...(controller?.pack && { pack: true }),
+      ...(controller?.pack && (winterTeams ? { pass: true } : { pack: true })),
       ...(controller?.strikePressed && { strikePressed: true }),
       ...(controller?.strikeReleased && { strikeReleased: true }),
       ...(sportId === "snowball" && { duckHeld: keys.has("KeyC") || duckPointer !== undefined || !!controller?.duckHeld }),
@@ -1889,7 +2028,7 @@ export async function mountCryptball() {
       strikeHeld: keys.has("KeyJ") || controller?.strikeHeld || pointerHeld || gesture.strikeHeld,
       passHeld,
       slide:
-        gesture.edges.slide || !!edges.slide || secondaryAction?.held.slide || (COURT_ACTIONS[sportId].level && (keys.has("KeyI") || keys.has("ShiftLeft") || keys.has("ShiftRight"))),
+        gesture.edges.slide || !!edges.slide || (winterTeams && !!controller?.slide) || secondaryAction?.held.slide || (COURT_ACTIONS[sportId].level && (keys.has("KeyI") || keys.has("ShiftLeft") || keys.has("ShiftRight"))),
     });
     game.dataset.passHeld = String(passHeld);
     edges = {};
@@ -1911,7 +2050,7 @@ export async function mountCryptball() {
           ? "K sets the ball high. Q switches control. Stay on your side of the net."
           : sportId === "cryptcheck"
             ? "K passes. Shift / I pokes; right-click passes with the puck or pokes without it; E body-checks; Space / L dashes. Move opposite your glide to brake."
-            : "K passes toward your teammate. Q switches control.";
+            : winterTeams ? "K passes toward your teammate. Shift dives." : "K passes toward your teammate. Q switches control.";
     if (events.some((e) => e.type === "pass"))
       practicePrompt = sportId === "cryptcheck"
         ? "Space / L commits a skate burst. Release movement to coast; move opposite to brake. Escape opens the menu."
@@ -1947,7 +2086,7 @@ export async function mountCryptball() {
           s.guardian ? "Retry Guardian" : shuffle ? "Next activity" : "Rematch",
           () => {
             if (shuffle) {
-              const modes: SportId[] = SPORT_IDS.filter(
+              const modes: SportId[] = menuSportIds.filter(
                 (id) => id !== "crypt-guardian" && id !== "snowball",
               );
               sportId = modes[(modes.indexOf(sportId) + 1) % modes.length]!;
@@ -2052,7 +2191,7 @@ export async function mountCryptball() {
       if (e.code === "KeyJ") edges.strikePressed = true;
       if (sportId !== "snowball" && e.code === "KeyK") edges.pass = true;
       if (e.code === "Space" || e.code === "KeyL") edges.dash = true;
-      if (sportId !== "snowball" && e.code === "KeyQ") edges.switch = true;
+      if (e.code === "KeyQ" && !isSnowballSport(sportId)) edges.switch = true;
 
       if (sportId === "cryptcheck" && e.code === "KeyE") edges.check = true;
       if (sportId === "snowball" && e.code === "KeyE") edges.pack = true;
@@ -2266,7 +2405,10 @@ export async function mountCryptball() {
       if (playerName && membership) { restoringGroupCourt = true; void enterFriends(group); } else friends(group);
     }
     const invite = new URL(location.href).searchParams.get("room");
-    if (!group && invite) joinOnline("join", invite);
+    if (!group && invite) {
+      if (isSportId(requestedSport)) sportId = requestedSport;
+      joinOnline("join", invite);
+    }
   } catch (error) {
     notice.textContent = String(error);
     menu("The gates are stuck", "A required asset failed to load.", [

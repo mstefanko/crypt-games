@@ -4,16 +4,50 @@ import { SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNO
 
 export type Point = { x: number; y: number };
 
+type Blocker = typeof SNOW_BLOCKERS[number];
+
+function nearSweep(start: Point, motion: Point, radius: number, rect: Blocker["rect"]) {
+  const endX = start.x + motion.x, endY = start.y + motion.y;
+  return Math.max(start.x, endX) + radius >= rect.x &&
+    Math.min(start.x, endX) - radius <= rect.x + rect.width &&
+    Math.max(start.y, endY) + radius >= rect.y &&
+    Math.min(start.y, endY) - radius <= rect.y + rect.height;
+}
+
+function crossesPaddedBox(start: Point, motion: Point, radius: number, rect: Blocker["rect"]) {
+  // Truncating a long sweep into substeps can move its path by less than one
+  // fixed-point unit per axis. Include that margin before rejecting a blocker.
+  const padding = radius + 1;
+  if (!nearSweep(start, motion, padding, rect)) return false;
+  let enter = 0, leave = 1;
+  if (motion.x) {
+    const a = (rect.x - padding - start.x) / motion.x;
+    const b = (rect.x + rect.width + padding - start.x) / motion.x;
+    enter = Math.max(enter, Math.min(a, b));
+    leave = Math.min(leave, Math.max(a, b));
+  }
+  if (motion.y) {
+    const a = (rect.y - padding - start.y) / motion.y;
+    const b = (rect.y + rect.height + padding - start.y) / motion.y;
+    enter = Math.max(enter, Math.min(a, b));
+    leave = Math.min(leave, Math.max(a, b));
+  }
+  return enter <= leave;
+}
+
 export function coverContact(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS) {
   const segments = Math.max(1, Math.ceil(length(motion.x, motion.y) / (CIRCLE_LIMITS.displacement - 2)));
   if (segments > 1) {
+    const blockers = SNOW_BLOCKERS.filter(({ height: top, rect }) =>
+      height <= top && crossesPaddedBox(start, motion, radius, rect));
+    if (!blockers.length) return null;
     let previous = start;
     for (let i = 1; i <= segments; i++) {
       const next = {
         x: start.x + Math.trunc(motion.x * i / segments),
         y: start.y + Math.trunc(motion.y * i / segments),
       };
-      const contact = sweepCover(previous, { x: next.x - previous.x, y: next.y - previous.y }, height, radius);
+      const contact = sweepCover(previous, { x: next.x - previous.x, y: next.y - previous.y }, height, radius, blockers);
       if (contact) return { id: contact.id, time: ((i - 1) * 65536 + contact.time) / segments };
       previous = next;
     }
@@ -22,10 +56,10 @@ export function coverContact(start: Point, motion: Point, height: number, radius
   return sweepCover(start, motion, height, radius);
 }
 
-function sweepCover(start: Point, motion: Point, height: number, radius: number) {
+function sweepCover(start: Point, motion: Point, height: number, radius: number, blockers = SNOW_BLOCKERS) {
   let first: { id: string; time: number } | null = null;
-  for (const blocker of SNOW_BLOCKERS) {
-    if (height > blocker.height) continue;
+  for (const blocker of blockers) {
+    if (height > blocker.height || !nearSweep(start, motion, radius, blocker.rect)) continue;
     const time = circleSweepRect({ ...start, radius }, motion, blocker.rect);
     if (time !== null && (!first || time < first.time)) first = { id: blocker.id, time };
   }

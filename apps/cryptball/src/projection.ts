@@ -1,3 +1,4 @@
+import { isSnowballSport } from "../sim/sports-spec";
 import { COURT } from "../sim/spec";
 import type { SportId } from "./contract";
 import { SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
@@ -18,8 +19,9 @@ export const VIEW = {
   nearRight: 596,
 } as const;
 export function projectCourt(u: number, v: number, sport?: SportId) {
-  const halfLength = sport === "snowball" ? SNOW_HALF_LENGTH : COURT.halfLength;
-  const halfWidth = sport === "snowball" ? SNOW_HALF_WIDTH : COURT.halfWidth;
+  const winter = sport !== undefined && isSnowballSport(sport);
+  const halfLength = winter ? SNOW_HALF_LENGTH : COURT.halfLength;
+  const halfWidth = winter ? SNOW_HALF_WIDTH : COURT.halfWidth;
   const t = (v + halfWidth) / (2 * halfWidth);
   const left = VIEW.farLeft + t * (VIEW.nearLeft - VIEW.farLeft);
   const right = VIEW.farRight + t * (VIEW.nearRight - VIEW.farRight);
@@ -29,13 +31,14 @@ export function projectCourt(u: number, v: number, sport?: SportId) {
   };
 }
 export function unprojectCourt(x: number, y: number, sport?: SportId) {
-  const halfLength = sport === "snowball" ? SNOW_HALF_LENGTH : COURT.halfLength;
+  const winter = sport !== undefined && isSnowballSport(sport);
+  const halfLength = winter ? SNOW_HALF_LENGTH : COURT.halfLength;
   const t = (y - VIEW.farY) / (VIEW.nearY - VIEW.farY);
   const left = VIEW.farLeft + t * (VIEW.nearLeft - VIEW.farLeft);
   const right = VIEW.farRight + t * (VIEW.nearRight - VIEW.farRight);
   return {
     x: ((x - left) / (right - left)) * 2 * halfLength - halfLength,
-    y: (2 * t - 1) * (sport === "snowball" ? SNOW_HALF_WIDTH : COURT.halfWidth),
+    y: (2 * t - 1) * (winter ? SNOW_HALF_WIDTH : COURT.halfWidth),
   };
 }
 export function screenVectorToWorld(x: number, y: number, sport?: SportId) {

@@ -53,7 +53,6 @@ import { FrameInterpolation } from "../src/online/frame-interpolation";
 import { MatchAuthority } from "../../cryptball-server/src/model";
 import { encodeSnapshot, PROTOCOL, REMATCH_EXPIRED } from "../protocol";
 import { createCryptballSession, SPORT_IDS } from "../sim/session";
-import { TEAM_IDS } from "../sim/team-identities";
 let now = 0;
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
@@ -297,18 +296,18 @@ it("keeps the newest Snowball appearance through rapid lobby echoes and reconcil
   const deliverLobby = () => fake.messages.get("lobby")!(authority.lobby());
   deliverLobby();
 
-  const first = { color: "bats", skin: "cowboy" } as const;
-  const second = { color: "hornets", skin: "pilot" } as const;
-  const latest = { color: "rams", skin: "knight" } as const;
+  const first = { skin: "cowboy" } as const;
+  const second = { skin: "pilot" } as const;
+  const latest = { skin: "knight" } as const;
   for (const choice of [first, second, latest]) client.selectAppearance(choice);
   deliverLobby();
   expect(client.pendingAppearance).toEqual(latest);
-  for (const {color, skin} of [first, second]) {
-    authority.selectAvatar("p0", color, skin);
+  for (const { skin } of [first, second]) {
+    authority.selectAvatar("p0", skin);
     deliverLobby();
     expect(client.pendingAppearance).toEqual(latest);
   }
-  authority.selectAvatar("p0", latest.color, latest.skin);
+  authority.selectAvatar("p0", latest.skin);
   deliverLobby();
   expect(client.pendingAppearance).toBeUndefined();
 
@@ -319,20 +318,20 @@ it("keeps the newest Snowball appearance through rapid lobby echoes and reconcil
   expect(onLobby).toHaveBeenLastCalledWith(authority.lobby());
 });
 
-it.each(["snowball", "cryptball"] as const)("applies a room-only preference after discovering %s", async (sportId) => {
+it.each(["snowball", "snowball-teams", "cryptball"] as const)("applies a room-only preference after discovering %s", async (sportId) => {
   const authority = new MatchAuthority("room", true, sportId);
   authority.join("p0", "Guest");
   const client = createOnlineSession({
     endpoint: "ws://test",
-    discoveredSnowballAppearance: { skin: "keeper", color: "bats" },
+    discoveredSnowballAppearance: { skin: "keeper" },
   });
   await client.connect("join", "room");
   expect(fake.joins.at(-1)?.preferredTeamId).toBeUndefined();
   expect(fake.joins.at(-1)?.skin).toBeUndefined();
   fake.messages.get("lobby")!(authority.lobby());
   const avatarMessages = fake.sent.filter(([type]) => type === "avatar");
-  expect(avatarMessages).toEqual(sportId === "snowball"
-    ? [["avatar", { teamId: "bats", skin: "keeper" }]]
+  expect(avatarMessages).toEqual(sportId !== "cryptball"
+    ? [["avatar", { skin: "keeper" }]]
     : []);
 });
 
@@ -346,13 +345,13 @@ it("retains a resumed Snowball seat's authoritative appearance", async () => {
 
   const resumed = createOnlineSession({
     endpoint: "ws://test",
-    discoveredSnowballAppearance: { skin: "knight", color: "rams" },
+    discoveredSnowballAppearance: { skin: "knight" },
   });
   await resumed.connect("join", "room");
   fake.messages.get("lobby")!(authority.lobby());
   expect(fake.reconnects).toEqual(["room:secret"]);
   expect(fake.sent.some(([type]) => type === "avatar")).toBe(false);
-  expect(resumed.lobby?.seats[0]).toMatchObject({ skin: "keeper", avatarColor: "bats" });
+  expect(resumed.lobby?.seats[0]).toMatchObject({ skin: "keeper", avatarColor: "rams" });
 });
 
 it("replays a pending Snowball duck and clears it on input release", async () => {
@@ -363,8 +362,8 @@ it("replays a pending Snowball duck and clears it on input release", async () =>
   await client.connect("quick");
   expect(fake.joins.at(-1)?.shuffle).toBe(false);
   fake.messages.get("lobby")!(authority.lobby());
-  client.selectAppearance({ color: TEAM_IDS[0], skin: "keeper" });
-  expect(fake.sent.at(-1)).toEqual(["avatar", { teamId: TEAM_IDS[0], skin: "keeper" }]);
+  client.selectAppearance({ skin: "keeper" });
+  expect(fake.sent.at(-1)).toEqual(["avatar", { skin: "keeper" }]);
   authority.ready("p0");
   authority.ready("p1");
   authority.start();
@@ -423,14 +422,13 @@ it.each([{ strikePressed: true, strikeHeld: true }, { pack: true }])("replays Sn
   expect(client.diagnostics.replayedTicks).toBeGreaterThan(0);
 });
 
-it("sends the preferred Snowball palette once a waiting player claims a friends seat", async () => {
+it("adopts the authoritative skin and uniform when a watcher claims a friends seat", async () => {
   const authority = new MatchAuthority("room", true, "snowball", false, true);
-  authority.admit("p0", "Guest", undefined, "watch");
+  authority.admit("p0", "Guest", undefined, "watch", "keeper");
   const client = createOnlineSession({
     endpoint: "ws://test",
     sportId: "snowball",
     autoReady: false,
-    preferredTeamId: TEAM_IDS[0],
   });
   await client.connectReservation({} as Parameters<typeof client.connectReservation>[0]);
   fake.messages.get("lobby")!(authority.lobby());
@@ -438,7 +436,8 @@ it("sends the preferred Snowball palette once a waiting player claims a friends 
   authority.playNext("p0");
   fake.messages.get("lobby")!(authority.lobby());
   fake.messages.get("lobby")!(authority.lobby());
-  expect(fake.sent).toEqual([["avatar", { teamId: TEAM_IDS[0] }]]);
+  expect(fake.sent).toHaveLength(0);
+  expect(client.lobby?.seats[0]).toMatchObject({ skin: "keeper", avatarColor: "rams" });
 });
 
 it("waits for authoritative rally confirmation before displaying a predicted point or serve", async () => {
@@ -1728,4 +1727,24 @@ it.each([true, false])("resolves a dodge timed from the displayed snowball at 10
   expect(dodgeAccepted).toBe(dodge);
   expect(authority.session.observe().snowball!.athletes[defender.id].health).toBe(dodge ? 3 : 2);
   expect(client.observe().snowball!.athletes[defender.id].health).toBe(dodge ? 3 : 2);
+});
+
+it("sends side selections only in a waiting Snowball team room", async () => {
+  const authority = new MatchAuthority("room", true, "snowball-teams");
+  authority.join("p0", "Guest", undefined, "captain");
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball-teams", preferredSide: 0 });
+  await client.connect("quick");
+  expect(fake.joins.at(-1)).toMatchObject({ sportId: "snowball-teams", preferredSide: 0 });
+  const deliverLobby = () => fake.messages.get("lobby")!(authority.lobby());
+  deliverLobby();
+  client.selectSide(1);
+  expect(fake.sent.at(-1)).toEqual(["side", { side: 1 }]);
+  authority.selectSide("p0", 1);
+  deliverLobby();
+  expect(client.lobby?.seats[0]).toMatchObject({ team: 1, skin: "captain", avatarColor: "foxes" });
+  authority.phase = "countdown";
+  deliverLobby();
+  const before = fake.sent.length;
+  client.selectSide(0);
+  expect(fake.sent).toHaveLength(before);
 });

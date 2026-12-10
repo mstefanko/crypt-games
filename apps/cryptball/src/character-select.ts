@@ -1,5 +1,5 @@
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
-import { isTeamId, TEAM_IDS, TEAMS, type TeamId } from "../sim/team-identities";
+import { SNOWBALL_UNIFORMS, type SnowballColor } from "../sim/snowball-colors";
 
 const characterNames = {
   knight: "Crypt Knight",
@@ -12,26 +12,17 @@ const characterNames = {
   captain: "Pirate Captain",
 } satisfies Record<SnowballSkin, string>;
 
-const colorNames = {
-  rams: "Teal",
-  foxes: "Ember",
-  owls: "Blue",
-  gators: "Green",
-  bats: "Violet",
-  hornets: "Gold",
-} satisfies Record<TeamId, string>;
-
 type CharacterSelectOptions = {
   skin: SnowballSkin;
-  color: TeamId;
+  color: SnowballColor;
+  uniformLabel?: string;
   onSkin: (skin: SnowballSkin) => boolean | void;
-  onColor: (color: TeamId) => boolean | void;
   announce: (message: string) => void;
 };
 
 let nextCaption = 0;
 
-export function characterSelect({ skin, color, onSkin, onColor, announce }: CharacterSelectOptions): HTMLElement {
+export function characterSelect({ skin, color, uniformLabel, onSkin, announce }: CharacterSelectOptions): HTMLElement {
   const card = document.createElement("div");
   card.className = "snow-character-select";
   card.setAttribute("role", "group");
@@ -53,24 +44,19 @@ export function characterSelect({ skin, color, onSkin, onColor, announce }: Char
   position.className = "snow-character-position";
   caption.append(name, position);
 
-  const label = document.createElement("label");
+  const label = document.createElement("span");
   label.className = "snow-uniform";
-  label.textContent = "Uniform color";
-  const palette = document.createElement("select");
-  palette.dataset.focusKey = "snow-uniform-color";
-  for (const id of TEAM_IDS) palette.append(new Option(colorNames[id], id));
-  palette.value = color;
-  label.append(palette);
 
   const count = SNOWBALL_SKINS.length;
   let index = SNOWBALL_SKINS.indexOf(skin);
   function render() {
     card.dataset.skin = skin;
     card.dataset.color = color;
-    portrait.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${TEAMS[color].assetPrefix}.png`;
+    portrait.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${SNOWBALL_UNIFORMS[color].assetPrefix}.png`;
     name.textContent = characterNames[skin];
     position.textContent = `${index + 1} of ${count}`;
-    label.style.setProperty("--snow-uniform-color", TEAMS[color].color);
+    label.textContent = uniformLabel ?? `${SNOWBALL_UNIFORMS[color].name} uniform`;
+    label.style.setProperty("--snow-uniform-color", SNOWBALL_UNIFORMS[color].color);
   }
   function step(offset: number) {
     const nextIndex = (index + offset + count) % count;
@@ -100,16 +86,6 @@ export function characterSelect({ skin, color, onSkin, onColor, announce }: Char
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     step(event.key === "ArrowLeft" ? -1 : 1);
-  });
-  palette.addEventListener("change", () => {
-    if (!isTeamId(palette.value) || palette.value === color) return;
-    if (onColor(palette.value) === false) {
-      palette.value = color;
-      return;
-    }
-    color = palette.value;
-    render();
-    announce(`${colorNames[color]} uniform.`);
   });
   card.append(stage, caption, label);
   render();
