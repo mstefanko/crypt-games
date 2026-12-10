@@ -323,10 +323,10 @@ test("a failed court connection keeps the original seat, then a successful switc
   }
 });
 
-test("Snowball friends keep custom appearance in their waiting seat and give watchers no editor", async ({ browser }) => {
+test("Snowball friends keep their appearance and get independent player and spectator cameras", async ({ browser }) => {
   const host = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });
-  const guest = await browser.newPage();
-  const viewer = await browser.newPage();
+  const guest = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const editor = (page: Page) => page.getByRole("group", { name: "Character selection" });
   const snowball = (page: Page) => page.locator("#overlay .friends-sport").filter({
     has: page.getByRole("heading", { name: "Snowball Fight", exact: true }),
@@ -360,6 +360,22 @@ test("Snowball friends keep custom appearance in their waiting seat and give wat
     await expect(viewer.locator("#game")).toHaveAttribute("data-spectator", "true");
     await expect(editor(viewer)).toHaveCount(0);
     await expect(editor(host)).toContainText("Lantern Keeper");
+
+    for (const player of [host, guest])
+      await player.getByRole("button", { name: "Ready", exact: true }).click();
+    await host.getByRole("button", { name: "Start match", exact: true }).click();
+    for (const page of [host, guest, viewer]) {
+      await expect(page.locator("#game")).toHaveAttribute("data-sport", "snowball");
+      await expect(page.locator("canvas")).toHaveAttribute("data-rendered-players", "2", { timeout: 20000 });
+    }
+    await expect(host.locator("canvas")).toHaveAttribute("data-camera-mode", "overview");
+    await expect(guest.locator("canvas")).toHaveAttribute("data-camera-mode", "follow");
+    await expect(viewer.locator("canvas")).toHaveAttribute("data-camera-mode", "overview");
+    await expect(viewer.locator("#touch-cues")).toBeHidden();
+    await guest.getByRole("button", { name: "Pause game" }).click();
+    await expect(guest.locator("canvas")).toHaveAttribute("data-camera-mode", "overview");
+    await guest.getByRole("button", { name: "Return to play", exact: true }).click();
+    await expect(guest.locator("canvas")).toHaveAttribute("data-camera-mode", "follow");
   } finally {
     await Promise.all([host, guest, viewer].map(page => page.close()));
   }

@@ -1,40 +1,115 @@
 import { describe, expect, it } from "vitest";
-import { cryptballFrame, SPORT_FRAME_HEIGHT, SPORT_FRAME_TOP } from "../src/viewport";
-import { VIEW, projectCourt } from "../src/projection";
-import { COURT } from "../sim/spec";
-import { SPORT_IDS } from "../src/session";
+import { cryptballViewport, followCryptballOrigin } from "../src/viewport";
+import { projectCourt, unprojectCourt } from "../src/projection";
+import { createCryptballSession, SPORT_IDS } from "../src/session";
+import type { CommandFrame } from "../src/contract";
 
-describe("fixed landscape presentation", () => {
-  it("retains the complete tactical view on tablets and in menus", () => {
-    for (const sport of SPORT_IDS) {
-      expect(cryptballFrame(1024, 768, sport, true)).toEqual({width:640, y:0, height:400});
-      expect(cryptballFrame(844, 390, sport, false)).toEqual({width:640, y:0, height:400});
-    }
-  });
-  it("keeps the far-side athlete body below the 40px touch scoreboard", () => {
-    for (const sport of ["cryptball", "cryptkick", "cryptcheck"] as const) {
-      const frame = cryptballFrame(844, 390, sport, true);
-      const scale = Math.min(844 / frame.width, 390 / frame.height);
-      // The largest grounded athlete frame extends 52px above its foot, with
-      // up to 7px celebration lift. Online labels are separately
-      // clamped below the measured scoreboard in game coordinates.
-      expect((VIEW.farY - 52 - 7 - frame.y) * scale).toBeGreaterThan(40);
-    }
-  });
-  it("keeps the near floor, actor clearance, and every previously visible lob pixel", () => {
-    for (const sport of SPORT_IDS) {
-      const frame = cryptballFrame(844, 390, sport, true);
-      expect(frame.width).toBe(VIEW.width);
-      expect(frame.height).toBe(SPORT_FRAME_HEIGHT[sport] - SPORT_FRAME_TOP[sport]);
-      for (const y of [-COURT.halfWidth, 0, COURT.halfWidth]) {
-        const floor = projectCourt(0, y);
-        expect(floor.y + 24).toBeLessThan(frame.y + frame.height);
-        // The crop starts at y=0: high sets/clearances keep their original headroom.
-        for (const height of [0, 20, 60, 100, 160, 240]) {
-          const ballY = floor.y - height;
-          if (SPORT_FRAME_TOP[sport] === 0 && ballY >= 0 && ballY <= VIEW.height) expect(ballY).toBeLessThan(frame.y + frame.height);
-        }
+describe("match viewport", () => {
+  it("shows every sport's full tactical frame in overview", () => {
+    const sizes = [[390, 844], [844, 390], [1024, 768], [1920, 1080], [3440, 1440], [3840, 2160]];
+    for (const [width, height] of sizes) {
+      for (const sport of SPORT_IDS) {
+        const layout = cryptballViewport(width, height, sport, false);
+        expect(layout.mode).toBe("overview");
+        expect(layout.css).toEqual({ width, height });
+        expect(layout.overview.x).toBeLessThanOrEqual(layout.arena.x + 1e-8);
+        expect(layout.overview.y).toBeLessThanOrEqual(layout.arena.y + 1e-8);
+        expect(layout.overview.x + layout.size.width).toBeGreaterThanOrEqual(layout.arena.width - 1e-8);
+        expect(layout.overview.y + layout.size.height).toBeGreaterThanOrEqual(layout.arena.y + layout.arena.height - 1e-8);
       }
     }
+  });
+
+  it("uses the readable follow scale only when the tactical frame would be smaller", () => {
+    const portrait = cryptballViewport(390, 844, "snowball", true);
+    expect(portrait.scale).toBe(1.16);
+    expect(portrait.mode).toBe("follow");
+    expect(cryptballViewport(844, 390, "snowball", true).mode).toBe("overview");
+    expect(cryptballViewport(3840, 2160, "snowball", true).mode).toBe("overview");
+    expect(cryptballViewport(844, 390, "snowball", true, { left: 47, right: 47, top: 0, bottom: 21 }).mode).toBe("overview");
+    const nearFit = cryptballViewport(752, 390, "snowball", true, { left: 10, right: 1, top: 4, bottom: 0 });
+    expect(nearFit.mode).toBe("overview");
+    expect(nearFit.limits.x.min).toBe(nearFit.limits.x.max);
+    expect(nearFit.limits.y.min).toBe(nearFit.limits.y.max);
+  });
+
+  it("follows only outside the dead zone and clamps axes independently", () => {
+    const layout = cryptballViewport(390, 844, "snowball", true);
+    const first = followCryptballOrigin(layout, { x: 320, y: 212 });
+    expect(followCryptballOrigin(layout, { x: 325, y: 220 }, first)).toEqual(first);
+    const right = followCryptballOrigin(layout, { x: 640, y: 300 }, first);
+    expect(right.x).toBe(layout.limits.x.max);
+    const left = followCryptballOrigin(layout, { x: 0, y: 132 }, right);
+    expect(left.x).toBe(layout.limits.x.min);
+    expect(left.y).toBe(right.y);
+    expect(left.y).toBe(layout.overview.y);
+  });
+
+  it("advances by single backing pixels on a steady pan, including the clamps", () => {
+    const layout = cryptballViewport(390, 844, "snowball", true);
+    let camera = followCryptballOrigin(layout, { x: 0, y: 200 });
+    for (let x = 0; x < 640; x += 0.9) {
+      const next = followCryptballOrigin(layout, { x, y: 200 }, camera);
+      expect(next.x - camera.x).toBeLessThanOrEqual(1);
+      expect(Number.isInteger(next.x * layout.backingScale)).toBe(true);
+      camera = next;
+    }
+  });
+
+  it("leaves the far athlete and their celebration below the landscape score", () => {
+    for (const [width, height] of [[844, 390], [1920, 1080], [3440, 1440]]) {
+      for (const sport of ["cryptball", "cryptkick", "cryptcheck"] as const) {
+        const layout = cryptballViewport(width, height, sport, false);
+        const top = (132 - 52 - 7 - layout.overview.y) * layout.scale;
+        expect(top).toBeGreaterThan(50);
+      }
+    }
+  });
+
+  it("honors asymmetric safe areas, round trips art points, and tolerates transient zero sizes", () => {
+    const layout = cryptballViewport(844, 390, "snowball", false, { left: 55, top: 10, right: 14, bottom: 22 });
+    expect((layout.arena.x - layout.overview.x) * layout.scale).toBeGreaterThanOrEqual(55);
+    expect((layout.arena.y - layout.overview.y) * layout.scale).toBeGreaterThanOrEqual(10 - layout.scale / (2 * layout.backingScale));
+    const source = { x: 74, y: -23 };
+    const art = projectCourt(source.x, source.y, "snowball");
+    const screen = { x: (art.x - layout.overview.x) * layout.scale, y: (art.y - layout.overview.y) * layout.scale };
+    const world = unprojectCourt(screen.x / layout.scale + layout.overview.x, screen.y / layout.scale + layout.overview.y, "snowball");
+    expect(world.x).toBeCloseTo(source.x);
+    expect(world.y).toBeCloseTo(source.y);
+    const zero = cryptballViewport(0, 0, "snowball", false);
+    expect(zero.scale).toBeGreaterThan(0);
+    expect(Number.isFinite(zero.overview.y)).toBe(true);
+  });
+
+
+  it("replays the same Snowball movement and throw commands with either displayed camera", () => {
+    const commands: CommandFrame[] = Array.from({ length: 400 }, (_, tick) => ({
+      moveX: tick >= 185 && tick < 290 ? 1 : tick >= 340 ? -1 : 0,
+      aim: 0,
+      strikePressed: tick === 300,
+      strikeHeld: tick >= 300 && tick < 329,
+      strikeReleased: tick === 329,
+    }));
+    function replay(width: number, height: number) {
+      const session = createCryptballSession({ sportId: "snowball", seed: 37 });
+      const layout = cryptballViewport(width, height, "snowball", true);
+      let origin = layout.overview;
+      const origins = new Set<number>();
+      for (const command of commands) {
+        session.step(command);
+        const state = session.observe();
+        const player = state.players.find(p => p.id === state.controlledId)!;
+        if (layout.mode === "follow") {
+          const foot = projectCourt(player.x / 256, player.y / 256, "snowball");
+          origin = followCryptballOrigin(layout, foot, origins.size ? origin : undefined);
+        }
+        origins.add(origin.x);
+      }
+      return { checkpoint: session.capture(), origins };
+    }
+    const portrait = replay(390, 844), desktop = replay(1920, 1080);
+    expect(portrait.origins.size).toBeGreaterThan(1);
+    expect(desktop.origins.size).toBe(1);
+    expect(portrait.checkpoint).toEqual(desktop.checkpoint);
   });
 });

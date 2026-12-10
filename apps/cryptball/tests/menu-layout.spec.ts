@@ -39,7 +39,7 @@ async function expectActivities(page: Page) {
   await expect(nameplates).toHaveCount(8);
   await expect(nameplates).toHaveText([
     "CryptballArena ball", "CryptkickSoccer", "Rift VolleyVolleyball",
-    "Cryptcheck · HockeyHockey", "Crypt DodgeDodgeball", "Snowball FightWinter yard · Free-for-all", "Crypt GuardianSolo boss battle",
+    "Cryptcheck · HockeyHockey", "Crypt DodgeDodgeball", "Snowball FightWinter yard · Battle Royale or 4v4", "Crypt GuardianSolo boss battle",
     "Crypt ShuffleFive sports · changes after each match",
   ]);
   await expect(page.locator('.title-menu > p')).toHaveCount(0);
@@ -126,7 +126,7 @@ test("activity selection preserves keyboard focus and Guardian solo availability
   await expect(page.getByRole("button", {name:"Play with friends",exact:true})).toHaveCount(0);
 });
 
-test("portrait setup returns to fitted court and pause resumes play", async ({ page }) => {
+test("portrait setup enters the full viewport and pause resumes play", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/games/cryptball/");
   await expectFittedMenu(page);
@@ -137,13 +137,37 @@ test("portrait setup returns to fitted court and pause resumes play", async ({ p
     return page.locator("#overlay").isHidden();
   }, { timeout: 30000 }).toBe(true);
   await expect(page.getByRole("button", { name: "Pause game", exact: true })).toBeVisible();
-  const court = (await page.locator("canvas").boundingBox())!;
-  expect(court.width / court.height).toBeCloseTo(1.6, 1);
-  expect(court.x).toBeGreaterThanOrEqual(0);
-  expect(court.x + court.width).toBeLessThanOrEqual(391);
+  const stage = page.locator("#stage");
+  expect(await stage.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "Always show the whole Snowball FFA yard" })).toBeVisible();
+  expect(await stage.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator("#overlay")).toBeHidden();
   await expect(page.getByRole("button", { name: "Pause game", exact: true })).toBeVisible();
+});
+
+test("the whole-yard Snowball preference applies in a match and survives reload", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/games/cryptball/?sport=snowball");
+  await page.getByRole("button", { name: "Practice", exact: true }).click();
+  await page.getByRole("button", { name: "Begin", exact: true }).click();
+  const canvas = page.locator("canvas");
+  await expect.poll(async () => {
+    const resume = page.getByRole("button", { name: "Resume", exact: true });
+    if (await resume.isVisible()) await resume.click();
+    return page.locator("#overlay").isHidden();
+  }, { timeout: 30000 }).toBe(true);
+  await expect(canvas).toHaveAttribute("data-camera-mode", "follow");
+  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const preference = page.getByRole("checkbox", { name: "Always show the whole Snowball FFA yard" });
+  await preference.check();
+  await expect(canvas).toHaveAttribute("data-camera-mode", "overview");
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(preference).toBeChecked();
 });

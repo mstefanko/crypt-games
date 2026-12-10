@@ -1250,3 +1250,132 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   .victory-details, .victory-next { gap: 8px; padding: 6px 9px 8px; }
   .victory-live-kind, .victory-live-state { font-size: 11px; }
 }
+
+/* Match chrome overlays the visible viewport. Uncovered canvas stays reachable. */
+#game[data-surface="match"] {
+  position: fixed;
+  min-height: 0;
+  overflow: hidden;
+  box-shadow: none;
+  --play-top: max(6px, env(safe-area-inset-top));
+  --play-right: max(8px, env(safe-area-inset-right));
+  --play-bottom: max(8px, env(safe-area-inset-bottom));
+  --play-left: max(8px, env(safe-area-inset-left));
+}
+#game[data-surface="menu"] #stage canvas { align-self: start; }
+#game[data-surface="match"] #stage { display: block; }
+#game[data-surface="match"] #hud {
+  inset: var(--play-top) auto auto 50%;
+  translate: -50% 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  width: min(370px, calc(100% - 2 * max(var(--play-left), var(--play-right))));
+  min-height: 44px;
+  height: auto;
+  column-gap: clamp(4px, 2vw, 16px);
+  padding: 3px clamp(6px, 2vw, 14px);
+  border: 1px solid #877b62;
+  border-radius: 6px;
+  background: #17212df5;
+  font-size: clamp(10px, 2vw, 14px);
+  text-align: center;
+  z-index: 1;
+}
+#game[data-surface="match"] :is(#ivory, #ember) {
+  background-size: 18px 18px;
+  overflow-wrap: anywhere;
+}
+#game[data-surface="match"] #ivory { padding-left: 23px; }
+#game[data-surface="match"] #ember { padding-right: 23px; justify-content: end; }
+#game[data-surface="match"][data-sport="snowball"] :is(#ivory, #ember),
+#game[data-surface="match"][data-sport="crypt-guardian"] :is(#ivory, #ember) {
+  padding: 0;
+  justify-content: center;
+}
+#game[data-surface="match"] #hud[hidden] { display: none; }
+#game[data-surface="match"] #match-status {
+  position: absolute;
+  inset: calc(var(--play-top) + var(--score-height, 44px) + 4px) var(--play-right) auto var(--play-left);
+  width: fit-content;
+  max-width: min(600px, calc(100% - var(--play-right) - var(--play-left)));
+  margin-inline: auto;
+  z-index: 3;
+  text-align: center;
+  pointer-events: none;
+}
+#game[data-surface="match"] #match-status > :is(#prompt, #notice) {
+  position: static;
+  margin: 0 auto;
+  padding: 2px 7px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 3px;
+  color: var(--local-team-color, #fff0d3);
+  background: #151b28e8;
+  font-size: clamp(10px, 2vw, 12px);
+  text-shadow: none;
+  overflow-wrap: anywhere;
+}
+#game[data-surface="match"] #match-status > :empty,
+#game[data-surface="match"]:has(#overlay:not([hidden])) #prompt,
+#game[data-surface="match"]:has(#overlay[hidden]) #match-status[data-urgent="true"]:not([data-connection="true"]) #notice {
+  display: none;
+}
+#game[data-surface="match"] #match-status:has(#notice:not(:empty)):is([data-urgent="false"], [data-connection="true"]) #prompt {
+  display: none;
+}
+#game[data-surface="match"] #overlay {
+  inset: calc(var(--play-top) + var(--score-height, 44px) + 4px) var(--play-right) var(--play-bottom) var(--play-left);
+  width: auto;
+  max-width: 780px;
+  margin-inline: auto;
+  z-index: 2;
+}
+#game[data-surface="match"]:has(#hud[hidden]) #overlay { top: var(--play-top); }
+#game[data-surface="match"] #overlay.victory-mode { max-width: 1180px; }
+#game[data-surface="match"]:has(#friends-panel:not([hidden])) :is(#overlay.victory-mode, #overlay.friends-results) {
+  bottom: calc(var(--play-bottom) + 49px);
+}
+#game[data-surface="match"] #mode-hud {
+  inset: auto var(--play-right) calc(var(--play-bottom) + 4px) var(--play-left);
+  max-width: 640px;
+  margin-inline: auto;
+}
+#game[data-surface="match"] #mode-hud[data-mode="snowball-teams"] .mode-roster { position: static; }
+#game[data-surface="match"] #mode-hud[data-mode="snowball"] {
+  width: fit-content;
+  max-width: calc(100% - var(--play-left) - var(--play-right));
+}
+#game[data-surface="match"][data-input="touch"] #mode-hud[data-mode="snowball"] {
+  max-width: calc(100% - 2 * (80px + max(var(--play-left), var(--play-right))));
+}
+#game[data-surface="match"] #special-hud {
+  inset: auto var(--play-right) calc(var(--play-bottom) + 6px) var(--play-left);
+}
+#game[data-surface="match"] #snow-duck {
+  bottom: var(--play-bottom);
+  right: var(--play-right);
+}
+#game[data-surface="match"][data-left-handed="true"] #snow-duck {
+  left: var(--play-left);
+  right: auto;
+}
+#game[data-surface="match"] #friends-panel { right: var(--play-right); }
+#game[data-surface="match"][data-menu="play"] #friends-panel {
+  top: calc(var(--play-top) + var(--score-height, 44px) + 28px);
+}
+#slide-status {
+  position: absolute;
+  right: var(--play-right);
+  bottom: var(--play-bottom);
+  padding: 3px 7px;
+  border-radius: 3px;
+  background: #151b28e8;
+  font-size: clamp(11px, 1.4vw, 14px);
+  font-weight: bold;
+  pointer-events: none;
+}
+
+.pause-roster { max-width: 100%; font-size: 13px; }
+.pause-roster summary { cursor: pointer; }
+.pause-roster ul { text-align: left; overflow-wrap: anywhere; }

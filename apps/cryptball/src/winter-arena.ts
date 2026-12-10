@@ -1,6 +1,8 @@
 import { Container, Graphics, Sprite, Texture, type AtlasFrame, type AtlasLoader } from "@onepage/game-runtime/pixi";
 import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
 import { VIEW, projectCourt, unprojectCourt } from "./projection";
+import { TilingSprite } from "pixi.js";
+import type { ViewportRect } from "./viewport";
 
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
 export const WINTER_SIDE_COLORS = [0x175875, 0x932f49] as const;
@@ -33,6 +35,10 @@ export function winterImpactDepth(x: number, y: number, coverId?: string) {
 export class WinterArena {
   readonly backdrop = new Container();
   readonly weather = new Container();
+  private readonly sky = new Graphics();
+  private readonly snow: TilingSprite;
+  private readonly hills: TilingSprite;
+  private scenery = { x: 0, y: 0, width: 0, height: 0 };
   private readonly flakes = Array.from({ length: SNOWFLAKE_COUNT }, (_, index) => {
     const near = index % 5 === 0;
     const flake = new Sprite(Texture.WHITE);
@@ -58,20 +64,11 @@ export class WinterArena {
   private snowSplats: Sprite[] = [];
 
   constructor(private atlas: AtlasLoader, actors: Container) {
-    this.positionFlakes();
-    const sky = new Graphics();
-    const sunset = [0xa984d8, 0xc586c9, 0xee8f9d, 0xf6a48c];
-    for (let y = 0; y < 116; y++) {
-      const t = y / 116 * (sunset.length - 1);
-      const a = sunset[Math.floor(t)], b = sunset[Math.ceil(t)], blend = t % 1;
-      const color = [16, 8, 0].reduce((rgb, shift) =>
-        rgb | (Math.round(((a >> shift) & 255) * (1 - blend) + ((b >> shift) & 255) * blend) << shift), 0);
-      sky.rect(0, y, VIEW.width, 1).fill(color);
-    }
-    this.backdrop.addChild(sky);
-    for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++)
-      this.add(this.backdrop, "ground", 80 + 160 * col, 189 + row * 80);
-    this.add(this.backdrop, "hills", 320, 122).scale.set(VIEW.width / 480, .84);
+    this.snow = new TilingSprite({ texture: atlas.texture("winter.ground") });
+    this.hills = new TilingSprite({ texture: atlas.texture("winter.hills") });
+    this.hills.tileScale.set(VIEW.width / 480, 0.84);
+    this.backdrop.addChild(this.sky, this.snow, this.hills);
+    this.cover({ x: 0, y: 0, width: VIEW.width, height: VIEW.height });
 
     for (const [x, y, size, scale] of [
       [20, 124, 3, 1.24], [61, 115, 2, .78], [79, 114, 1, .56],
@@ -172,6 +169,33 @@ export class WinterArena {
       splash.visible = false;
       this.snowSplats.push(splash);
     }
+  }
+
+  cover(view: ViewportRect) {
+    const x = Math.min(0, Math.floor(view.x)), y = Math.min(0, Math.floor(view.y));
+    const width = Math.max(VIEW.width, Math.ceil(view.x + view.width) + 1) - x;
+    const height = Math.max(VIEW.height, Math.ceil(view.y + view.height) + 1) - y;
+    const previous = this.scenery;
+    if (x === previous.x && y === previous.y && width === previous.width && height === previous.height) return;
+    this.scenery = { x, y, width, height };
+    this.sky.clear().rect(x, y, width, -y).fill(0xa984d8);
+    const sunset = [0xa984d8, 0xc586c9, 0xee8f9d, 0xf6a48c];
+    for (let row = 0; row < 116; row++) {
+      const t = row / 116 * (sunset.length - 1);
+      const a = sunset[Math.floor(t)], b = sunset[Math.ceil(t)], blend = t % 1;
+      const color = [16, 8, 0].reduce((rgb, shift) =>
+        rgb | (Math.round(((a >> shift) & 255) * (1 - blend) + ((b >> shift) & 255) * blend) << shift), 0);
+      this.sky.rect(x, row, width, 1).fill(color);
+    }
+    this.snow.position.set(x, 110);
+    this.snow.tilePosition.x = -x;
+    this.snow.width = width;
+    this.snow.height = height + y - 110;
+    this.hills.position.set(x, 122 - 86 * .84);
+    this.hills.tilePosition.x = -x;
+    this.hills.width = width;
+    this.hills.height = 87 * .84;
+    this.positionFlakes();
   }
 
   private coverSprites: { sprite: Sprite; frame: YardFrame }[] = [];
@@ -311,9 +335,10 @@ export class WinterArena {
 
   private positionFlakes() {
     for (const { flake, x, y, drift, fall } of this.flakes) {
+      const area = this.scenery;
       flake.position.set(
-        Math.floor((x + this.snowfallSeconds * drift) % VIEW.width),
-        Math.floor((y + this.snowfallSeconds * fall) % VIEW.height),
+        area.x + Math.floor((x * area.width / VIEW.width + this.snowfallSeconds * drift) % area.width),
+        area.y + Math.floor((y * area.height / VIEW.height + this.snowfallSeconds * fall) % area.height),
       );
     }
   }

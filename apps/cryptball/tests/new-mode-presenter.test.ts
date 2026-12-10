@@ -33,11 +33,11 @@ it('caps decorative snowfall after a long render gap even when the presentation 
   const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
   const positions = () => winter.weather.children.map(({ x, y }) => [x, y]);
   try {
-    presenter.render(observation, [], false, {}, observation.tick, 1, false, true);
+    presenter.render(observation, [], false, {}, observation.tick, 1, true);
     const before = positions();
     clock.mockReturnValue(10_100);
     observation.tick = 90;
-    presenter.render(observation, [], false, {}, observation.tick, 1, false, true);
+    presenter.render(observation, [], false, {}, observation.tick, 1, true);
     const after = positions();
     expect(after).not.toEqual(before);
     for (const [index, [x, y]] of after.entries()) {

@@ -940,6 +940,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         observer !== lobby.seats.some(seat => seat.id === room?.sessionId);
     },
     get suspended() { return suspended; },
+    get hasLocalControl() { return this.hasPlayingCheckpoint && !observer && !suspended && !authorityCovered; },
     releaseInput() {
       scheduler.cancelPendingInput();
       localHeld = {};

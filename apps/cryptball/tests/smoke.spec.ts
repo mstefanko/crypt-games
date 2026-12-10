@@ -82,11 +82,12 @@ test("production court accepts keyboard play and pause/resume", async ({
   if (await page.getByRole("heading", { name: "Time out" }).isVisible())
     await page.keyboard.press("Escape");
   await expect(page.locator("#overlay")).toBeHidden();
-  const canvasBox = (await page.locator("canvas").boundingBox())!;
-  const scaleX = canvasBox.width / 640, scaleY = canvasBox.height / 400;
-  // Isolate the center-left rear flame. No actors, ball or other moving UI enter this crop.
-  const flameClip = { x: canvasBox.x + 250 * scaleX, y: canvasBox.y + 18 * scaleY,
-    width: 34 * scaleX, height: 42 * scaleY };
+  const flameClip = await page.locator("canvas").evaluate(canvas => {
+    const box = canvas.getBoundingClientRect(), scale = Number(canvas.dataset.cameraScale);
+    const x = Number(canvas.dataset.cameraX), y = Number(canvas.dataset.cameraY);
+    return { x: box.x + (250 - x) * scale, y: box.y + (18 - y) * scale,
+      width: 34 * scale, height: 42 * scale };
+  });
   await mkdir(".local-game-tests/cryptball-browser", { recursive: true });
   const fireA = await page.screenshot({ clip: flameClip,
     path: ".local-game-tests/cryptball-browser/fire-a.png" });

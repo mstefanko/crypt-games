@@ -33,7 +33,10 @@ import {
   projectCourt,
 } from "./projection";
 import { CryptballPresenter } from "./presenter";
-import { resizeCryptball, cryptballFrame, fitCryptballScale } from "./viewport";
+import {
+  cryptballViewport, fitCryptballScale, followCryptballOrigin, resizeCryptball, resizeMatchViewport,
+  type CryptballViewport, type ViewportInsets, type ViewportPoint,
+} from "./viewport";
 import { CryptballAudio } from "./audio";
 import type { CommandFrame, CryptballEvent } from "./contract";
 import type { OnlineSession } from "./online/session";
@@ -44,7 +47,9 @@ export async function mountCryptball() {
     root = document.querySelector<HTMLElement>("#stage")!,
     overlay = document.querySelector<HTMLElement>("#overlay")!,
     notice = document.querySelector<HTMLElement>("#notice")!,
-    prompt = document.querySelector<HTMLElement>("#prompt")!;
+    prompt = document.querySelector<HTMLElement>("#prompt")!,
+    scoreboard = document.querySelector<HTMLElement>("#hud")!;
+  const status = document.querySelector<HTMLElement>("#match-status")!;
   const characterAnnouncement = document.createElement("div");
   characterAnnouncement.className = "visually-hidden";
   characterAnnouncement.setAttribute("role", "status");
@@ -107,6 +112,10 @@ export async function mountCryptball() {
     audio = new CryptballAudio((text) => (notice.textContent = text));
   const modeHud = document.createElement("div"); modeHud.id = "mode-hud"; modeHud.hidden = true;
   const modeSummary = document.createElement("div"); modeSummary.setAttribute("role", "status");
+  const slideStatus = document.createElement("div");
+  slideStatus.id = "slide-status";
+  slideStatus.hidden = true;
+  game.append(slideStatus);
   const bossMeter = document.createElement("progress"); bossMeter.max = 300; bossMeter.setAttribute("aria-label", "Guardian health");
   const roster = document.createElement("div"); roster.className = "mode-roster";
   const rosterCards = Array.from({length:4}, () => { const card = document.createElement("span"); roster.append(card); return card; });
@@ -141,6 +150,15 @@ export async function mountCryptball() {
     previousFrameTime = 0,
     frameRate = 60;
   let observation = session.observe();
+  let displayedObservation = observation;
+  let cameraOrigin: ViewportPoint | undefined;
+  let cameraPlayer = "";
+  let cameraEpoch = -1;
+  let cameraSession: OnlineSession | null = null;
+  let viewport: CryptballViewport | undefined;
+  let followEligible = false;
+  let hudGeometry: ReturnType<typeof measureHud> | undefined;
+  let viewportInsets: ViewportInsets = { top: 0, right: 0, bottom: 0, left: 0 };
   const abort = new AbortController(),
     signal = abort.signal;
   const keys = new Set<string>();
@@ -174,7 +192,11 @@ export async function mountCryptball() {
   touchCues.append(moveCue, actionCue, teammateCues); game.append(touchCues);
   let touchFacing: number | undefined;
   const capturedTouches = new Set<number>();
-  const inputMode = (isTouch: boolean) => { touchMode = isTouch; game.dataset.input = isTouch ? "touch" : "pointer"; };
+  const inputMode = (isTouch: boolean) => {
+    if (touchMode !== isTouch) hudGeometry = undefined;
+    touchMode = isTouch;
+    game.dataset.input = isTouch ? "touch" : "pointer";
+  };
   inputMode(touchMode);
   let pendingEvents: CryptballEvent[] = [];
   let edges: CommandFrame = {},
@@ -184,6 +206,7 @@ export async function mountCryptball() {
     pointerAim: { x: number; y: number } | undefined;
   let prefs = {
     leftHanded: false,
+    snowballOverview: false,
     music: 0.7,
     effects: 0.8,
     skin: "knight" as SnowballSkin,
@@ -196,6 +219,7 @@ export async function mountCryptball() {
       localStorage.getItem("cryptball-preferences") ?? "null",
     );
     if (p) {
+      if (typeof p.snowballOverview === "boolean") prefs.snowballOverview = p.snowballOverview;
       if (typeof p.leftHanded === "boolean") prefs.leftHanded = p.leftHanded;
       if (isSnowballSkin(p.skin)) prefs.skin = p.skin;
       if (isTeamId(p.teamId)) prefs.teamId = p.teamId;
@@ -356,7 +380,7 @@ export async function mountCryptball() {
       }
       const interpolateFrame = screen === "play" && !lifecycle.paused;
       if (!interpolateFrame) frameInterpolation.reset();
-      const covered = ["play", "pause", "settings"].includes(screen) ? online?.coveredObservation(time) : null;
+      const covered = matchSurface() ? online?.coveredObservation(time) : null;
       let state = covered?.state ?? (interpolateFrame
         ? frameInterpolation.drawCaptured(observation, time, alpha) : observation);
       const sampleTick = covered?.tick ?? (interpolateFrame ? Math.max(0, observation.tick - 1 + alpha) : observation.tick);
@@ -364,15 +388,18 @@ export async function mountCryptball() {
       if (covered) updateHud(state);
       const renderEvents = covered ? pendingEvents.filter(event => event.tick <= covered.tick) : pendingEvents;
       const weatherActive = !document.hidden && (interpolateFrame || !!covered);
+      prepareCamera(state);
       presenter.render(
         state, renderEvents, prefs.reducedMotion,
         Object.fromEntries((online?.lobby?.seats ?? []).map(seat=>[online?.controllerOwners.find(controller=>controller.id===seat.id)?.playerId ?? seat.playerId,seat.name])),
         covered?.tick ?? online?.presentationTick ?? sampleTick,
         covered ? 1 : online?.ballCorrectionAlpha(prefs.reducedMotion) ?? 1,
-        touchMode, weatherActive,
+        weatherActive,
       );
       pendingEvents = covered ? pendingEvents.filter(event => event.tick > covered.tick) : [];
       stage.render(0);
+      displayedObservation = state;
+      drawTouchCues();
       performanceDiagnostics.submittedRender();
       if (performanceDiagnostics.enabled && time - diagnosticMetadataAt >= 1000) {
         diagnosticMetadataAt = time;
@@ -437,12 +464,13 @@ export async function mountCryptball() {
   ) {
     overlay.className = "";
     game.dataset.menu = ["title", "online-lobby", "online-choice", "friends", "friends-directory", "snow-character-setup", "online-name"].includes(screen) ? "setup" : "other";
-    document.querySelector<HTMLElement>("#hud")!.hidden = !["play", "pause", "results"].includes(screen);
+    scoreboard.hidden = !["play", "pause"].includes(screen);
     if (screen !== "loading") resize();
     overlay.hidden = false;
     duckButton.hidden = true;
     touchCues.hidden = true;
     modeHud.hidden = true;
+    slideStatus.hidden = true;
     if (retainedLineup) {
       for (const child of Array.from(overlay.children)) {
         if (child !== retainedLineup) child.remove();
@@ -1295,6 +1323,7 @@ export async function mountCryptball() {
     duckButton.hidden = true;
     touchCues.hidden = true;
     modeHud.hidden = true;
+    slideStatus.hidden = true;
     resize();
     renderFriendsPanel(true);
     overlay.querySelector<HTMLButtonElement>("[data-result-action=rematch]")?.focus({ preventScroll: true });
@@ -1625,6 +1654,21 @@ export async function mountCryptball() {
         );
     }
   }
+  function addPauseRoster() {
+    if (roster.hidden || !rosterCards.some(card => card.textContent)) return;
+    const details = document.createElement("details");
+    details.className = "pause-roster";
+    const summary = document.createElement("summary");
+    summary.textContent = "Match roster";
+    const list = document.createElement("ul");
+    for (const card of rosterCards) {
+      const entry = document.createElement("li");
+      entry.textContent = card.getAttribute("aria-label") ?? card.textContent;
+      list.append(entry);
+    }
+    details.append(summary, list);
+    overlay.append(details);
+  }
   function showOnlinePause() {
     screen = "pause";
     menu(
@@ -1636,6 +1680,7 @@ export async function mountCryptball() {
         [friendsSession ? "Leave court" : "Leave match", friendsSession ? leaveFriendsCourt : title],
       ],
     );
+    addPauseRoster();
   }
   function guardianPracticeSetup() {
     screen = "practice-setup";
@@ -1681,6 +1726,7 @@ export async function mountCryptball() {
     secondaryHeld = false; secondaryAction = undefined;
     pointerHeld = false;
     pointerAim = undefined;
+    cameraOrigin = undefined;
     screen = "starting";
     startingReady = false;
     warmFrames = 0;
@@ -1723,6 +1769,7 @@ export async function mountCryptball() {
       ["Settings", () => settings("pause")],
       ["Title", title],
     ]);
+    addPauseRoster();
   }
   function resume() {
     requestLandscape();
@@ -1799,7 +1846,17 @@ export async function mountCryptball() {
     const instructions = document.createElement("p");
     guide.addEventListener("toggle", () => { instructions.textContent = controlsText(); }, { signal });
     guide.append(summary, instructions);
-    form.append(handed, sound, guide);
+    const cameraLabel = document.createElement("label");
+    const overview = document.createElement("input");
+    overview.type = "checkbox";
+    overview.checked = prefs.snowballOverview;
+    overview.addEventListener("change", () => {
+      prefs.snowballOverview = overview.checked;
+      save();
+      resize();
+    }, { signal });
+    cameraLabel.append("Always show the whole Snowball FFA yard", overview);
+    form.append(handed, sound, guide, cameraLabel);
     for (const key of ["music", "effects"] as const) {
       const label = document.createElement("label");
       label.textContent = key === "music" ? "Music" : "Effects";
@@ -1843,14 +1900,24 @@ export async function mountCryptball() {
     if (node.textContent !== text) node.textContent = text;
   };
   function updateHud(state = observation) {
-    duckButton.hidden = state.sportId !== "snowball" || !touchMode || screen !== "play" || !!online?.spectator;
+    duckButton.hidden = state.sportId !== "snowball" || !touchMode || screen !== "play" || !!online?.spectator || state.snowball?.athletes[state.controlledId]?.health === 0;
     touchCues.hidden = screen !== "play" || !!online?.spectator;
     game.dataset.sport = state.sportId;
     game.dataset.spectator = String(!!online?.spectator);
+    game.dataset.leftHanded = String(prefs.leftHanded);
     const newMode = isNewMode(state.sportId);
     modeHud.hidden = !newMode || !["play", "starting"].includes(screen);
     modeHud.dataset.mode=state.sportId;
     const mine = state.players.find(p=>p.id===state.controlledId);
+    slideStatus.hidden = newMode || !mine || !!online?.spectator || screen !== "play" || state.phase !== "play";
+    if (!slideStatus.hidden && mine) {
+      const action = state.sportId === "cryptcheck" ? "POKE" : state.sportId === "rift-volley" ? "DIG" : "SLIDE";
+      const time = Math.ceil((mine.slideReady - state.tick) / 60);
+      writeText(slideStatus, mine.slideTicks > 0 ? action : mine.slideRecovery > 0 ? "RECOVER" :
+        time > 0 ? `${action} ${time}s` : touchMode ? `FLICK · ${state.sportId === "cryptcheck" ? "CHECK" : action}` : `SHIFT / I · ${action}`);
+      slideStatus.style.color = TEAMS[state.teamIds[mine.team]].color;
+    }
+
     const carrying = !!state.dodge?.balls.some(b=>!b.retired && b.mode.holderId===state.controlledId) || !!state.guardian && (state.guardian.orbs?.some(b=>b.possessionId===state.controlledId) ?? state.possessionId===state.controlledId);
     const reviveNear = !carrying && !!state.guardian && !!mine && state.guardian.athletes[mine.id]?.status === "active" && !!reviveTarget(state,mine);
     const winterTeams = state.sportId === "snowball-teams";
@@ -1866,7 +1933,9 @@ export async function mountCryptball() {
     if (snow) {
       const symbol = snowMine?.phase === "gather" ? "◐" : snowMine?.phase === "empty" ? "○" : "●";
       const action = snowMine?.health === 0 ? "Out · spectating" : modeStatus(state, touchMode);
-      writeText(modeSummary, snowMine ? `${snowMine.health}/3 HP · ${snowMine.health ? symbol + " " : ""}${action}` : "Watching");
+      const health = snowMine ? `${snowMine.health}/3 HP` : "";
+      writeText(modeSummary, !snowMine ? "Watching" : state.phase === "ready" ? health :
+        `${health} · ${snowMine.health ? symbol + " " : ""}${action}`);
     }
     bossMeter.hidden=!state.guardian; bossMeter.value=state.guardian?.hp??0;
     roster.hidden = !!snow;
@@ -1917,7 +1986,7 @@ export async function mountCryptball() {
     awayNode.style.backgroundImage = snow ? "none" : `url("${away.icon}")`;
     homeNode.style.color = snow ? "" : home.color; awayNode.style.color = snow ? "" : away.color;
     writeText(homeNode, snow ? `${survivors} LEFT` : state.guardian ? "TWO ALLIES" : `${home.name.toUpperCase()} ${state.score[0]}`);
-    writeText(awayNode, snow ? snowMine ? `${snowMine.hits} ${snowMine.hits === 1 ? "HIT" : "HITS"}` : "SPECTATOR" : state.guardian ? `GUARDIAN ${state.guardian.hp} HP` : `${state.score[1]} ${away.name.toUpperCase()}`);
+    writeText(awayNode, snow ? snowMine && !online?.spectator ? `${snowMine.hits} ${snowMine.hits === 1 ? "HIT" : "HITS"}` : "SPECTATOR" : state.guardian ? `GUARDIAN ${state.guardian.hp} HP` : `${state.score[1]} ${away.name.toUpperCase()}`);
     const secs = Math.ceil((snow?.clock ?? state.remainingTicks) / 60),
       clock = document.querySelector("#clock")!;
     writeText(
@@ -1954,9 +2023,13 @@ export async function mountCryptball() {
               ? state.volley.serving
                 ? `${TEAMS[state.teamIds[state.volley.serveTeam]].name.toUpperCase()} SERVES · ${touchMode ? "HOLD / RELEASE TO ATTACK" : "J / LEFT MOUSE TO ATTACK"}`
                 : `${TEAMS[state.teamIds[state.volley.lastContactTeam === 1 ? 1 : 0]].name.toUpperCase()} · ${state.volley.teamContacts} / 3 CONTACTS · ${touchMode ? "TAP SETS / LOW BALL DIGS · FLICK DIGS" : "K SETS · SHIFT DIGS"}`
-              : " ",
+              : "",
     );
-    if (newMode) writeText(prompt, snow ? "" : online?.spectator && winterTeams ? "WATCHING" : modeStatus(state, touchMode));
+    if (newMode) writeText(prompt, snow ? state.phase === "ready"
+      ? `THROWS IN ${Math.max(1, Math.ceil(state.phaseTicks / 60))}` : ""
+      : online?.spectator && winterTeams && state.dodge?.subphase !== "countdown" ? "WATCHING" : modeStatus(state, touchMode));
+    status.dataset.urgent = String(state.phase === "ready" || state.phase === "goal" ||
+      state.dodge?.subphase === "countdown");
     if (winterTeams && mine && !online?.spectator && state.dodge?.subphase === "countdown")
       prompt.style.setProperty("--local-team-color", TEAMS[state.teamIds[mine.team]].color);
     else prompt.style.removeProperty("--local-team-color");
@@ -1964,7 +2037,6 @@ export async function mountCryptball() {
     if (snow) game.dataset.snowballHealth = snow.activeIds.map(id => snow.athletes[id].health).join(",");
     else delete game.dataset.snowballHealth;
     if(state.dodge){game.dataset.dodgeLives=state.players.map(p=>state.dodge!.athletes[p.id].lives).join(",");game.dataset.dodgeBall=state.dodge.ball.state;game.dataset.dodgeHolder=state.dodge.ball.holderId??"";}
-    drawTouchCues();
   }
   let practicePrompt = "Move close to the orb. Hold J, then release to strike.";
   function tick() {
@@ -2007,8 +2079,12 @@ export async function mountCryptball() {
       aim = aimHeading(v.x, v.y);
     } else if (gesture.aiming || gesture.edges.strikeReleased) aim = touchFacing ?? player.heading;
     else if (pointerAim) {
-      const point = stage.pointer(pointerAim.x, pointerAim.y),
-        world = unprojectCourt(point.x, point.y, sportId);
+      const bounds = geometry().canvas;
+      const art = stage.camera.inverse(
+        (pointerAim.x - bounds.left) * stage.width / bounds.width,
+        (pointerAim.y - bounds.top) * stage.height / bounds.height,
+      );
+      const world = unprojectCourt(art.x, art.y, sportId);
       aim = aimHeading(world.x - player.x / 256, world.y - player.y / 256);
     } else if (screenMove.x || screenMove.y) aim = aimHeading(move.x, move.y);
     const passHeld = sportId === "crypt-guardian" && (keys.has("KeyK") || middleHeld || gesture.passHeld || !!secondaryAction?.held.passHeld);
@@ -2234,8 +2310,7 @@ export async function mountCryptball() {
         pointerAim = undefined;
         if (!touch.visual.action) touchFacing = observation.players.find(p => p.id === observation.controlledId)?.heading;
         const bounds = canvas.getBoundingClientRect();
-        // Keep browser edge gestures and the scoreboard band outside the controls.
-        if (e.clientX < 20 || e.clientX > innerWidth - 20 || e.clientY < game.getBoundingClientRect().top + 40) return;
+        if (!touchPointAvailable(e.clientX, e.clientY)) return;
         const target = teammateAt(e.clientX, e.clientY);
         const movementHalf = (e.clientX < bounds.left + bounds.width / 2) !== prefs.leftHanded;
         touch.down(e.pointerId, e.clientX, e.clientY, performance.now(), target, movementHalf ? "move" : "action");
@@ -2299,24 +2374,50 @@ export async function mountCryptball() {
     capturedTouches.delete(id);
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
+  function measureHud() {
+    const interactive = [scoreboard, duckButton, ...game.querySelectorAll<HTMLElement>("#special-hud button, #friends-panel:not([hidden]) > details")]
+      .map(element => element.getBoundingClientRect())
+      .filter(rect => rect.width > 0 && rect.height > 0);
+    const exclusions = [...interactive, ...[status, modeSummary, roster, slideStatus]
+      .map(element => element.getBoundingClientRect()).filter(rect => rect.width && rect.height)];
+    return { game: game.getBoundingClientRect(), canvas: canvas.getBoundingClientRect(), interactive, exclusions };
+  }
+  function geometry() {
+    return hudGeometry ??= measureHud();
+  }
+  function touchPointAvailable(x: number, y: number, radius = 0,
+    rect = geometry().game, blocks = geometry().interactive) {
+    return x - radius >= rect.left + Math.max(20, viewportInsets.left) &&
+      x + radius <= rect.right - Math.max(20, viewportInsets.right) &&
+      y - radius >= rect.top + viewportInsets.top &&
+      y + radius <= rect.bottom - viewportInsets.bottom &&
+      !blocks.some(block => x + radius > block.left && x - radius < block.right &&
+        y + radius > block.top && y - radius < block.bottom);
+  }
   function teammateTargets() {
-    if (!touchMode || screen !== "play") return [];
-    const controlled = observation.players.find(p => p.id === observation.controlledId);
-    if (!controlled) return [];
-    const bounds = canvas.getBoundingClientRect(), rect = game.getBoundingClientRect();
-    return eligibleTouchTeammates(observation, online ? online.controllerOwners : null, online?.participantId ?? null).map(p => {
-      const point = projectCourt(p.x / 256, p.y / 256, sportId);
-      return { id: p.id, x: bounds.left + point.x / VIEW.width * bounds.width - rect.left,
-        y: bounds.top + (point.y - 10) / VIEW.height * bounds.height - rect.top };
+    if (!touchMode || screen !== "play" || online?.spectator) return [];
+    const eligible = eligibleTouchTeammates(observation, online ? online.controllerOwners : null, online?.participantId ?? null);
+    if (!eligible.length) return [];
+    const displayed = new Map(displayedObservation.players.map(player => [player.id, player]));
+    const bounds = geometry().canvas, rect = geometry().game, blocks = geometry().interactive;
+    return eligible.flatMap(({ id }) => {
+      const p = displayed.get(id);
+      if (!p) return [];
+      const foot = projectCourt(p.x / 256, p.y / 256, sportId);
+      const point = stage.camera.project(foot.x, foot.y - 10);
+      const x = bounds.left + point.x / stage.width * bounds.width;
+      const y = bounds.top + point.y / stage.height * bounds.height;
+      return touchPointAvailable(x, y, 22, rect, blocks) ? [{ id, x: x - rect.left, y: y - rect.top }] : [];
     });
   }
   function teammateAt(x: number, y: number) {
-    const rect = game.getBoundingClientRect();
+    const rect = geometry().game;
     const hits = teammateTargets().filter(p => Math.hypot(p.x + rect.left - x, p.y + rect.top - y) <= 22);
     return hits.length === 1 ? hits[0]!.id : undefined;
   }
   function drawTouchCues() {
-    const rect = game.getBoundingClientRect(), visual = touch.visual;
+    if (touchCues.hidden || !touchMode) return;
+    const rect = geometry().game, visual = touch.visual;
     for (const [element, value] of [[moveCue, visual.movement], [actionCue, visual.action]] as const) {
       element.hidden = !value || screen !== "play";
       if (!value) continue;
@@ -2332,42 +2433,130 @@ export async function mountCryptball() {
       cue.style.left = `${p.x}px`; cue.style.top = `${p.y}px`; cue.dataset.player = p.id;
     });
   }
-  const scoreboard = document.querySelector<HTMLElement>("#hud")!;
   scoreboard.setAttribute("role", "button"); scoreboard.tabIndex = 0;
   scoreboard.setAttribute("aria-label", "Pause game");
   scoreboard.setAttribute("aria-describedby", "ivory clock ember");
   scoreboard.addEventListener("click", () => { if (screen === "play") pause(); }, { signal });
   scoreboard.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (screen === "play") pause(); } }, { signal });
   // BrowserLifecycle already owns blur/orientation cancellation and pause.
+  function matchSurface() {
+    return ["starting", "online-starting", "play", "pause", "help", "finishing", "results"].includes(screen) ||
+      screen === "settings" && returnScreen === "pause";
+  }
+  function followPlayer(state: typeof observation) {
+    if (state.sportId !== "snowball" || prefs.snowballOverview || state.phase === "results" || ["results", "finishing"].includes(screen) ||
+      online && !online.hasLocalControl || !state.snowball?.athletes[state.controlledId]?.health) return;
+    return state.players.find(player => player.id === state.controlledId);
+  }
+  function prepareCamera(state: typeof observation) {
+    if (!viewport) {
+      stage.camera.pan(0, 0);
+      presenter.setViewport({ x: 0, y: 0, width: VIEW.width, height: VIEW.height });
+      canvas.dataset.cameraMode = "menu";
+      return;
+    }
+    const p = followPlayer(state);
+    if (followEligible !== !!p || viewport.sport !== state.sportId) {
+      followEligible = !!p;
+      const next = cryptballViewport(viewport.css.width, viewport.css.height, state.sportId, followEligible, viewportInsets);
+      if (next.scale !== viewport.scale) {
+        resizeMatchViewport(stage, next);
+        hudGeometry = undefined;
+      }
+      viewport = next;
+    }
+    const layout = viewport;
+    const connection = String(online?.status === "reconnecting");
+    if (status.dataset.connection !== connection) {
+      status.dataset.connection = connection;
+      hudGeometry = undefined;
+    }
+    const { game: rect, exclusions } = geometry();
+    const scale = layout.scale;
+    const active = layout.mode === "follow" && p;
+    const epoch = online?.lobby?.epoch ?? localMusicMatch;
+    const reset = cameraPlayer !== p?.id || cameraSession !== online || cameraEpoch !== epoch;
+    const focus = { ...layout.focus };
+    const uiBottom = Math.max(0, ...exclusions.filter(block => block.top < rect.top + rect.height / 3 &&
+      block.left < rect.left + rect.width / 2 && block.right > rect.left + rect.width / 2)
+      .map(block => (block.bottom - rect.top + 4) / scale));
+    focus.height = Math.max(1, focus.height - Math.max(0, uiBottom - focus.y));
+    focus.y = Math.max(focus.y, uiBottom);
+    const origin = active
+      ? followCryptballOrigin(layout, projectCourt(p.x / 256, p.y / 256, state.sportId),
+        reset ? undefined : cameraOrigin, focus)
+      : layout.overview;
+    cameraOrigin = active ? origin : undefined;
+    cameraPlayer = p?.id ?? "";
+    cameraSession = online;
+    cameraEpoch = epoch;
+    if (stage.camera.x !== origin.x || stage.camera.y !== origin.y) stage.camera.pan(origin.x, origin.y);
+    presenter.setViewport({ ...layout.size, ...origin }, exclusions.map(block => ({
+      x: origin.x + (block.left - rect.left) / scale, y: origin.y + (block.top - rect.top) / scale,
+      width: block.width / scale, height: block.height / scale,
+    })), viewportInsets, scale, !!active);
+    canvas.dataset.cameraMode = layout.mode;
+    canvas.dataset.cameraX = String(origin.x);
+    canvas.dataset.cameraY = String(origin.y);
+    canvas.dataset.cameraScale = String(scale);
+    game.dataset.frameHeight = String(layout.size.height);
+  }
   function resize() {
+    if (!stage.app.renderer) return;
     const inset = getComputedStyle(document.body);
-    const safeX = parseFloat(inset.paddingLeft) + parseFloat(inset.paddingRight);
-    const safeY = parseFloat(inset.paddingTop) + parseFloat(inset.paddingBottom);
-    const viewportWidth = Math.min(innerWidth, window.visualViewport?.width ?? innerWidth);
-    const viewportHeight = Math.min(innerHeight, window.visualViewport?.height ?? innerHeight);
-    const width = Math.max(1, viewportWidth - safeX - (touchMode ? 8 : 32));
-    const height = Math.max(1, viewportHeight - safeY - (touchMode ? 24 : 64));
-    const frame = cryptballFrame(width, height, sportId, ["play", "pause", "finishing"].includes(screen));
-    const scale = frame.height === VIEW.height
-      ? fitCryptballScale(width, height)
-      : Math.max(0.1, Math.min(width / frame.width, height / frame.height));
-    const courtHeight = frame.height * scale;
-    const setupHeight = viewportWidth <= 600 && viewportHeight > viewportWidth
-      ? Math.min(viewportHeight - safeY - 24, 760)
-      : Math.max(courtHeight, Math.min(height, 640));
-    const victory = screen === "results" && overlay.classList.contains("victory-mode");
-    game.style.width = `${victory ? Math.min(width, 1180) : frame.width * scale}px`;
-    game.style.height = `${victory ? Math.min(viewportHeight - safeY - 24, 760) : game.dataset.menu === "setup" ? setupHeight : courtHeight}px`;
-    game.dataset.frameHeight = String(frame.height);
-    resizeCryptball(stage, root, frame.height, frame.y);
-    // Player names are drawn in game coordinates; the score strip is sized in CSS pixels.
-    const courtBounds = canvas.getBoundingClientRect();
-    const scoreBottom = document.querySelector("#hud")!.getBoundingClientRect().bottom;
-    canvas.dataset.scoreBottom = String((scoreBottom - courtBounds.top) * VIEW.width / courtBounds.width);
+    viewportInsets = {
+      left: parseFloat(inset.paddingLeft), right: parseFloat(inset.paddingRight),
+      top: parseFloat(inset.paddingTop), bottom: parseFloat(inset.paddingBottom),
+    };
+    const safeX = viewportInsets.left + viewportInsets.right;
+    const safeY = viewportInsets.top + viewportInsets.bottom;
+    const visual = window.visualViewport;
+    const width = Math.min(innerWidth, visual?.width ?? innerWidth);
+    const height = Math.min(innerHeight, visual?.height ?? innerHeight);
+    const full = matchSurface();
+    game.dataset.surface = full ? "match" : "menu";
+    if (full) {
+      game.style.left = `${visual?.offsetLeft ?? 0}px`;
+      game.style.top = `${visual?.offsetTop ?? 0}px`;
+      game.style.width = `${width}px`;
+      game.style.height = `${height}px`;
+      if (!viewport || viewport.css.width !== width || viewport.css.height !== height) cameraOrigin = undefined;
+      followEligible = !!followPlayer(displayedObservation);
+      viewport = cryptballViewport(width, height, displayedObservation.sportId, followEligible, viewportInsets);
+      resizeMatchViewport(stage, viewport);
+    } else {
+      viewport = undefined;
+      cameraOrigin = undefined;
+      const availableWidth = Math.max(1, width - safeX - (touchMode ? 8 : 32));
+      const availableHeight = Math.max(1, height - safeY - (touchMode ? 24 : 64));
+      const scale = fitCryptballScale(availableWidth, availableHeight);
+      const courtHeight = VIEW.height * scale;
+      const setupHeight = width <= 600 && height > width
+        ? Math.min(height - safeY - 24, 760)
+        : Math.max(courtHeight, Math.min(availableHeight, 640));
+      game.style.left = game.style.top = "";
+      game.style.width = `${VIEW.width * scale}px`;
+      game.style.height = `${game.dataset.menu === "setup" ? setupHeight : courtHeight}px`;
+      game.dataset.frameHeight = String(VIEW.height);
+      resizeCryptball(stage, root);
+    }
+    hudGeometry = undefined;
+    prepareCamera(displayedObservation);
+    stage.render(0);
+    drawTouchCues();
     syncOrientation();
   }
+  const hudSize = new ResizeObserver(entries => {
+    hudGeometry = undefined;
+    if (entries.some(entry => entry.target === scoreboard))
+      game.style.setProperty("--score-height", `${Math.max(44, scoreboard.offsetHeight)}px`);
+  });
+  for (const element of [game, canvas, scoreboard, status, modeHud, modeSummary, roster, slideStatus, duckButton, friendsPanel])
+    hudSize.observe(element);
+  friendsPanel.addEventListener("toggle", () => { hudGeometry = undefined; }, { capture: true, signal });
   window.addEventListener("resize", resize, { signal });
   window.visualViewport?.addEventListener("resize", resize, { signal });
+  window.visualViewport?.addEventListener("scroll", resize, { signal });
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -2378,11 +2567,12 @@ export async function mountCryptball() {
     if (online) online.disconnectForReload();
     lifecycle.dispose();
     abort.abort();
+    hudSize.disconnect();
     performanceDiagnostics.dispose();
     friendsSession?.disconnectForReload();
     friendsPanel.remove();
     characterAnnouncement.remove();
-    modeHud.remove(); duckButton.remove();
+    modeHud.remove(); slideStatus.remove(); duckButton.remove();
     touchCues.remove();
     presenter.dispose();
     stage.dispose();

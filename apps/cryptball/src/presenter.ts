@@ -15,6 +15,9 @@ import {
 } from "@onepage/game-runtime/pixi";
 import type { Observation, CryptballEvent } from "./contract";
 import { VIEW, projectCourt } from "./projection";
+import { ArenaPerimeter } from "./arena-perimeter";
+import { incomingSnowball } from "./snowball-warning";
+import type { ViewportInsets, ViewportRect } from "./viewport";
 import { athleteClipId } from "./sport-presentation";
 import { athleteAnimation, athleteHeading, spriteHeading } from "./animation";
 import { specialPose, renderSpecialEffects } from "./special-presentation";
@@ -65,6 +68,13 @@ export class CryptballPresenter {
   private actors = new Container();
   private overlay = new Container();
   private hud = new Container();
+  private worldLabels = new Container();
+  private perimeter?: ArenaPerimeter;
+  private view: ViewportRect = { x: 0, y: 0, width: VIEW.width, height: VIEW.height };
+  private safeView = this.view;
+  private exclusions: readonly ViewportRect[] = [];
+  private following = false;
+  private scale = 1;
   private clips = new Map<string, ClipPlayer>();
   private sprites = new Map<string, Sprite>();
   private marks = new Graphics();
@@ -105,7 +115,7 @@ export class CryptballPresenter {
     stage.layers.hud.addChild(this.hud);
     this.actors.sortableChildren = true;
     this.ground.addChild(this.marks, this.specialMarks);
-    this.overlay.addChild(this.fx.graphics, this.polish, this.stadiumForeground);
+    this.overlay.addChild(this.fx.graphics, this.polish, this.stadiumForeground, this.worldLabels);
     stage.camera.reducedMotion = true;
   }
   async init(progress?: (fraction: number) => void) {
@@ -172,6 +182,8 @@ export class CryptballPresenter {
     if (this.getClip("arena.fire").frames.length < 2)
       throw Error("Missing generated animated flame clip");
     this.image("arena.polished", "arena.polished", this.ground, 0, 0);
+    this.perimeter = new ArenaPerimeter();
+    this.ground.addChildAt(this.perimeter.layer, 0);
     this.image("sports.floor", "sports.floor.volley", this.ground, 0, 0).visible = false;
     this.ground.addChild(this.sportScenery);
     this.addTeamBanners("rear", this.ground);
@@ -274,6 +286,7 @@ export class CryptballPresenter {
     const winter = isSnowballSport(sport);
     this.winter?.show(winter);
     this.stadiumForeground.visible = !winter;
+    if (this.perimeter) this.perimeter.layer.visible = !winter;
     for (const cp of this.ambient.values()) cp.sprite.visible = !winter;
     for (const [key, sprite] of this.sprites) {
       if (key === "arena.polished" || key.startsWith("crowd.polished.")) sprite.visible = !winter;
@@ -419,7 +432,7 @@ export class CryptballPresenter {
         },
       });
       text.anchor.set(0.5);
-      this.hud.addChild(text);
+      (key === "debug" ? this.hud : this.worldLabels).addChild(text);
       this.labels.set(key, text);
     }
     text.text = value;
@@ -487,7 +500,7 @@ export class CryptballPresenter {
           throw Error(`Missing rigid puck frame: ${i}`);
       const floor = this.image("hockey.floor", "hockey.floor", this.ground, 0, 0);
       floor.visible = false;
-      this.ground.setChildIndex(floor, 1);
+      this.ground.setChildIndex(floor, this.ground.getChildIndex(this.sprites.get("arena.polished")!) + 1);
       this.hockeyLoaded = true;
       this.sport = null;
       this.stage.canvas.dataset.hockeyAtlasReady = "true";
@@ -581,6 +594,28 @@ export class CryptballPresenter {
   suspendWeather() {
     this.winter?.suspendWeather();
   }
+  setViewport(view: ViewportRect, exclusions: readonly ViewportRect[] = [], safe?: ViewportInsets, scale = 1, following = false) {
+    this.view = view;
+    this.safeView = safe ? {
+      x: view.x + safe.left / scale, y: view.y + safe.top / scale,
+      width: Math.max(1, view.width - (safe.left + safe.right) / scale),
+      height: Math.max(1, view.height - (safe.top + safe.bottom) / scale),
+    } : view;
+    this.exclusions = exclusions;
+    this.following = following;
+    this.scale = scale;
+    this.perimeter?.cover(view, VIEW.width, VIEW.height);
+    this.winter?.cover(view);
+  }
+
+  private labelIsClear(x: number, y: number, half: number) {
+    const view = this.safeView;
+    return y - 7 >= view.y && y + 7 <= view.y + view.height &&
+      x - half >= view.x && x + half <= view.x + view.width &&
+      !this.exclusions.some(rect => x + half > rect.x && x - half < rect.x + rect.width &&
+        y + 7 > rect.y && y - 7 < rect.y + rect.height);
+  }
+
   render(
     s: Observation,
     events: readonly CryptballEvent[] = [],
@@ -588,7 +623,6 @@ export class CryptballPresenter {
     playerNames: Readonly<Record<string,string>> = {},
     presentationTick = s.tick,
     ballCorrectionAlpha = 1,
-    touchMode = false,
     weatherActive = false,
   ) {
     const winter = isSnowballSport(s.sportId);
@@ -826,33 +860,33 @@ export class CryptballPresenter {
         else if (!reducedMotion) cp.sprite.y -= Math.round(Math.sin(elapsed/650*Math.PI)*7);
       }
       if (playerNames[p.id] || winter) {
-        const scoreBottom = Number(this.stage.canvas.dataset.scoreBottom ?? 0);
         const key = winter ? `player-name.winter.${p.id}` : `player-name.${p.id}`;
         const newLabel = !this.labels.has(key);
-        const label = this.text(key, playerNames[p.id] ?? (p.id === s.controlledId ? "You" : `P${Number(p.id.slice(7)) + 1}`), foot.x,
-          Math.max(cp.sprite.y - (winter ? 49 : 65), scoreBottom + 7), winter ? 9 : 10, 0xffffff);
+        const y = cp.sprite.y - (winter ? 49 : 65);
+        const label = this.text(key, playerNames[p.id] ?? (p.id === s.controlledId ? "You" : `P${Number(p.id.slice(7)) + 1}`),
+          foot.x, y, winter ? 9 : 10, 0xffffff);
         if (newLabel) {
           if (winter) label.resolution = 2;
           else label.style.dropShadow = { color: 0x080a13, alpha: 1, blur: 0, angle: Math.PI / 2, distance: 2 };
         }
-        if (winter) {
-          const half = label.width / 2;
-          const x = Math.max(half, Math.min(VIEW.width - half, foot.x));
-          const candidates = [label.y, foot.y + 16, label.y - 12, foot.y + 28, label.y - 24, foot.y + 40];
-          const clear = candidates.find(y =>
-            y >= scoreBottom + 7 &&
-            !winterFeet.some((other, j) => j !== i && Math.abs(x - other.x) < half + 14 &&
-              y + 5 > other.y - 36 && y - 5 < other.y + 7) &&
-            !placedNames.some(name => Math.abs(x - name.x) < half + name.width / 2 + 2 && Math.abs(y - name.y) < 12)
-          );
-          const available = clear ?? candidates.find(y => y >= scoreBottom + 7 &&
-            !placedNames.some(name => Math.abs(x - name.x) < half + name.width / 2 + 2 && Math.abs(y - name.y) < 12));
-          label.visible = true;
-          label.position.set(Math.round(x), Math.round(available ?? label.y));
-          this.polish.roundRect(label.x - half - 2, label.y - 6, label.width + 4, 12, 2)
+        const half = label.width / 2 + 2;
+        const view = this.safeView;
+        const x = Math.round(Math.max(view.x + half, Math.min(view.x + view.width - half, foot.x)));
+        const candidates = [y, foot.y + 16, y - 12, foot.y + 28, y - 24, foot.y + 40];
+        const available = candidates.find(candidate =>
+          this.labelIsClear(x, candidate, half) &&
+          (!winter || !winterFeet.some((other, j) => j !== i && Math.abs(x - other.x) < half + 14 &&
+              candidate + 5 > other.y - 36 && candidate - 5 < other.y + 7)) &&
+          !placedNames.some(name => Math.abs(x - name.x) < half + name.width / 2 + 2 && Math.abs(candidate - name.y) < 12)
+        );
+        label.visible = available !== undefined && foot.x >= view.x && foot.x <= view.x + view.width &&
+          foot.y >= view.y && foot.y <= view.y + view.height;
+        if (label.visible) {
+          label.position.set(x, Math.round(available!));
+          if (winter) this.polish.roundRect(label.x - half, label.y - 6, half * 2, 12, 2)
             .fill({ color: 0x222639, alpha: .83 });
-          placedNames.push({x, y: label.y, width: label.width});
-        } else label.visible = true;
+          placedNames.push({ x, y: label.y, width: label.width });
+        }
       }
       cp.sprite.zIndex = foot.y + i * 0.001;
       cp.sprite.tint =
@@ -963,9 +997,6 @@ export class CryptballPresenter {
             )
             .stroke({ width: winter ? 2 : 1, color: winter ? 0xc4f0ff : colors[p.team], alpha: 0.8 });
         }
-        const slideName = s.sportId === "cryptcheck" ? "POKE" : s.sportId === "rift-volley" ? "DIG" : isNewMode(s.sportId) ? "DIVE" : "SLIDE";
-        const slideStatus = this.text("slide-ready", p.slideTicks > 0 ? slideName : p.slideRecovery > 0 ? "RECOVER" : p.slideReady > s.tick ? `${slideName} ${Math.ceil((p.slideReady - s.tick) / 60)}s` : touchMode ? `FLICK · ${s.sportId === "cryptcheck" ? "CHECK" : slideName}` : `SHIFT / I · ${slideName}`, VIEW.width - 68, Number(this.stage.canvas.dataset.frameTop ?? 0) + Number(this.stage.canvas.dataset.frameHeight ?? VIEW.height) - 12, 8, colors[p.team]);
-        slideStatus.visible = s.phase === "play" && !isNewMode(s.sportId);
         if (p.charging) {
           this.polish
             .rect(foot.x - 10, foot.y + 7, 20, 3)
@@ -1152,11 +1183,12 @@ export class CryptballPresenter {
       this.debug
         ? `${this.fps.toFixed(0)} FPS • T${s.tick} • ${speed.toFixed(0)}px/s • ${s.players.map((p) => p.aiRole).join("/")}`
         : "",
-      VIEW.originX,
-      31,
-      7,
+      this.view.width / 2,
+      this.safeView.y - this.view.y + 92 / this.scale,
+      11,
     );
     debug.visible = this.debug;
+    debug.scale.set(1 / this.scale);
   }
   private paintSnowball(s: Observation, tick: number, reduced: boolean) {
     const match = s.snowball!;
@@ -1202,6 +1234,14 @@ export class CryptballPresenter {
           .fill({ color: 0xb5e3ff, alpha: (5 - i) * .1 });
       }
       positions.push({ id: `${shot.ownerId}:${shot.sequence}`, x: shot.x, y: shot.y, holder: null });
+    }
+    const warning = this.following && local && incomingSnowball(match.shots, local, tick, this.safeView, this.exclusions);
+    if (warning) {
+      const { x, y, angle } = warning;
+      const points = [[9, 0], [-5, 6], [-3, 0], [-5, -6]].flatMap(([u, v]) => [
+        x + u * Math.cos(angle) - v * Math.sin(angle), y + u * Math.sin(angle) + v * Math.cos(angle),
+      ]);
+      this.polish.poly(points).fill(0xf5faff).stroke({ color: 0x24324a, width: 2 });
     }
     this.stage.canvas.dataset.ballPositions = JSON.stringify(positions);
     this.stage.canvas.dataset.renderedBalls = String(positions.length);
@@ -1514,6 +1554,7 @@ export class CryptballPresenter {
     this.sportAtlas.dispose();
     this.ballAtlas.dispose();
     this.hockeyAtlas.dispose();
+    this.perimeter?.dispose();
     this.newAtlas.dispose();
     this.winterAtlas.dispose();
     this.bannerAtlas.dispose();

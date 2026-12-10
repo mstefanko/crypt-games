@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { projectCourt, aimHeading } from "../src/projection";
 
 async function practice(page: Page, hockey = false) {
   await page.goto(`/games/cryptball/${hockey ? "?sport=cryptcheck" : ""}`);
@@ -208,4 +209,44 @@ test("chorded middle/right buttons register while left is held and release indep
   await page.mouse.up({ button: "left" });
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator("#game")).toHaveAttribute("data-charging", "false");
+});
+
+test("a mouse targets the same point in the Snowball yard in follow and overview", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/games/cryptball/?sport=snowball");
+  await page.getByRole("button", { name: "Practice", exact: true }).click();
+  await page.getByRole("button", { name: "Begin", exact: true }).click();
+  const game = page.locator("#game");
+  await expect.poll(async () => {
+    await resumeFrameDebt(page);
+    return game.getAttribute("data-phase");
+  }, { timeout: 30000 }).toBe("play");
+  const player = await game.evaluate(el => ({
+    x: Number(el.dataset.playerX) / 256,
+    y: Number(el.dataset.playerY) / 256,
+  }));
+  const dx = player.x < 0 ? 64 : -64;
+  const point = projectCourt(player.x + dx, player.y, "snowball");
+  const heading = aimHeading(dx, 0);
+  for (const [width, height, mode] of [[390, 844, "follow"], [1280, 800, "overview"]] as const) {
+    await page.setViewportSize({ width, height });
+    const canvas = page.locator("canvas");
+    await expect(canvas).toHaveAttribute("data-camera-mode", mode);
+    await resumeFrameDebt(page);
+    const target = await canvas.evaluate((el, point) => {
+      const r = el.getBoundingClientRect();
+      const scale = Number(el.dataset.cameraScale);
+      return {
+        x: r.left + (point.x - Number(el.dataset.cameraX)) * scale,
+        y: r.top + (point.y - Number(el.dataset.cameraY)) * scale,
+      };
+    }, point);
+    expect(target.x).toBeGreaterThan(0);
+    expect(target.x).toBeLessThan(width);
+    // Aim elsewhere first so the second viewport must produce a fresh heading.
+    await page.mouse.move(target.x, target.y + 60);
+    await expect(game).not.toHaveAttribute("data-aim", String(heading));
+    await page.mouse.move(target.x, target.y);
+    await expect(game).toHaveAttribute("data-aim", String(heading));
+  }
 });

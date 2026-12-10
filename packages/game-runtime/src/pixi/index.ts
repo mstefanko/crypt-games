@@ -228,6 +228,10 @@ export class PixiCamera {
     if (!Number.isFinite(seconds) || seconds < 0) return;
     this.model.advance(Math.min(1e6, seconds) * 1000);
   }
+  project(x: number, y: number) {
+    const t = this.displayed;
+    return { x: (x - t.x) * t.zoom + t.offsetX, y: (y - t.y) * t.zoom + t.offsetY };
+  }
   inverse(x: number, y: number) {
     const t = this.displayed;
     return {
