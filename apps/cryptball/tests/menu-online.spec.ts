@@ -126,11 +126,8 @@ test("a shared friends link admits named players, starts Dodge and lets a third 
       "data-sport",
       "crypt-dodge",
     );
-    await viewer.goto(link);
+    await viewer.goto(host.url());
     await identify(viewer, "Jo");
-    await dodge(viewer)
-      .getByRole("button", { name: "Watch", exact: true })
-      .click();
     await expect(viewer.locator("#game")).toHaveAttribute(
       "data-sport",
       "crypt-dodge",
@@ -352,8 +349,11 @@ test("a failed court connection keeps the original seat, then a successful switc
       .getByRole("button", { name: "Play Crypt Dodge", exact: true })
       .click();
     await expect(mike.locator(".lobby-roster")).toContainText("Mike");
-    await jeff.goto(mike.url());
+    const dodgeLink = mike.url();
+    await jeff.goto(dodgeLink);
     await identify(jeff, "Jeff");
+    await jeff.getByRole("button", { name: "Leave", exact: true }).click();
+    await expect(jeff).not.toHaveURL(/court=/);
     await jeff
       .getByRole("button", { name: "Play Cryptkick", exact: true })
       .click();
@@ -369,10 +369,12 @@ test("a failed court connection keeps the original seat, then a successful switc
       .getByRole("button", { name: "Join court", exact: true });
     await switchButton.click();
     await expect.poll(() => refused).toBe(1);
+    await expect(mike).toHaveURL(dodgeLink);
     await expect(mike.locator(".lobby-roster")).toContainText("Mike");
     await expect(jeff.locator(".lobby-roster")).not.toContainText("Mike");
     await switchButton.click();
     await expect(jeff.locator(".lobby-roster")).toContainText("Mike");
+    await expect(mike).toHaveURL(jeff.url());
     await expect(mike.locator(".lobby-roster")).toContainText("Jeff");
     await expect(
       mike.getByRole("button", { name: "Start match", exact: true }),
@@ -405,16 +407,25 @@ test("Snowball friends keep their appearance and get independent player and spec
     await expect(editor(host)).toContainText("Lantern Keeper");
     await expect(editor(host).locator("img")).toHaveAttribute("src", /keeper-ivory\.png$/);
 
-    await guest.goto(link);
-    await expect(editor(guest)).toHaveCount(0);
+    await host.getByRole("button", { name: "Copy court link", exact: true }).click();
+    const courtLink = await host.evaluate(() => navigator.clipboard.readText());
+    expect(new URL(courtLink).searchParams.get("court")).toBeTruthy();
+    expect(courtLink).toBe(host.url());
+    await guest.goto(courtLink);
+    await expect(guest.getByRole("button", { name: "Join court", exact: true })).toBeVisible();
     await identify(guest, "Aspen");
-    await snowball(guest).getByRole("button", { name: "Join court", exact: true }).click();
     await expect(editor(guest)).toBeVisible();
+    await expect(host.locator(".lobby-roster")).toContainText("Aspen");
+    await expect(guest).toHaveURL(courtLink);
     await editor(guest).getByRole("button", { name: "Previous character" }).click();
     await expect(editor(guest)).toContainText("Pirate Captain");
 
-    await viewer.goto(link);
+    const expiredLink = new URL(link);
+    expiredLink.searchParams.set("court", "closed-court");
+    await viewer.goto(expiredLink.href);
     await identify(viewer, "Birch");
+    await expect(viewer.locator("#notice")).toContainText("invited court has closed");
+    await expect(viewer).toHaveURL(link);
     await snowball(viewer).getByRole("button", { name: "Watch", exact: true }).click();
     await expect(viewer.locator("#game")).toHaveAttribute("data-spectator", "true");
     await expect(editor(viewer)).toHaveCount(0);

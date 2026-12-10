@@ -559,13 +559,17 @@ export async function mountCryptball() {
     img.className = "team-icon";
     return img;
   }
+  function clearFriendsAddress() {
+    const url = new URL(location.href);
+    url.searchParams.delete("group");
+    url.searchParams.delete("court");
+    if (url.href !== location.href) history.replaceState(null, "", url);
+  }
   function title() {
     if (isSnowballSport(sportId)) { sportId = "snowball"; snowballSide = 0; preferredOnlineSide = undefined; }
     releaseLandscape();
     if (friendsSession) {
-      const homeUrl = new URL(location.href);
-      homeUrl.searchParams.delete("group");
-      history.replaceState(null, "", homeUrl);
+      clearFriendsAddress();
       rememberCourt();
       void friendsSession.leave(); friendsSession = null;
     }
@@ -704,16 +708,19 @@ export async function mountCryptball() {
       ? "Cannot reach the multiplayer service. Start npm run dev:cryptball:online and try again."
       : "Cannot reach the multiplayer service. Check your connection and try again. If the problem continues, the game host may need to check the service.";
   }
-  function friends(groupKey?: string) {
+  function friends(groupKey?: string, courtId?: string) {
     screen = "friends";
     menu(
       "Your name",
-      "Shown in the lobby and above your athlete. Up to 24 characters.",
-      [["Back", onlineChoices]],
+      courtId ? "Enter your name to join your friend’s court." : "Shown in the lobby and above your athlete. Up to 24 characters.",
+      [["Back", () => {
+        if (groupKey) clearFriendsAddress();
+        onlineChoices();
+      }]],
       isSnowballSport(sportId) ? onlineSportLabel(sportId).toUpperCase() : undefined,
     );
-    playerNameForm(groupKey ? "Join group" : "Continue", isSnowballSport(sportId), () => {
-      void enterFriends(groupKey);
+    playerNameForm(courtId ? "Join court" : groupKey ? "Join group" : "Continue", isSnowballSport(sportId), () => {
+      void enterFriends(groupKey, courtId);
     });
   }
   function playerNameForm(label: string, chooseCharacter: boolean, submitName: () => void) {
@@ -761,12 +768,16 @@ export async function mountCryptball() {
       submitName();
     }, { signal });
   }
-  async function enterFriends(groupKey?: string) {
+  async function enterFriends(groupKey?: string, courtId?: string) {
     try {
       sessionStorage.setItem("cryptball-friends-name", playerName);
     } catch {}
     screen = "friends-connecting";
-    menu("Joining your friends", "Connecting to the group…", [["Cancel", title]]);
+    menu("Joining your friends", courtId ? "Opening the invited court…" : "Connecting to the group…", [["Cancel", () => {
+      clearFriendsAddress();
+      restoringGroupCourt = false;
+      title();
+    }]]);
     const generation = ++onlineJoinGeneration;
     let firstDirectory = true;
     let loadingFriends = true;
@@ -778,39 +789,43 @@ export async function mountCryptball() {
         (value) => {
           if (friendsSession !== next) return;
           directory = value;
-          const url = new URL(location.href);
-          url.searchParams.delete("room");
-          url.searchParams.delete("sport");
-          url.searchParams.set("group", value.groupKey);
-          history.replaceState(null, "", url);
-          if (!online && screen !== "friends-error") renderDirectory();
           renderFriendsPanel();
-          if (firstDirectory && restoringGroupCourt) {
-            firstDirectory = false;
-            restoringGroupCourt = false;
+          if (!firstDirectory) {
+            if (!online && screen === "friends-directory") renderDirectory();
+            return;
+          }
+          firstDirectory = false;
+          const restore = restoringGroupCourt;
+          restoringGroupCourt = false;
+          if (restore) {
             try {
-              const saved = JSON.parse(
-                sessionStorage.getItem(rememberedCourtKey(value.groupKey)) ??
-                  "null",
-              );
-              if (
-                saved &&
-                isSportId(saved.sportId) &&
-                typeof saved.courtId === "string"
-              ) {
+              const saved = JSON.parse(sessionStorage.getItem(rememberedCourtKey(value.groupKey)) ?? "null");
+              if (saved && isSportId(saved.sportId) && typeof saved.courtId === "string" &&
+                  (!courtId || saved.courtId === courtId)) {
                 if (saved.sportId === "snowball-teams" && (saved.preferredSide === 0 || saved.preferredSide === 1))
                   preferredOnlineSide = saved.preferredSide;
-                void joinFriendsCourt(
-                  saved.sportId,
-                  saved.courtId,
+                void joinFriendsCourt(saved.sportId, saved.courtId,
                   saved.intent === "watch" || saved.intent === "queue" ? saved.intent : "play",
-                  false,
-                  false,
-                  true,
-                );
+                  false, false, true);
+                return;
               }
             } catch {}
           }
+          if (courtId) {
+            rememberCourt();
+            const court = value.courts.find(entry => entry.courtId === courtId);
+            if (court && court.phase !== "closing") {
+              const canPlay = court.phase === "waiting" && court.participants.length < court.capacity;
+              if (canPlay || court.spectators < court.watcherCapacity) {
+                void joinFriendsCourt(court.sportId, courtId, canPlay ? "play" : "watch");
+                return;
+              }
+              notice.textContent = "The invited court is full. Choose another court below.";
+            } else {
+              notice.textContent = "The invited court has closed. Choose another court below.";
+            }
+          }
+          renderDirectory();
         },
         (message) => {
           if (friendsSession === next) notice.textContent = message;
@@ -830,7 +845,7 @@ export async function mountCryptball() {
           error.message.includes("group session expired")
         ) {
           restoringGroupCourt = false;
-          friends(groupKey);
+          friends(groupKey, courtId);
           notice.textContent = error.message;
           return;
         }
@@ -846,7 +861,7 @@ export async function mountCryptball() {
           [
             refresh
               ? ["Refresh game", refreshGame]
-              : ["Retry", () => void enterFriends(groupKey)],
+              : ["Retry", () => void enterFriends(groupKey, courtId)],
             ["Back", title],
           ],
         );
@@ -995,10 +1010,11 @@ export async function mountCryptball() {
   }
   function renderDirectory() {
     if (!directory) return;
+    setFriendsAddress();
     const focus = rememberFocus(overlay);
     screen = "friends-directory";
     menu("Friends lobby", "", [
-      ["Copy lobby link", copyGroupInvite],
+      ["Copy lobby link", () => void copyFriendsInvite()],
       ["Leave group", title],
     ]);
     overlay.className = "setup-menu friends-directory";
@@ -1008,19 +1024,26 @@ export async function mountCryptball() {
     overlay.append(contents);
     restoreFocus(overlay, focus);
   }
-  function copyGroupInvite() {
-    const url = new URL(location.href);
-    url.search = "";
-    url.hash = "";
+  function friendsAddress(url: URL, courtId?: string) {
+    url.searchParams.delete("room");
+    url.searchParams.delete("sport");
     if (directory) url.searchParams.set("group", directory.groupKey);
-    void navigator.clipboard
-      .writeText(url.href)
-      .then(() => {
-        notice.textContent = "Group invite copied";
-      })
-      .catch(() => {
-        notice.textContent = url.href;
-      });
+    if (courtId) url.searchParams.set("court", courtId);
+    else url.searchParams.delete("court");
+    return url;
+  }
+  function setFriendsAddress(courtId?: string) {
+    const url = friendsAddress(new URL(location.href), courtId);
+    if (url.href !== location.href) history.replaceState(null, "", url);
+  }
+  async function copyFriendsInvite(courtId?: string) {
+    const url = friendsAddress(new URL(location.pathname, location.origin), courtId);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      notice.textContent = courtId ? "Court link copied" : "Group invite copied";
+    } catch {
+      notice.textContent = url.href;
+    }
   }
   function renderFriendsPanel(collapse = false) {
     const focus = rememberFocus(friendsPanel);
@@ -1048,7 +1071,7 @@ export async function mountCryptball() {
       },
       { signal },
     );
-    details.append(button("Copy lobby link", copyGroupInvite));
+    if (lobby) details.append(button("Copy court link", () => void copyFriendsInvite(lobby.roomId)));
     details.append(button("Leave court", leaveFriendsCourt));
     if (online.spectator && !winter) {
       const watching = document.createElement("p");
@@ -1120,6 +1143,7 @@ export async function mountCryptball() {
   }
   function rememberCourt(lobby?: Lobby) {
     if (!directory) return;
+    if (lobby) setFriendsAddress(lobby.roomId);
     const key = rememberedCourtKey(directory.groupKey);
     try {
       if (!lobby) sessionStorage.removeItem(key);
@@ -1606,6 +1630,7 @@ export async function mountCryptball() {
         ...(canStart
           ? [[friendsSession || snowballTeams || battleRoyale && !lobby.fillBots ? "Start match" : "Start with bots", () => online?.start()] as [string, () => void]]
           : []),
+        ...(friendsSession ? [["Copy court link", () => void copyFriendsInvite(lobby.roomId)] as [string, () => void]] : []),
         ["Leave", friendsSession ? leaveFriendsCourt : title],
       ],
       `ONLINE · ${courtLabel.toUpperCase()}`,
@@ -2894,7 +2919,8 @@ export async function mountCryptball() {
       try { playerName = sessionStorage.getItem("cryptball-friends-name") ?? ""; } catch {}
       let membership = false;
       try { membership = !!sessionStorage.getItem(`cryptball-friends:${BUILD}:${PROTOCOL}:${group}`); } catch {}
-      if (playerName && membership) { restoringGroupCourt = true; void enterFriends(group); } else friends(group);
+      const courtId = new URL(location.href).searchParams.get("court") ?? undefined;
+      if (playerName && membership) { restoringGroupCourt = true; void enterFriends(group, courtId); } else friends(group, courtId);
     }
     const invite = new URL(location.href).searchParams.get("room");
     if (!group && invite) {
