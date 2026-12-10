@@ -173,6 +173,9 @@ export class CryptballRoom extends Room {
       this.authority.playNext(c.sessionId);
       this.sendLobby();
     });
+    this.onMessage("leave-queue", (c) => {
+      if (this.authority.leaveQueue(c.sessionId)) this.sendLobby();
+    });
     this.onMessage("rematch", (c) => {
       this.authority.rematch(c.sessionId);
       this.sendLobby(); // Announce playlist/epoch changes before new checkpoints.

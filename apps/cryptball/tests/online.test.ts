@@ -734,7 +734,7 @@ describe("Snowball teams", () => {
     expect(validSnowballSeats(incorrect)).toBe(false);
   });
 
-  it("preserves sparse returning seats and waits for balanced teams during a friends rematch", () => {
+  it("preserves sparse returning seats while balancing a friends rematch", () => {
     const match = new MatchAuthority("winter", true, "snowball-teams", false, true);
     const a = match.join("a", "Ada", undefined, "keeper", 1);
     const b = match.join("b", "Bea", undefined, "keeper");
@@ -784,21 +784,26 @@ describe("Snowball teams", () => {
     for (const entry of roster) expect(entry.avatarColor).toBe(DEFAULT_TEAM_IDS[entry.team]);
 
     for (const id of ["a", "b", "e", "f"]) match.rematch(id);
-    expect(match.lobby()).toMatchObject({ sportId: "snowball-teams", epoch: 2, phase: "waiting" });
+    expect(match.lobby()).toMatchObject({ sportId: "snowball-teams", epoch: 2, phase: "countdown", queue: ["f"] });
     expect(match.start("a")).toBe(false);
     expect(match.peers.get("a")).toMatchObject(identities[0]);
     expect(match.peers.get("b")).toMatchObject(identities[1]);
     expect(match.peers.get("watcher")).toMatchObject({ team: 1, playerId: "player-5", skin: "captain", avatarColor: DEFAULT_TEAM_IDS[1] });
-    match.admit("next", "Next", undefined, "queue", "pilot", 1);
-    expect(match.peers.get("next")).toMatchObject({ team: 1, playerId: "player-7", skin: "pilot" });
-    expect(match.start("a")).toBe(false);
-    expect(match.selectSide("next", 0)).toBe(true);
-    expect(match.peers.get("next")).toMatchObject({ team: 0, playerId: "player-1", skin: "pilot", ready: false });
-    expect(match.start("a")).toBe(false);
-    match.ready("next");
+    match.drop("a");
     expect(match.phase).toBe("waiting");
-    expect(match.start("a")).toBe(true);
+    match.drop("f");
+    match.reconnect("f");
+    expect(match.queue).toEqual(["f"]);
+    expect(match.peers.has("f")).toBe(false);
+    expect(match.peers.size).toBe(4);
+    match.admit("next", "Next", undefined, "play", "pilot", 1);
+    expect(match.queue).toEqual([]);
+    expect(match.peers.get("f")).toMatchObject({ team: 1, playerId: "player-6" });
+    expect(match.peers.get("next")).toMatchObject({ team: 0, playerId: "player-1", skin: "pilot" });
+    match.reconnect("a");
     expect(match.phase).toBe("countdown");
+    advanceToPlay(match);
+    expect(match.lobby().lineup?.map(entry => entry.participantId).sort()).toEqual(["a", "b", "e", "f", "next", "watcher"]);
   });
 
   it.each(["drop", "suspend"] as const)("keeps a hittable neutral athlete on %s and discards pre-interruption commands", action => {

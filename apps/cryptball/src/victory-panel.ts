@@ -3,6 +3,7 @@ import { isSnowballSkin, SNOWBALL_SKINS, type Lobby } from "../protocol";
 import type { Observation, SportId, Stats } from "./contract";
 import { isSnowballSport, isSportId, SPORTS } from "../sim/sports-spec";
 import { isTeamId, TEAMS } from "../sim/team-identities";
+import { courtWatchers, watcherCount, watcherStatus } from "./court-watchers";
 
 interface VictoryPanelOptions {
   lobby: Lobby;
@@ -10,6 +11,7 @@ interface VictoryPanelOptions {
   participantId: string | null;
   locked: boolean;
   reconnecting: boolean;
+  sittingOut?: boolean;
 }
 
 const assets = `${import.meta.env.BASE_URL}assets/`;
@@ -32,6 +34,7 @@ function matchStats(sport: SportId, { shots, goals, passes }: Stats) {
 }
 
 function liveCourt(lobby: Lobby, participantId: string | null, textSlot: (text: string) => string) {
+  const winterFriends = lobby.friends && isSnowballSport(lobby.sportId);
   const liveRow = (id: string, name: string, kind: string, status: string, ready: boolean) => `
     <li class="victory-live-row">
       <span class="victory-live-name">${textSlot(name)}${id === participantId ? ' <small>(you)</small>' : ""}</span>
@@ -44,32 +47,38 @@ function liveCourt(lobby: Lobby, participantId: string | null, textSlot: (text: 
       ? optedIn ? "Ready" : "Here"
       : "Reconnecting", seat.connected && !!optedIn);
   });
-  const viewers = (lobby.spectators ?? []).map((viewer) => {
-    const position = lobby.queue?.indexOf(viewer.id) ?? -1;
-    const queueStatus = position >= 0 ? `Queued #${position + 1}` : "Queued";
-    return liveRow(viewer.id, viewer.name, "Spectator", viewer.connected
-      ? viewer.queued ? queueStatus : "Watching"
-      : "Reconnecting", viewer.connected && viewer.queued);
+  const viewers = courtWatchers(lobby, !!winterFriends).map(viewer => {
+    const status = winterFriends || viewer.connected ? watcherStatus(viewer) : "Reconnecting";
+    return liveRow(viewer.id, viewer.name, "Spectator", status, viewer.connected && viewer.queued);
   });
   const list = [...players, ...viewers].join("");
   return `<section class="victory-card victory-live" aria-labelledby="victory-live-title">
     <h3 id="victory-live-title">Court now</h3>
+    ${winterFriends ? `<p class="victory-watch-count">${watcherCount(viewers.length)}</p>` : ""}
     ${list ? `<ul role="list">${list}</ul>` : '<p class="victory-empty">The court is empty.</p>'}
   </section>`;
 }
 
-function nextMatch({ lobby, participantId, locked, reconnecting }: VictoryPanelOptions) {
+function nextMatch({ lobby, participantId, locked, reconnecting, sittingOut }: VictoryPanelOptions) {
   const seat = lobby.seats.find(({ id }) => id === participantId);
   const viewer = lobby.spectators?.find(({ id }) => id === participantId);
+  const winterViewer = viewer && lobby.friends && isSnowballSport(lobby.sportId);
+  const position = participantId ? (lobby.queue?.indexOf(participantId) ?? -1) + 1 : 0;
   const returning = (!!participantId && lobby.returning?.includes(participantId))
     || (lobby.phase !== "results" && seat?.ready);
   const seconds = lobby.resultsTicksRemaining === undefined ? null
     : Math.max(0, Math.ceil(lobby.resultsTicksRemaining / 60));
   const open = lobby.phase === "results" && (seconds === null || seconds > 0);
-  const label = viewer ? viewer.queued ? "Queued" : "Play next"
+  const label = viewer ? viewer.queued ? winterViewer ? "Leave queue" : "Queued" : "Play next"
     : returning ? "Ready to play" : "Play again";
   let status: string;
   if (reconnecting) status = "Reconnecting to the court…";
+  else if (winterViewer && locked) status = "Confirming your request…";
+  else if (winterViewer && viewer.queued) {
+    const place = position > 0 ? `You’re #${position} in line.` : "You’re in the queue.";
+    status = sittingOut ? `You’re sitting out this match. ${place}` : place;
+  }
+  else if (winterViewer) status = "Join the queue to play when a seat opens.";
   else if (lobby.phase === "countdown") status = "The next match is starting.";
   else if (locked && !returning && !viewer?.queued) status = "Confirming your request…";
   else if (viewer?.queued) status = "You’re queued for the next match. Seats open in queue order.";
@@ -81,8 +90,9 @@ function nextMatch({ lobby, participantId, locked, reconnecting }: VictoryPanelO
   else if (lobby.friends) status = "Opt in to play again, or return to the friends lobby when time runs out.";
   else if (lobby.sportId === "snowball-teams") status = "Opt in to keep your seat. The next match needs equal teams of two to four.";
   else status = "Opt in before time runs out to keep your seat. The match can start early if everyone is ready.";
-  const unavailable = !open || locked || reconnecting || !!returning || !!viewer?.queued
-    || !(seat?.connected || viewer?.connected);
+  const unavailable = winterViewer
+    ? lobby.phase === "closing" || locked || reconnecting || !viewer.connected
+    : !open || locked || reconnecting || !!returning || !!viewer?.queued || !(seat?.connected || viewer?.connected);
   return `<footer class="victory-next">
     <div class="victory-next-info">
       <div class="victory-next-heading">

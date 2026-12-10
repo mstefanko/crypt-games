@@ -10,6 +10,7 @@ import { installPerformanceDiagnostics } from "./online/performance-diagnostics"
 import type { FriendsDirectory, FriendsSession } from "./online/friends";
 import { BUILD, PROTOCOL, REMATCH_EXPIRED, isSnowballSkin, snowballTeamsStartStatus, type SnowballSkin } from "../protocol";
 import type { CourtIntent } from "../friends-protocol";
+import { renderCourtWatchers, watcherCount } from "./court-watchers";
 import { PixiStage } from "@onepage/game-runtime/pixi";
 import { BrowserLifecycle } from "@onepage/game-runtime/browser/lifecycle";
 import {
@@ -142,6 +143,7 @@ export async function mountCryptball() {
   let directory: FriendsDirectory | null = null;
   let watcherRetry = 0;
   let courtRequest = 0;
+  let pendingCourt: { courtId: string; intent: CourtIntent; generation: number } | null = null;
   let transferringCourt: OnlineSession | null = null;
   let courtAdmission: Promise<void> = Promise.resolve();
   let restoringGroupCourt = false;
@@ -784,15 +786,18 @@ export async function mountCryptball() {
                 saved &&
                 isSportId(saved.sportId) &&
                 typeof saved.courtId === "string"
-              )
+              ) {
+                if (saved.sportId === "snowball-teams" && (saved.preferredSide === 0 || saved.preferredSide === 1))
+                  preferredOnlineSide = saved.preferredSide;
                 void joinFriendsCourt(
                   saved.sportId,
                   saved.courtId,
-                  saved.intent === "watch" ? "watch" : "play",
+                  saved.intent === "watch" || saved.intent === "queue" ? saved.intent : "play",
                   false,
                   false,
                   true,
                 );
+              }
             } catch {}
           }
         },
@@ -831,12 +836,14 @@ export async function mountCryptball() {
   }
   function directoryContents(container: HTMLElement) {
     if (!directory) return;
+    const currentCourt = online?.lobby?.roomId;
+    const snowballCourt = online?.lobby && isSnowballSport(online.lobby.sportId) ? currentCourt : undefined;
     const roster = document.createElement("p");
     roster.className = "friends-members";
     const inCourts = new Set(directory.courts.flatMap(court =>
       [...court.participants, ...court.watchers].map(member => member.memberId)));
     const browsing = directory.members.filter(member => !inCourts.has(member.memberId));
-    if (browsing.length) {
+    if (browsing.length && !snowballCourt) {
       roster.textContent = `In the lobby · ${browsing.map(member => member.name).join(", ")}`;
       container.append(roster);
     }
@@ -856,6 +863,7 @@ export async function mountCryptball() {
       heading.textContent = SPORTS[id].label;
       section.append(heading);
       for (const court of courts) {
+        if (court.courtId === snowballCourt) continue;
         const row = document.createElement("div");
         row.className = "friends-court";
         row.dataset.lobbyScope = court.courtId;
@@ -864,9 +872,14 @@ export async function mountCryptball() {
           (player) => player.connected,
         ).length;
         const waiting = court.phase === "waiting";
+        const winter = isSnowballSport(court.sportId);
+        const canJoin = waiting && court.participants.length < court.capacity;
+        const canWatch = court.spectators < court.watcherCapacity;
         const minimum = court.sportId === "snowball-teams" ? 4 : 2;
-        const status = waiting && present < minimum
-          ? `Needs ${minimum - present}` : court.phase;
+        const status = waiting && present < minimum && (!winter || canJoin)
+          ? `Needs ${minimum - present}` : winter ? {
+            waiting: "Waiting", countdown: "Starting", playing: "In play", results: "Results", closing: "Closing",
+          }[court.phase] : court.phase;
         const names = court.participants.map((player) =>
           player.connected ? player.name : `${player.name} (reconnecting)`,
         );
@@ -876,15 +889,24 @@ export async function mountCryptball() {
           status,
           `${present}/${court.capacity} players`,
           ...names,
-          ...(court.watchers.length ? [`Watching · ${court.watchers.map(w => w.name).join(", ")}`] : []),
+          ...(!winter && court.watchers.length ? [`Watching · ${court.watchers.map(w => w.name).join(", ")}`] : []),
         ].join(" · ");
         row.append(description);
-        if (online?.lobby?.roomId === court.courtId) {
+        if (winter) {
+          const viewers = document.createElement("p");
+          viewers.className = "friends-court-viewers";
+          viewers.textContent = [watcherCount(court.spectators), ...[...court.watchers]
+            .sort((a, b) => (a.queuePosition ?? Number.MAX_SAFE_INTEGER) - (b.queuePosition ?? Number.MAX_SAFE_INTEGER))
+            .map(watcher => `${watcher.name}${watcher.queuePosition === undefined ? "" : ` (#${watcher.queuePosition} in line)`}${watcher.connected ? "" : " (reconnecting)"}`),
+          ].join(" · ");
+          row.append(viewers);
+        }
+        if (currentCourt === court.courtId) {
           const current = document.createElement("span");
           current.textContent = "Your court";
           row.append(current);
         } else if (court.phase !== "closing") {
-          if (waiting && court.participants.length < court.capacity) {
+          if (canJoin) {
             row.append(
               button(
                 "Join court",
@@ -892,31 +914,37 @@ export async function mountCryptball() {
               ),
             );
           }
-          if (court.watcherCapacity > 0) {
-          const watch = button(
-            "Watch",
-            () => void joinFriendsCourt(court.sportId, court.courtId, "watch"),
-          );
-          watch.disabled = court.spectators >= court.watcherCapacity;
-          if (watch.disabled) watch.textContent = "Viewing full";
-          row.append(watch);
-          if (!waiting && !watch.disabled) {
-            row.append(
-              button(
+          if (winter && !canJoin && !canWatch) {
+            const unavailable = document.createElement("span");
+            unavailable.className = "friends-court-full";
+            unavailable.textContent = "Court full";
+            row.append(unavailable);
+          } else if (court.watcherCapacity > 0) {
+            const watch = button(
+              canWatch ? "Watch" : "Viewing full",
+              () => void joinFriendsCourt(court.sportId, court.courtId, "watch"),
+            );
+            watch.disabled = !canWatch;
+            row.append(watch);
+            if ((!waiting || winter && !canJoin) && canWatch) {
+              row.append(button(
                 "Play next",
                 () => void joinFriendsCourt(court.sportId, court.courtId, "queue"),
-              ),
-            );
-          }
+              ));
+            }
           }
         }
         section.append(row);
       }
       if (id === "snowball") {
         section.append(onlineSidePreference());
+        const actions = document.createElement("div");
+        actions.className = "friends-snowball-actions";
         for (const mode of ["snowball", "snowball-teams"] as const) {
-          section.append(button(`New ${snowballVariantName(mode)} court`, () => void joinFriendsCourt(mode, undefined, "play", true)));
+          if (!online) actions.append(button(`Play ${snowballVariantName(mode)}`, () => void joinFriendsCourt(mode)));
+          actions.append(button(`New ${snowballVariantName(mode)} court`, () => void joinFriendsCourt(mode, undefined, "play", true)));
         }
+        section.append(actions);
       } else if (courts.length) {
         section.append(
           button(
@@ -977,12 +1005,18 @@ export async function mountCryptball() {
   }
   function renderFriendsPanel(collapse = false) {
     const focus = rememberFocus(friendsPanel);
+    const focusedQueue = document.activeElement === friendsPanel.querySelector('[data-focus-key="watcher-queue"]');
     const summaryFocused =
       document.activeElement === friendsPanel.querySelector("summary");
-    const wasOpen = !collapse && (friendsPanel.querySelector("details")?.open ?? false);
+    const oldDetails = friendsPanel.querySelector("details");
+    const wasOpen = !collapse && (oldDetails?.open ?? false);
+    const scroll = wasOpen ? oldDetails?.scrollTop ?? 0 : 0;
     friendsPanel.replaceChildren();
     friendsPanel.hidden = !friendsSession || !online;
-    if (friendsPanel.hidden) return;
+    if (friendsPanel.hidden || !online) return;
+    const lobby = online.lobby;
+    const winter = !!lobby && isSnowballSport(lobby.sportId);
+    friendsPanel.classList.toggle("winter-friends-panel", winter);
     const details = document.createElement("details");
     details.open = wasOpen;
     const summary = document.createElement("summary");
@@ -997,33 +1031,44 @@ export async function mountCryptball() {
     );
     details.append(button("Copy lobby link", copyGroupInvite));
     details.append(button("Leave court", leaveFriendsCourt));
-    if (online?.spectator) {
+    if (online.spectator && !winter) {
       const watching = document.createElement("p");
       watching.textContent = "Watching · read only";
       watching.className = "watching-status";
       details.append(watching);
     }
-    game.dataset.spectator = String(online?.spectator ?? false);
-    const queued = !!online?.lobby?.spectators?.find(
-      (viewer) => viewer.id === online?.participantId,
-    )?.queued;
-    summary.textContent = online?.spectator
-      ? queued
-        ? "Watching · Queued for next match"
-        : "Watching · Friends & courts"
+    game.dataset.spectator = String(online.spectator);
+    const viewers = lobby?.spectators ?? [];
+    const viewer = viewers.find(viewer => viewer.id === online?.participantId);
+    const queued = viewer?.queued === true;
+    if (winter) {
+      const position = lobby.queue?.indexOf(online.participantId ?? "") ?? -1;
+      const role = online.spectator ? position >= 0 ? `#${position + 1} in line` : "Watching" : "";
+      summary.textContent = ["Court", watcherCount(viewers.length), role].filter(Boolean).join(" · ");
+      if (screen !== "online-lobby" && screen !== "results") {
+        if (viewer) {
+          const action = button(queued ? "Leave queue" : "Play next", toggleSnowballQueue);
+          action.dataset.focusKey = "watcher-queue";
+          action.setAttribute("aria-disabled", String(!viewer.connected || online.status !== "joined" || online.queueRequestPending));
+          details.append(action);
+        }
+        details.append(renderCourtWatchers(lobby, online.participantId));
+      }
+    } else summary.textContent = online.spectator
+      ? queued ? "Watching · Queued for next match" : "Watching · Friends & courts"
       : "Friends & courts";
-    if (queued && notice.textContent?.includes("Requesting"))
+    if (!winter && queued && notice.textContent?.includes("Requesting"))
       notice.textContent =
         "Queued for the next match. This match remains watch only.";
     const elsewhere = directory?.courts.find(court =>
       court.courtId !== online?.lobby?.roomId && (court.participants.length || court.watchers.length));
-    if (elsewhere) {
+    if (elsewhere && !winter) {
       const activity = document.createElement("small");
       const names = [...elsewhere.participants, ...elsewhere.watchers].map(person => person.name);
       activity.textContent = `${onlineSportLabel(elsewhere.sportId)} · ${names.join(", ")}`;
       summary.append(activity);
     }
-    if (online?.spectator && screen !== "results")
+    if (!winter && online.spectator && screen !== "results")
       details.append(
         button(
           online.lobby?.spectators?.find(
@@ -1037,14 +1082,22 @@ export async function mountCryptball() {
           },
         ),
       );
-    if (queued)
+    if (!winter && queued)
       Array.from(details.querySelectorAll<HTMLButtonElement>("button"))
         .find((action) => action.textContent === "Queued for next match")
         ?.setAttribute("disabled", "");
     directoryContents(details);
     friendsPanel.append(details);
+    details.scrollTop = scroll;
     restoreFocus(friendsPanel, focus);
+    if (focusedQueue) (details.querySelector<HTMLElement>('[data-focus-key="watcher-queue"]') ?? summary).focus({ preventScroll: true });
     if (summaryFocused) summary.focus();
+  }
+  function toggleSnowballQueue() {
+    if (!online?.lobby) return;
+    online.toggleNextMatchQueue();
+    renderLobby(online.lobby);
+    renderFriendsPanel();
   }
   function rememberCourt(lobby?: Lobby) {
     if (!directory) return;
@@ -1053,9 +1106,32 @@ export async function mountCryptball() {
       if (!lobby) sessionStorage.removeItem(key);
       else sessionStorage.setItem(key, JSON.stringify({
         sportId: lobby.sportId, courtId: lobby.roomId,
-        intent: lobby.seats.some(seat => seat.id === online?.participantId) ? "play" : "watch",
+        intent: rememberedCourtIntent(lobby, online?.participantId),
+        ...(lobby.sportId === "snowball-teams" && { preferredSide: preferredOnlineSide }),
       }));
     } catch {}
+  }
+  function rememberedCourtIntent(lobby: Lobby | undefined, participantId: string | null | undefined): CourtIntent {
+    if (lobby?.seats.some(seat => seat.id === participantId)) return "play";
+    if (lobby && isSnowballSport(lobby.sportId) && participantId && lobby.queue?.includes(participantId)) return "queue";
+    return "watch";
+  }
+  type ViewRecovery = "interrupted" | "restoring-queue";
+  function retryFriendsView(id: SportId, courtId: string, intent: CourtIntent, generation: number, recovery: ViewRecovery) {
+    // The old connection can reserve a full court's last viewer slot for 15 seconds.
+    const delays = recovery === "restoring-queue" ? [2000, 4000, 10000] : [1000, 2000, 3000];
+    const delay = delays[watcherRetry];
+    if (delay === undefined) return false;
+    const request = courtRequest;
+    const retry = ++watcherRetry;
+    notice.textContent = recovery === "restoring-queue"
+      ? `Waiting for your old connection to release the viewing spot… (${retry}/${delays.length})`
+      : `Reconnecting your view… (${retry}/${delays.length})`;
+    setTimeout(() => {
+      if (generation === onlineJoinGeneration && request === courtRequest && friendsSession)
+        void joinFriendsCourt(id, courtId, intent, false, recovery);
+    }, delay);
+    return true;
   }
   function leaveFriendsCourt() {
     releaseLandscape();
@@ -1074,10 +1150,13 @@ export async function mountCryptball() {
     courtId?: string,
     intent: CourtIntent = "play",
     newCourt = false,
-    recovering = false,
+    recovering: false | ViewRecovery = false,
     restore = false,
   ) {
-    if (!friendsSession) return;
+    if (!friendsSession || (courtId && online?.lobby?.roomId === courtId)) return;
+    if (courtId && pendingCourt?.courtId === courtId && pendingCourt.intent === intent && pendingCourt.generation === onlineJoinGeneration) return;
+    const target = courtId ? { courtId, intent, generation: onlineJoinGeneration } : null;
+    pendingCourt = target;
     const request = ++courtRequest;
     let generation = onlineJoinGeneration;
     if (!recovering) watcherRetry = 0;
@@ -1110,24 +1189,24 @@ export async function mountCryptball() {
           if (status === "reconnecting")
             notice.textContent = reconnectingDescription();
           else if (status === "joined") notice.textContent = "";
+          if (isSnowballSport(id) && status !== "left" && next?.lobby) {
+            renderLobby(next.lobby);
+            renderFriendsPanel();
+          }
         },
         onCourtLeave: (code) => {
           if (online !== next || generation !== onlineJoinGeneration) return;
           if (code === 4000 && transferringCourt === online) return;
           const retryCourt = online?.lobby?.roomId;
           const wasWatching = online?.spectator;
+          const retryIntent = rememberedCourtIntent(online?.lobby ?? undefined, online?.participantId);
           online = null;
           lifecycle.pause();
           friendsPanel.hidden = true;
           renderDirectory();
-          if (code === 4001 && wasWatching && retryCourt && watcherRetry < 3) {
-            const retry = ++watcherRetry;
-            notice.textContent = `Reconnecting your view… (${retry}/3)`;
-            setTimeout(() => {
-              if (generation === onlineJoinGeneration && friendsSession)
-                void joinFriendsCourt(id, retryCourt, "watch", false, true);
-            }, retry * 1000);
-          } else {
+          // Colyseus also emits 4003 locally after its reconnect attempts run out.
+          const viewInterrupted = code === 4001 || (isSnowballSport(id) && code === 4003);
+          if (!(viewInterrupted && wasWatching && retryCourt && retryFriendsView(id, retryCourt, retryIntent, generation, "interrupted"))) {
             rememberCourt();
             notice.textContent =
               code === 4002
@@ -1154,6 +1233,7 @@ export async function mountCryptball() {
         releaseAdmission = resolve;
       });
       await previousAdmission;
+      let lostPlayerSeat = false;
       try {
         if (!current()) {
           await candidate.leave();
@@ -1161,8 +1241,10 @@ export async function mountCryptball() {
         }
         transferringCourt = source;
         if (!restore || !courtId || !(await candidate.reconnectCourt(courtId))) {
+          lostPlayerSeat = restore && intent === "play" && isSnowballSport(id);
           await candidate.connectReservation(
-            reservation ?? (await owner.court(id, courtId, intent, false, avatar)),
+            reservation ?? (await owner.court(id, courtId, lostPlayerSeat ? "watch" : intent, false, avatar,
+              id === "snowball-teams" ? preferredOnlineSide : undefined)),
           );
         }
         await candidate.waitForCourtReady();
@@ -1200,23 +1282,32 @@ export async function mountCryptball() {
         await next.leave();
         return;
       }
+      notice.textContent = "";
       if (next.lobby) renderLobby(next.lobby);
       renderFriendsPanel();
-      if (restore && intent === "play" && next.spectator && next.lobby?.phase !== "results") {
+      if (restore && intent === "play" && next.spectator && next.lobby?.phase !== "results" &&
+          (lostPlayerSeat || !isSnowballSport(id))) {
         notice.textContent = "Your player seat could not be restored. You are watching. Choose Play next to join the next-match queue.";
         const details = friendsPanel.querySelector("details");
-        if (details) details.open = true;
+        if (details && (!isSnowballSport(id) || screen !== "online-lobby")) details.open = true;
       }
       lifecycle.resume();
       await audio.engine.unlock();
     } catch (error) {
       if (next && online !== next) void next.leave();
       if (current()) {
-        if (restore && !online) rememberCourt();
-        notice.textContent =
-          error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error);
+        const restoreQueue = (restore && intent === "queue") || recovering === "restoring-queue";
+        const viewFull = /(?:court is full|is already full|room "[^"]+" is locked)/i.test(message);
+        if (isSnowballSport(id) && courtId && !online &&
+            ((restoreQueue && viewFull && retryFriendsView(id, courtId, intent, generation, "restoring-queue")) ||
+             (recovering === "interrupted" && retryFriendsView(id, courtId, intent, generation, recovering)))) return;
+        if ((restore || recovering) && !online) rememberCourt();
+        notice.textContent = message;
         if (!online) renderDirectory();
       }
+    } finally {
+      if (pendingCourt === target) pendingCourt = null;
     }
   }
   function snowballVariantName(id: SportId) {
@@ -1348,13 +1439,15 @@ export async function mountCryptball() {
     if (!current || !onlineVictory || onlineVictory.session !== current) return;
     const { result, snapshot } = onlineVictory;
     const participantId = current.participantId;
-    const locked = current.nextMatchRequested;
+    const winterViewer = lobby.friends && isSnowballSport(lobby.sportId) &&
+      lobby.spectators?.some(viewer => viewer.id === participantId);
+    const locked = winterViewer ? current.queueRequestPending : current.nextMatchRequested;
     const reconnecting = current.status !== "joined";
     const mounted = screen === "results" && paintedVictory?.result === result;
     if (mounted && paintedVictory?.lobby === lobby &&
         paintedVictory.locked === locked && paintedVictory.reconnecting === reconnecting) return;
     paintedVictory = { result, lobby, locked, reconnecting };
-    const panel = renderVictoryPanel({ lobby: { ...lobby, result }, snapshot, participantId, locked, reconnecting });
+    const panel = renderVictoryPanel({ lobby: { ...lobby, result }, snapshot, participantId, locked, reconnecting, sittingOut: current.sittingOut });
     if (mounted) {
       for (const selector of [".victory-final", ".victory-live", ".victory-next-heading", ".victory-next-status", "[data-result-action=rematch]"]) {
         const oldNode = overlay.querySelector<HTMLElement>(selector);
@@ -1393,6 +1486,9 @@ export async function mountCryptball() {
     if (action.dataset.resultAction === "leave") {
       if (friendsSession) leaveFriendsCourt();
       else title();
+    } else if (online.lobby?.friends && isSnowballSport(online.lobby.sportId) &&
+        online.lobby.spectators?.some(viewer => viewer.id === online?.participantId)) {
+      toggleSnowballQueue();
     } else if (online.lobby?.phase === "results") {
       requestLandscape();
       online.requestNextMatch();
@@ -1436,15 +1532,17 @@ export async function mountCryptball() {
     const focusKey = active instanceof HTMLElement && overlay.contains(active) ? active.dataset.focusKey : undefined;
     const focus = rememberFocus(overlay);
     const scroll = overlay.scrollTop;
-    const key = JSON.stringify([lobby, online.pendingAppearance]);
+    const winterFriends = !!friendsSession && isSnowballSport(sportId);
+    const key = JSON.stringify([lobby, online.pendingAppearance, winterFriends && online.status, winterFriends && online.queueRequestPending]);
     if (key === onlineLobbyKey) return;
     onlineLobbyKey = key;
     screen = "online-lobby";
     const seat = lobby.seats.find((seat) => seat.id === online?.participantId);
+    const viewer = lobby.spectators?.find(viewer => viewer.id === online?.participantId);
     const battleRoyale = sportId === "snowball";
     const snowballTeams = sportId === "snowball-teams";
     const winter = isSnowballSport(sportId);
-    const appearance = winter && seat?.connected && !online.spectator && lobby.phase === "waiting"
+    const appearance = winter && seat?.connected && lobby.phase === "waiting"
       ? {
           skin: online.pendingAppearance?.skin ?? seat.skin ?? "knight",
           color: seat.avatarColor ?? (snowballTeams ? lobby.teamIds[seat.team] : snowballSeatColor(Number(seat.playerId.slice(7)))),
@@ -1464,7 +1562,7 @@ export async function mountCryptball() {
       : snowballTeams ? "2v2, 3v3 or 4v4 · First to two rounds"
       : sportId === "crypt-guardian" ? "2 allies versus the guardian" : "2 versus 2";
     menu(
-      lobby.phase === "countdown"
+      winterFriends && online.sittingOut ? "Sitting out this match" : lobby.phase === "countdown"
         ? "Starting match"
         : winter ? canStart || teamStart === "start" ? "Ready to start" : "Waiting for players"
         : friendsSession ? lobby.seats.filter(seat => seat.connected).length < 2 ? "Needs 1 more player" : "Ready to start" : "The next match",
@@ -1474,7 +1572,8 @@ export async function mountCryptball() {
         ? `${shuffle ? "Shuffle · " : ""}${courtLabel} · Private court ${lobby.roomId} · ${matchup}`
         : `${shuffle ? "Shuffle · " : ""}${courtLabel} · Public court · ${matchup}`,
       [
-        ...(!seat && friendsSession ? [[lobby.spectators?.find(viewer => viewer.id === online?.participantId)?.queued ? "Queued for next match" : "Play next", () => online?.playNext()] as [string, () => void]] : []),
+        ...(!seat && friendsSession ? [[viewer?.queued ? winterFriends ? "Leave queue" : "Queued for next match" : "Play next",
+          winterFriends ? toggleSnowballQueue : () => online?.playNext()] as [string, () => void]] : []),
         ...((!friendsSession || winter) && lobby.phase === "waiting" && seat
           ? [[seat.ready ? "Ready ✓" : "Ready", () => online?.ready()] as [string, () => void]] : []),
         ...(canStart
@@ -1495,6 +1594,10 @@ export async function mountCryptball() {
     const readyButton = overlay.querySelector<HTMLButtonElement>(".menu-actions button");
     if (["Ready", "Ready ✓"].includes(readyButton?.textContent ?? "")) readyButton!.dataset.focusKey = "lobby-ready";
     if (seat?.ready && readyButton?.textContent === "Ready ✓") readyButton.disabled = true;
+    if (winterFriends && viewer && readyButton) {
+      readyButton.dataset.focusKey = "watcher-queue";
+      readyButton.setAttribute("aria-disabled", String(!viewer.connected || online.status !== "joined" || online.queueRequestPending));
+    }
     const roster = document.createElement("div");
     roster.className = "lobby-roster";
     for (const team of (sportId === "crypt-guardian" || battleRoyale ? [0] : [0, 1])) {
@@ -1584,6 +1687,7 @@ export async function mountCryptball() {
       });
       overlay.querySelector(".menu-actions")!.append(copy);
     }
+    if (winterFriends) overlay.insertBefore(renderCourtWatchers(lobby, online.participantId), overlay.lastChild);
     if (wasLobby) {
       const nextFocus = focusKey && overlay.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(focusKey)}"]`);
       if (nextFocus && !nextFocus.matches(":disabled")) nextFocus.focus({ preventScroll: true });
@@ -2064,7 +2168,7 @@ export async function mountCryptball() {
       const symbol = snowMine?.phase === "gather" ? "◐" : snowMine?.phase === "empty" ? "○" : "●";
       const action = snowMine?.health === 0 ? "Out · spectating" : modeStatus(state, controlDevice());
       const health = snowMine ? `${snowMine.health}/3 HP` : "";
-      writeText(modeSummary, !snowMine ? "Watching" : state.phase === "ready" ? health :
+      writeText(modeSummary, !snowMine ? online?.sittingOut ? "Sitting out this match" : "Watching" : state.phase === "ready" ? health :
         `${health} · ${snowMine.health ? symbol + " " : ""}${action}`);
     }
     bossMeter.hidden=!state.guardian; bossMeter.value=state.guardian?.hp??0;
@@ -2168,7 +2272,8 @@ export async function mountCryptball() {
     );
     if (newMode) writeText(prompt, snow ? state.phase === "ready"
       ? `THROWS IN ${Math.max(1, Math.ceil(state.phaseTicks / 60))}` : ""
-      : online?.spectator && winterTeams && state.dodge?.subphase !== "countdown" ? "WATCHING" : modeStatus(state, controlDevice()));
+      : online?.spectator && winterTeams && state.dodge?.subphase !== "countdown"
+        ? online.sittingOut ? "SITTING OUT THIS MATCH" : "WATCHING" : modeStatus(state, controlDevice()));
     status.dataset.urgent = String(state.phase === "ready" || state.phase === "goal" ||
       state.dodge?.subphase === "countdown");
     if (winterTeams && mine && !online?.spectator && state.dodge?.subphase === "countdown")

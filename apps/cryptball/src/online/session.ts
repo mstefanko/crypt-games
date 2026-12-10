@@ -125,6 +125,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   let authority: Observation | null = null;
   let finalObservation: { epoch: number; state: Observation } | null = null;
   let requestedNextEpoch: number | undefined;
+  let requestedQueue: boolean | undefined;
+  let sittingOutEpoch: number | undefined;
   let authoritativeControllers: Pick<Snapshot["checkpoint"]["state"]["controllers"][number],
     "id" | "team" | "playerId" | "active" | "revision">[] = [];
 
@@ -458,7 +460,16 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         return;
       }
       const initialWaiting = value.phase === "waiting" && !lobby;
+      const viewer = value.spectators?.find(viewer => viewer.id === next.sessionId);
+      if (value.friends && isSnowballSport(value.sportId) && viewer?.queued && lobby &&
+          value.epoch > lobby.epoch && lobby.seats.some(seat => seat.id === next.sessionId))
+        sittingOutEpoch = value.epoch;
+      if (!viewer?.queued) sittingOutEpoch = undefined;
       lobby = value;
+      if (requestedQueue !== undefined) {
+        if (!viewer?.connected || viewer.queued === requestedQueue || value.phase === "closing")
+          requestedQueue = undefined;
+      }
       const seat = value.seats.find(seat => seat.id === next.sessionId && seat.connected);
       if (isSnowballSport(value.sportId) && value.phase === "waiting" && seat) {
         // Every change broadcasts a lobby echo. Consume only the earliest matching
@@ -501,6 +512,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     );
     next.onDrop(() => {
       requestedNextEpoch = undefined;
+      requestedQueue = undefined;
       pendingAppearances.length = 0;
       events.length = 0;
       history = [];
@@ -681,6 +693,16 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       if (lobby?.phase === "results") requestNextMatch();
       else room?.send("play-next");
     },
+    toggleNextMatchQueue() {
+      if (!room || status !== "joined" || !lobby?.friends || !isSnowballSport(lobby.sportId) ||
+          lobby.phase === "closing" || requestedQueue !== undefined) return;
+      const viewer = lobby.spectators?.find(viewer => viewer.id === room?.sessionId);
+      if (!viewer?.connected) return;
+      requestedQueue = !viewer.queued;
+      room.send(requestedQueue ? "play-next" : "leave-queue");
+    },
+    get queueRequestPending() { return requestedQueue !== undefined; },
+    get sittingOut() { return sittingOutEpoch !== undefined && sittingOutEpoch === lobby?.epoch; },
     async connect(kind: "quick" | "private" | "join", code?: string) {
       setStatus("connecting");
       discoveringSport = kind === "join" || (kind === "quick" && !isSnowballSport(sportId) && options.shuffle === true);

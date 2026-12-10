@@ -5,6 +5,7 @@ import { service } from "./room";
 import type {
   CourtIntent,
   CourtMember,
+  CourtWatcher,
   FriendsDirectory,
 } from "../../cryptball/friends-protocol";
 export type { CourtIntent } from "../../cryptball/friends-protocol";
@@ -286,19 +287,22 @@ export class FriendsLobbyRoom extends Room {
       if (!rooms.some((room) => room.roomId === id)) this.courts.delete(id);
     const courts = rooms.map((room) => {
       const participants: CourtMember[] = [];
-      const watchers: CourtMember[] = [];
+      const watchers: CourtWatcher[] = [];
+      const queuePositions = new Map(room.authority.queue.map((id, index) => [id, index + 1]));
       for (const { memberId, sessionId } of room.membersInCourt()) {
         const player = room.authority.peers.get(sessionId);
         const person = player ?? room.authority.observers.get(sessionId);
         if (!person) continue;
         // A court connection can outlive its directory connection.
         members.set(memberId, { memberId, name: person.name });
-        const roster = player ? participants : watchers;
-        roster.push({
+        const member = {
           memberId,
           name: person.name,
           connected: person.connected,
-        });
+        };
+        const queuePosition = queuePositions.get(sessionId);
+        if (player) participants.push(member);
+        else watchers.push({ ...member, ...(queuePosition !== undefined && { queuePosition }) });
       }
       return {
         courtId: room.roomId,
@@ -370,19 +374,28 @@ export class FriendsLobbyRoom extends Room {
           ? value.intent
           : "play";
       let courtId =
-        typeof value.courtId === "string" ? value.courtId : undefined;
+        value.newCourt !== true && typeof value.courtId === "string" ? value.courtId : undefined;
       if (intent !== "play" && (!courtId || value.newCourt === true))
         throw Error("Choose an existing court to watch.");
       if (courtId && !this.courts.has(courtId))
         throw Error("This court is no longer available");
-      if (!courtId && value.newCourt !== true)
-        courtId = [...service.rooms].find(
+      if (!courtId && value.newCourt !== true) {
+        const compatible = [...service.rooms].filter(
           (r) =>
             this.courts.has(r.roomId) &&
-            r.authority.sportId === sportId &&
-            r.authority.phase === "waiting" &&
-            r.authority.peers.size < r.authority.capacity,
-        )?.roomId;
+            r.authority.sportId === sportId,
+        );
+        const snowball = isSnowballSport(sportId);
+        const available = snowball
+          ? compatible.filter(room => !room.locked && !room.hasReachedMaxClients())
+            .sort((a, b) => this.courts.get(a.roomId)! - this.courts.get(b.roomId)!)
+          : compatible;
+        const waiting = available.find(room => room.authority.hasWaitingSeatForNewPlayer);
+        const viewable = snowball
+          ? available.find(room => room.authority.canJoin("play"))
+          : undefined;
+        courtId = (waiting ?? viewable)?.roomId;
+      }
       if (!courtId) {
         const pendingKey =
           value.newCourt === true

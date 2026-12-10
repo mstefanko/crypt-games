@@ -6,6 +6,10 @@ export interface CourtMember {
   name: string;
   connected: boolean;
 }
+export interface CourtWatcher extends CourtMember {
+  /** One-based FIFO position, including reconnecting watchers. */
+  queuePosition?: number;
+}
 export interface FriendsDirectory {
   groupKey: string;
   revision: number;
@@ -18,7 +22,7 @@ export interface FriendsDirectory {
     phase: RoomPhase;
     capacity: number;
     spectators: number;
-    watchers: CourtMember[];
+    watchers: CourtWatcher[];
     participants: CourtMember[];
   }[];
 }

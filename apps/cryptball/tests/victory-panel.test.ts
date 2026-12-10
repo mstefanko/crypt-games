@@ -46,6 +46,31 @@ describe("online victory presentation", () => {
     expect(markup).not.toContain("Final score");
   });
 
+  it("shows the Snowball friends queue in server order and keeps opt-out available during countdown", () => {
+    const snapshot = createCryptballSession({ mode: "match", sportId: "snowball-teams" }).observe();
+    const lobby: Lobby = {
+      ...snapshot,
+      protocol: 1, build: "test", roomId: "room", private: true, friends: true, capacity: 8,
+      phase: "countdown", epoch: 2, countdown: 180, seats: [],
+      spectators: [
+        { id: "only", name: "Watch only", connected: true, generation: 1, queued: false },
+        { id: "local", name: "Local", connected: true, generation: 1, queued: true },
+        { id: "away", name: "Away", connected: false, generation: 1, queued: true },
+      ],
+      queue: ["away", "local"],
+    };
+    const options = { lobby, snapshot, participantId: "local", locked: false, reconnecting: false };
+    const { markup, labels } = victoryContent(options);
+    expect(labels.slice(-3)).toEqual(["Away", "Local", "Watch only"]);
+    expect(markup).toContain("3 watching");
+    expect(markup).toContain("Queued #1 · Reconnecting");
+    expect(markup).toContain("You’re #2 in line.");
+    expect(markup).toContain('aria-disabled="false">Leave queue');
+    expect(victoryContent({ ...options, sittingOut: true }).markup).toContain("You’re sitting out this match. You’re #2 in line.");
+    expect(victoryContent({ ...options, locked: true }).markup).toContain('aria-disabled="true">Leave queue');
+    expect(victoryContent({ ...options, reconnecting: true }).markup).toContain('aria-disabled="true">Leave queue');
+  });
+
   it("renders the winning team and only recorded player stats", () => {
     const snapshot = createCryptballSession({ mode: "match", sportId: "crypt-dodge" }).observe();
     snapshot.winner = 1;

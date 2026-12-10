@@ -630,6 +630,18 @@ kbd {
   font-size: 13px;
   margin: 0;
 }
+.friends-court:has(.friends-court-viewers) { flex-wrap: wrap; }
+.friends-court:has(.friends-court-viewers) p { flex-basis: 100%; overflow-wrap: anywhere; }
+.friends-court-viewers { color: #b6d7de; }
+.friends-court-full { color: #f0c995; font-size: 12px; }
+.friends-snowball-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.friends-snowball-actions button { min-height: 42px; padding: 6px; }
+.friends-sport .snow-side-choice select { min-width: 145px; }
 .friends-members {
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -669,6 +681,36 @@ kbd {
 #friends-panel .friends-sport {
   margin-top: 8px;
   padding: 8px;
+}
+.court-watchers {
+  width: min(740px, 100%);
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid #6c939a;
+  border-radius: 7px;
+  background: #15252de8;
+  color: #d9eded;
+  font-size: 12px;
+  text-align: left;
+}
+.court-watchers ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 4px 12px;
+  padding: 0;
+  margin: 5px 0 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+#friends-panel.winter-friends-panel details:not([open]) { padding: 0; }
+#friends-panel.winter-friends-panel details:not([open]) summary { padding: 5px 9px; }
+#friends-panel.winter-friends-panel details[open] { width: 340px; max-width: 100%; overscroll-behavior: contain; }
+#friends-panel.winter-friends-panel .court-watchers { margin-top: 8px; }
+#friends-panel.winter-friends-panel button { margin: 3px 5px 0 0; }
+#friends-panel button[aria-disabled="true"], .friends-waiting button[aria-disabled="true"] { opacity: .63; cursor: default; }
+@media (pointer: coarse) {
+  #friends-panel.winter-friends-panel details:not([open]) summary { padding-block: 9px; }
+  #friends-panel.winter-friends-panel button { min-height: 40px; }
 }
 .friends-directory .room-entry,
 #overlay .room-entry {
@@ -948,6 +990,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   align-content: safe center;
   overflow-y: auto;
 }
+#overlay.snowball-lobby.friends-waiting { padding-bottom: 48px; }
 .snowball-lobby .fine { position: static; }
 .snow-lobby-choices { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; font-size: 12px; }
 .snow-lobby-lineup {
@@ -1233,6 +1276,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   box-shadow: none;
 }
 .victory-actions .primary:not([aria-disabled="true"]):hover { background: #2f7770; }
+#overlay .victory-watch-count { margin: 5px 12px; color: #b6d7de; font-size: 12px; }
 
 @media (max-width: 560px) and (orientation: portrait) {
   #overlay.victory-mode:not([hidden]), #overlay:has(.victory-panel):not([hidden]) { padding: 8px; }

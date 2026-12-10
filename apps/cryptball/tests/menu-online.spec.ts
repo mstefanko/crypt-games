@@ -1,8 +1,19 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { join as joinPath } from "node:path";
+import type { FriendsDirectory } from "../friends-protocol";
+import type { Lobby } from "../protocol";
 
 async function identify(page: Page, name: string) {
   await page.getByRole("textbox", { name: "Player name" }).fill(name);
   await page.locator("form button[type=submit]").click();
+}
+
+function captureSpectatorEvidence(page: Page, info: TestInfo, filename: string) {
+  return page.screenshot({
+    path: process.env.CRYPTBALL_SPECTATOR_SCREENSHOTS
+      ? joinPath(process.env.CRYPTBALL_SPECTATOR_SCREENSHOTS, filename)
+      : info.outputPath(filename),
+  });
 }
 
 function dodge(page: Page) {
@@ -407,9 +418,14 @@ test("Snowball honors a preferred side before quick matchmaking and friends cour
   }
 });
 
-test("a friends link starts a Snowball Teams 2v2 once all four players are ready", async ({ browser }) => {
+test("a friends link starts Snowball Teams 2v2 and queues a late friend despite open spots", async ({ browser }, info) => {
   const [host, ...guests] = await Promise.all(Array.from({ length: 4 }, (_, i) =>
     browser.newPage(i === 0 ? { permissions: ["clipboard-read", "clipboard-write"] } : {})));
+  const viewer = await browser.newPage({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 844, height: 390 },
+  });
   const snowball = (page: Page) => page.locator("#overlay .friends-sport").filter({
     has: page.getByRole("heading", { name: "Snowball Fight", exact: true }),
   });
@@ -442,7 +458,247 @@ test("a friends link starts a Snowball Teams 2v2 once all four players are ready
       await expect(player.locator("canvas")).toHaveAttribute("data-rendered-players", "4", { timeout: 20000 });
       await expect(player.locator("#game")).toHaveAttribute("data-dodge-lives", "3,3,3,3");
     }
+
+    await viewer.goto(invite);
+    await identify(viewer, "Maple");
+    const court = snowball(viewer).locator(".friends-court");
+    await expect(court).toContainText("4/8 players");
+    await expect(court).toContainText("In play");
+    await expect(court.getByRole("button", { name: "Join court", exact: true })).toHaveCount(0);
+    await court.getByRole("button", { name: "Play next", exact: true }).click();
+    await expect(viewer.locator("#game")).toHaveAttribute("data-sport", "snowball-teams");
+    await expect(viewer.locator("#game")).toHaveAttribute("data-spectator", "true");
+    await expect(viewer.locator("#game")).toHaveAttribute("data-controlled-id", "");
+    await expect(viewer.locator("canvas")).toHaveAttribute("data-rendered-players", "4", { timeout: 20_000 });
+    await expect(viewer.locator("#friends-panel summary")).toContainText("#1 in line");
+    await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
+    await expect(viewer.locator("#clock")).not.toHaveText("1:30");
+    await expect(viewer.locator("#touch-cues")).toBeHidden();
+    await captureSpectatorEvidence(viewer, info, "09-teams-2v2-late-watcher-phone.png");
   } finally {
-    await Promise.all([host, ...guests].map(page => page.close()));
+    await Promise.all([host, ...guests, viewer].map(page => page.close()));
+  }
+});
+
+test("twelve Snowball friends see the live queue and a browser watcher takes the next turn", async ({ browser }, info) => {
+  test.setTimeout(180_000);
+  const { Client } = await import("@colyseus/sdk");
+  const { BUILD, PROTOCOL } = await import("../protocol");
+  const client = new Client(process.env.CRYPTBALL_TEST_SERVER ?? "http://127.0.0.1:2568");
+  const identity = { build: BUILD, protocol: PROTOCOL };
+  const rooms: import("@colyseus/sdk").Room[] = [];
+  const host = await browser.newPage();
+  const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors: string[] = [];
+  for (const page of [host, viewer]) page.on("pageerror", error => errors.push(error.message));
+  const capture = (page: Page, filename: string) => captureSpectatorEvidence(page, info, filename);
+  const snowball = (page: Page) => page.locator("#overlay .friends-sport").filter({
+    has: page.getByRole("heading", { name: "Snowball Fight", exact: true }),
+  });
+  const game = viewer.locator("#game");
+  const panel = viewer.locator("#friends-panel");
+  const summary = panel.locator("summary");
+  const results = viewer.locator('#overlay[aria-label="Match results"]');
+
+  try {
+    const founding = await client.create("friends", {
+      ...identity,
+      name: "Aspen",
+      foundingKey: crypto.randomUUID(),
+    });
+    rooms.push(founding);
+    let directory: FriendsDirectory | undefined;
+    founding.onMessage("directory", value => { directory = value; });
+    founding.send("refresh");
+    await expect.poll(() => directory?.groupKey).toBeTruthy();
+    const groupKey = directory!.groupKey;
+    const invite = `/games/cryptball/?group=${encodeURIComponent(groupKey)}`;
+    await host.goto(invite);
+    await identify(host, "Cedar");
+    await snowball(host).getByRole("button", { name: "New Battle Royale court", exact: true }).click();
+    await expect.poll(() => directory?.courts[0]?.courtId).toBeTruthy();
+    const courtId = directory!.courts[0]!.courtId;
+
+    async function joinPeer(name: string, intent: "play" | "watch", useFounding = false) {
+      const member = useFounding ? founding : await client.joinOrCreate("friends", {
+        ...identity, name, groupKey,
+      });
+      if (!useFounding) {
+        rooms.push(member);
+        member.onMessage("directory", () => {});
+      }
+      const reservation = new Promise<Parameters<typeof client.consumeSeatReservation>[0]>((resolve, reject) => {
+        member.onMessage("court-reservation", (reply) => resolve(reply.reservation));
+        member.onMessage("directory-error", (reply) => reject(Error(reply.message)));
+      });
+      member.send("court", { requestId: crypto.randomUUID(), sportId: "snowball", courtId, intent });
+      const court = await client.consumeSeatReservation(await reservation);
+      rooms.push(court);
+      court.onMessage("*", () => {});
+      return court;
+    }
+
+    const aspen = await joinPeer("Aspen", "play", true);
+    let lobby: Lobby | undefined;
+    aspen.onMessage("lobby", value => { lobby = value; });
+    const field = [aspen];
+    for (const name of ["Birch", "Fir", "Holly", "Juniper", "Larch", "Pine"])
+      field.push(await joinPeer(name, "play"));
+    const rowan = await joinPeer("Rowan", "play");
+    const spruce = await joinPeer("Spruce", "play");
+    await joinPeer("Willow", "watch");
+
+    const setup = host.locator(".snowball-lobby .court-watchers");
+    await expect(setup).toContainText("3 watching");
+    await expect(setup.getByRole("listitem")).toHaveText([
+      /Rowan.*Queued #1/, /Spruce.*Queued #2/, /Willow.*Watching/,
+    ]);
+    await expect.poll(() => lobby?.queue).toEqual([rowan.sessionId, spruce.sessionId]);
+    await capture(host, "01-setup-desktop.png");
+
+    await viewer.goto(invite);
+    await identify(viewer, "Maple");
+    const next = snowball(viewer).getByRole("button", { name: "Play next", exact: true });
+    await expect(next).toBeEnabled();
+    await capture(viewer, "02-full-lineup-directory-phone.png");
+
+    for (const player of field) player.send("ready");
+    await host.getByRole("button", { name: "Ready", exact: true }).click();
+    await expect(host.locator("#game")).toHaveAttribute("data-phase", "play", { timeout: 20_000 });
+    await expect(host.locator("#overlay")).toBeHidden({ timeout: 20_000 });
+    await expect(snowball(viewer).locator(".friends-court")).toContainText("In play");
+    await snowball(viewer).getByRole("button", { name: "Play Battle Royale", exact: true }).click();
+    await expect(game).toHaveAttribute("data-phase", "play", { timeout: 20_000 });
+    await expect(game).toHaveAttribute("data-spectator", "true");
+    await expect(game).toHaveAttribute("data-controlled-id", "");
+    await expect(viewer.locator("#touch-cues")).toBeHidden();
+    await expect(viewer.locator("canvas")).toHaveAttribute("data-rendered-players", "8");
+    await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
+    await expect(summary).toContainText("4 watching");
+    await expect(summary).toContainText("#3 in line");
+    await capture(viewer, "03-live-collapsed-phone.png");
+
+    await summary.click();
+    const liveRoster = panel.locator(".court-watchers");
+    await expect(liveRoster.getByRole("listitem")).toHaveText([
+      /Rowan.*Queued #1/, /Spruce.*Queued #2/, /Maple.*Queued #3/, /Willow.*Watching/,
+    ]);
+    await capture(viewer, "04-live-expanded-phone.png");
+
+    await panel.getByRole("button", { name: "Leave queue", exact: true }).click();
+    await expect(summary).toContainText("Watching");
+    await expect(summary).not.toContainText("in line");
+    await expect.poll(() => lobby?.queue).toEqual([rowan.sessionId, spruce.sessionId]);
+    await expect(game).toHaveAttribute("data-spectator", "true");
+    await panel.getByRole("button", { name: "Play next", exact: true }).click();
+    await expect(summary).toContainText("#3 in line");
+    const hostSummary = host.locator("#friends-panel summary");
+    await expect(hostSummary).toContainText("4 watching");
+    await capture(host, "05-live-player-desktop.png");
+
+    await expect(results).toBeVisible({ timeout: 105_000 });
+    const resultRoster = results.locator(".victory-live");
+    await expect(resultRoster).toContainText("4 watching");
+    await expect(resultRoster.getByRole("listitem").filter({ hasText: "Maple" })).toContainText("Queued #3");
+    await expect(resultRoster.getByRole("listitem").filter({ hasText: "Willow" })).toContainText("Watching");
+    await capture(viewer, "06-results-phone.png");
+    await resultRoster.getByRole("listitem").filter({ hasText: "Willow" }).scrollIntoViewIfNeeded();
+    await capture(viewer, "06b-results-queue-phone.png");
+    await viewer.setViewportSize({ width: 1280, height: 800 });
+    await results.locator(".victory-scroll").evaluate(element => { element.scrollTop = 0; });
+    await capture(viewer, "07-results-desktop.png");
+
+    await results.getByRole("button", { name: "Leave queue", exact: true }).click();
+    const resultPlayNext = results.getByRole("button", { name: "Play next", exact: true });
+    await expect(resultPlayNext).toBeEnabled();
+    await resultPlayNext.click();
+    await expect(resultRoster.getByRole("listitem").filter({ hasText: "Maple" })).toContainText("Queued #3");
+    await host.getByRole("button", { name: "Play again", exact: true }).click();
+    for (const player of field) player.send("rematch");
+    await expect.poll(() => lobby?.epoch, { timeout: 20_000 }).toBe(2);
+    await expect(game).toHaveAttribute("data-spectator", "false");
+    await expect(game).toHaveAttribute("data-controlled-id", /^player-\d$/);
+    await expect(game).toHaveAttribute("data-phase", "play", { timeout: 20_000 });
+    await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
+    await expect(summary).toContainText("4 watching");
+    await expect(summary).not.toContainText("in line");
+    await capture(viewer, "08-promoted-player-desktop.png");
+
+    await viewer.bringToFront();
+    await viewer.keyboard.down("c");
+    try {
+      await expect(game).toHaveAttribute("data-controlled-action", "duck");
+    } finally {
+      await viewer.keyboard.up("c");
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all([host.close(), viewer.close()]);
+    await Promise.allSettled(rooms.reverse().map(room => room.leave()));
+  }
+});
+
+test("a fresh Snowball watcher reload reclaims a full court spot at the end of the queue", async ({ browser }) => {
+  const { Client } = await import("@colyseus/sdk");
+  const { BUILD, PROTOCOL } = await import("../protocol");
+  const client = new Client(process.env.CRYPTBALL_TEST_SERVER ?? "http://127.0.0.1:2568");
+  const identity = { build: BUILD, protocol: PROTOCOL };
+  const connections: import("@colyseus/sdk").Room[] = [];
+  const viewer = await browser.newPage();
+  const summary = viewer.locator("#friends-panel summary");
+  try {
+    const founder = await client.create("friends", { ...identity, name: "Cedar", foundingKey: crypto.randomUUID() });
+    connections.push(founder);
+    let directory: FriendsDirectory | undefined;
+    founder.onMessage("directory", value => { directory = value; });
+    founder.send("refresh");
+    await expect.poll(() => directory?.groupKey).toBeTruthy();
+    const groupKey = directory!.groupKey;
+    async function joinCourt(member: import("@colyseus/sdk").Room, intent: "play" | "queue", courtId?: string) {
+      const reservation = new Promise<Parameters<typeof client.consumeSeatReservation>[0]>((resolve, reject) => {
+        member.onMessage("court-reservation", reply => resolve(reply.reservation));
+        member.onMessage("directory-error", reply => reject(Error(reply.message)));
+      });
+      member.send("court", { requestId: crypto.randomUUID(), sportId: "snowball", courtId, intent });
+      const court = await client.consumeSeatReservation(await reservation);
+      connections.push(court);
+      court.onMessage("*", () => {});
+      return court;
+    }
+    async function joinGroup(name: string) {
+      const member = await client.joinOrCreate("friends", { ...identity, groupKey, name });
+      connections.push(member);
+      member.onMessage("*", () => {});
+      return member;
+    }
+    const first = await joinCourt(founder, "play");
+    const second = await joinCourt(await joinGroup("Aspen"), "play", first.roomId);
+    first.send("ready");
+    second.send("ready");
+    await expect.poll(async () => {
+      first.send("start");
+      return directory?.courts[0]?.phase;
+    }).toMatch(/countdown|playing/);
+
+    await viewer.goto(`/games/cryptball/?group=${encodeURIComponent(groupKey)}`);
+    await identify(viewer, "Maple");
+    await viewer.getByRole("button", { name: "Play next", exact: true }).click();
+    await expect(summary).toContainText("#1 in line");
+    for (const name of ["Birch", "Fir", "Holly", "Juniper", "Larch", "Pine", "Rowan"])
+      await joinCourt(await joinGroup(name), "queue", first.roomId);
+    await expect(summary).toContainText("8 watching");
+
+    await viewer.evaluate(() => {
+      for (const key of Object.keys(sessionStorage))
+        if (key.startsWith("cryptball-reconnect:") && key.includes(":room:")) sessionStorage.removeItem(key);
+    });
+    await viewer.reload();
+    await expect(viewer.locator("#notice")).toContainText("Waiting for your old connection to release the viewing spot");
+    await expect(summary).toContainText("#8 in line", { timeout: 25_000 });
+    await expect(viewer.locator("#game")).toHaveAttribute("data-controlled-id", "");
+    await expect(summary).toContainText("8 watching");
+  } finally {
+    await viewer.close();
+    await Promise.allSettled(connections.reverse().map(room => room.leave()));
   }
 });

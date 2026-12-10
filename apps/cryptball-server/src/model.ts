@@ -44,8 +44,10 @@ import {
   type Seat,
   type Snapshot,
 } from "@onepage/cryptball/protocol";
+import type { CourtIntent } from "../../cryptball/friends-protocol";
 
 interface WaitingObserver extends Observer {
+  matchesPlayed: number;
   skin?: SnowballSkin;
   preferredSide?: Team;
 }
@@ -63,6 +65,9 @@ interface Peer extends Seat {
   held: CommandFrame;
   suspended: boolean;
   rematch: boolean;
+  consecutiveMatches: number;
+  matchesPlayed: number;
+  preferredSide?: Team;
   window: number;
   received: number;
   effective: CommandFrame;
@@ -121,6 +126,13 @@ export class MatchAuthority {
   get capacity() {
     return this.seatOrder.length;
   }
+  private get rotatesSnowballPlayers() {
+    return this.friends && isSnowballSport(this.sportId);
+  }
+  private get assemblingTeamsReplay() {
+    return this.friends && this.sportId === "snowball-teams" &&
+      this.phase === "waiting" && this.replayCountdown;
+  }
   get teamIds(): TeamSelection {
     return this.session.observe().teamIds;
   }
@@ -168,10 +180,14 @@ export class MatchAuthority {
     const peer = this.peers.get(id);
     if (this.sportId !== "snowball-teams" || this.phase !== "waiting" ||
         !peer?.connected || (side !== 0 && side !== 1)) return false;
-    if (peer.team === side) return true;
+    if (peer.team === side) {
+      peer.preferredSide = side;
+      return true;
+    }
     const slot = this.freeSlots().find(slot => this.slotSide(slot) === side);
     if (slot === undefined) return false;
     peer.playerId = `player-${slot}`;
+    peer.preferredSide = side;
     peer.ready = false;
     this.assign();
     this.lobbyRevision++;
@@ -196,17 +212,31 @@ export class MatchAuthority {
     return (preferredSide === 0 ? firstSide[0] : preferredSide === 1 ? secondSide[0] : undefined) ??
       (firstSide.length >= secondSide.length ? firstSide[0]! : secondSide[0]!);
   }
-  private admitsAsObserver(intent?: string) {
+  private admitsAsObserver(intent: CourtIntent) {
     return this.friends && (intent === "watch" || intent === "queue" ||
-      this.phase !== "waiting" || this.peers.size >= this.capacity);
+      this.phase !== "waiting" || this.peers.size >= this.capacity ||
+      (this.assemblingTeamsReplay && this.peers.size >= this.minimumPlayers));
   }
-  canJoin(intent?: string) {
+  get hasWaitingSeatForNewPlayer() {
+    if (this.phase !== "waiting" || this.peers.size >= this.capacity) return false;
+    if (!this.admitsAsObserver("play")) return true;
+    const ahead = this.connectedQueue().length;
+    return this.waitingQueueSeats(ahead + 1) > ahead;
+  }
+  private connectedQueue() {
+    return this.queue.filter(id => this.observers.get(id)?.connected);
+  }
+  canJoin(intent: CourtIntent = "play") {
     if (this.phase === "closing") return false;
-    return this.admitsAsObserver(intent)
-      ? this.observers.size < this.watcherCapacity
-      : this.phase === "waiting" && this.peers.size < this.capacity;
+    if (!this.admitsAsObserver(intent))
+      return this.phase === "waiting" && this.peers.size < this.capacity;
+    if (this.rotatesSnowballPlayers && intent !== "watch" && this.phase === "waiting") {
+      const eligible = this.connectedQueue().length + 1;
+      return this.observers.size + 1 - this.waitingQueueSeats(eligible) <= this.watcherCapacity;
+    }
+    return this.observers.size < this.watcherCapacity;
   }
-  admit(id: string, name: string, preferredTeamId?: unknown, intent?: string, skin?: unknown, preferredSide?: unknown) {
+  admit(id: string, name: string, preferredTeamId?: unknown, intent: CourtIntent = "play", skin?: unknown, preferredSide?: unknown) {
     if (skin !== undefined && !isSnowballSkin(skin)) throw Error("Unknown character.");
     if (preferredTeamId !== undefined && !isTeamId(preferredTeamId))
       throw Error("Unknown team.");
@@ -216,13 +246,15 @@ export class MatchAuthority {
     if (!this.canJoin(intent)) throw Error("Court is full");
     if (!this.admitsAsObserver(intent)) return this.join(id, name, preferredTeamId, skin, preferredSide);
     const observer: WaitingObserver = {
+      matchesPlayed: 0,
       skin: isSnowballSport(this.sportId) && isSnowballSkin(skin) ? skin : undefined,
       id, name: name.slice(0, 24), connected: true, generation: 1, queued: false,
       ...(this.sportId === "snowball-teams" && { preferredSide }),
     };
     this.observers.set(id, observer);
     this.lobbyRevision++;
-    if (intent === "queue") this.playNext(id);
+    if (intent === "queue" || (this.rotatesSnowballPlayers && intent === "play"))
+      this.playNext(id);
     return this.peers.get(id) ?? observer;
   }
   join(id: string, name: string, preferredTeamId?: unknown, skin?: unknown, preferredSide?: Team, retainedPlayerId?: string): Peer {
@@ -267,6 +299,9 @@ export class MatchAuthority {
       held: {},
       suspended: false,
       rematch: false,
+      consecutiveMatches: 0,
+      matchesPlayed: 0,
+      preferredSide,
       window: this.tick,
       received: 0,
       effective: {},
@@ -649,17 +684,39 @@ export class MatchAuthority {
     this.lobbyRevision++;
     return true;
   }
+  leaveQueue(id: string) {
+    const observer = this.observers.get(id);
+    if (!observer?.connected || !observer.queued) return false;
+    observer.queued = false;
+    this.queue = this.queue.filter(queuedId => queuedId !== id);
+    this.lobbyRevision++;
+    return true;
+  }
+  private waitingQueueSeats(eligible: number) {
+    const seats = Math.min(eligible, this.capacity - this.peers.size);
+    const count = this.peers.size + seats;
+    if (this.assemblingTeamsReplay && count >= this.minimumPlayers && count % 2)
+      return Math.max(0, seats - 1);
+    return seats;
+  }
   // A waiting court is already assembling its next match. Once countdown
   // starts, only the results transition is allowed to assign a different seat.
   private seatWaitingQueue() {
     if (!this.friends || this.phase !== "waiting") return;
-    for (const id of this.queue) {
-      if (this.peers.size >= this.capacity) break;
-      const observer = this.observers.get(id);
-      if (!observer?.connected) continue;
+    const eligible = this.connectedQueue();
+    const queued = eligible.slice(0, this.waitingQueueSeats(eligible.length));
+    let slots: Map<string, string> | undefined;
+    if (this.assemblingTeamsReplay) {
+      const peers = [...this.peers.values()];
+      const planned = this.balancedReplaySlots([...peers, ...queued.map(id => this.observers.get(id)!)]);
+      if (planned && peers.every(peer => planned.get(peer.id) === peer.playerId)) slots = planned;
+    }
+    for (const id of queued) {
+      const observer = this.observers.get(id)!;
       this.observers.delete(id);
-      const peer = this.join(id, observer.name, undefined, observer.skin, observer.preferredSide);
+      const peer = this.join(id, observer.name, undefined, observer.skin, observer.preferredSide, slots?.get(id));
       peer.generation = observer.generation + 1;
+      peer.matchesPlayed = observer.matchesPlayed;
       peer.ready = this.replayCountdown;
     }
     this.queue = this.queue.filter(id => this.observers.has(id));
@@ -675,8 +732,13 @@ export class MatchAuthority {
     if (this.phase !== "results") return;
     const peers = [...this.peers.values()];
     const connected = peers.filter(peer => peer.connected);
-    const queued = this.queue.filter(id => this.observers.get(id)?.connected);
-    const returning = connected.filter(peer => peer.rematch).map(peer => peer.id);
+    const queued = this.connectedQueue();
+    const voters = connected.filter(peer => peer.rematch);
+    if (this.rotatesSnowballPlayers) {
+      voters.sort((a, b) => a.consecutiveMatches - b.consecutiveMatches || a.matchesPlayed - b.matchesPlayed ||
+        Number(a.playerId.slice(7)) - Number(b.playerId.slice(7)));
+    }
+    const returning = voters.map(peer => peer.id);
     const chosen = [...queued, ...returning].slice(0, this.capacity);
     if (!expired) {
       const voterReconnecting = peers.some(peer => peer.rematch && !peer.connected);
@@ -684,6 +746,13 @@ export class MatchAuthority {
           connected.length !== returning.length || voterReconnecting) return;
     }
 
+    if (this.friends && this.sportId === "snowball-teams" &&
+        chosen.length >= this.minimumPlayers && chosen.length % 2) {
+      const last = chosen.at(-1)!;
+      // A promoted watcher also frees space for any voter trimmed from the lineup.
+      if (this.observers.has(last) || this.observers.size < this.watcherCapacity || queued.length)
+        chosen.pop();
+    }
     const nextFriendsSeats = this.friends ? this.reseatFriends(chosen, returning) : [];
     if (!this.friends) {
       for (const id of this.peers.keys()) {
@@ -713,13 +782,17 @@ export class MatchAuthority {
       this.sportId = modes[(modes.indexOf(this.sportId) + stride) % modes.length]!;
     }
     this.createNextSession();
+    const replaySlots = this.balancedReplaySlots(nextFriendsSeats);
     for (const member of nextFriendsSeats) {
       const peer = this.join(
         member.id, member.name, undefined, member.skin,
-        "playerId" in member ? undefined : member.preferredSide,
-        "playerId" in member && isSnowballSport(this.sportId) ? member.playerId : undefined,
+        member.preferredSide,
+        replaySlots?.get(member.id) ??
+          ("playerId" in member && isSnowballSport(this.sportId) ? member.playerId : undefined),
       );
       peer.generation = member.generation + 1;
+      peer.matchesPlayed = member.matchesPlayed;
+      if ("playerId" in member) peer.consecutiveMatches = member.consecutiveMatches;
     }
 
     for (const peer of this.peers.values()) {
@@ -748,15 +821,46 @@ export class MatchAuthority {
     this.replayCountdown = chosen.length > 0;
     this.resumeReplayCountdown();
   }
+  private balancedReplaySlots(members: readonly (Peer | WaitingObserver)[]) {
+    if (this.sportId !== "snowball-teams" || members.length < this.minimumPlayers || members.length % 2)
+      return;
+    const assignments = new Map<string, string>();
+    const available = new Set(this.seatOrder);
+    const remaining: [number, number] = [members.length / 2, members.length / 2];
+    const assign = (id: string, slot: number) => {
+      assignments.set(id, `player-${slot}`);
+      available.delete(slot);
+      remaining[this.slotSide(slot)]--;
+    };
+    const assignSide = (id: string, side: Team) =>
+      assign(id, [...available].find(slot => this.slotSide(slot) === side)!);
+
+    // Keep as many incumbents in their exact slots as the balanced roster permits.
+    for (const member of members) {
+      if ("playerId" in member && remaining[member.team])
+        assign(member.id, Number(member.playerId.slice(7)));
+    }
+    for (const member of members) {
+      const side = member.preferredSide;
+      if (!assignments.has(member.id) && side !== undefined && remaining[side])
+        assignSide(member.id, side);
+    }
+    for (const member of members) {
+      if (!assignments.has(member.id)) assignSide(member.id, remaining[0] ? 0 : 1);
+    }
+    return assignments;
+  }
   private reseatFriends(chosen: string[], returning: string[]) {
     const previous = new Map(
       [...this.observers.values(), ...this.peers.values()].map(p => [p.id, p]),
     );
     const seats = chosen.map(id => previous.get(id)!);
-    // Keep returning Snowball players in their existing slots before filling vacancies.
+    // Reseat returning Snowball players first so they can keep their existing slots.
     if (isSnowballSport(this.sportId))
       seats.sort((a, b) => Number("playerId" in b) - Number("playerId" in a));
     for (const id of chosen) this.observers.delete(id);
+    this.queue = this.queue.filter(id => this.observers.has(id));
+    const queued = this.rotatesSnowballPlayers;
     for (const id of returning) {
       if (chosen.includes(id) || this.observers.size >= this.watcherCapacity) continue;
       const peer = this.peers.get(id)!;
@@ -765,13 +869,14 @@ export class MatchAuthority {
         name: peer.name,
         connected: true,
         generation: peer.generation + 1,
-        queued: false,
-        preferredSide: this.sportId === "snowball-teams" ? peer.team : undefined,
+        matchesPlayed: peer.matchesPlayed,
+        queued,
+        preferredSide: this.sportId === "snowball-teams" ? peer.preferredSide ?? peer.team : undefined,
         skin: peer.skin,
       });
+      if (queued) this.queue.push(id);
     }
     this.peers.clear();
-    this.queue = this.queue.filter(id => this.observers.has(id));
     return seats;
   }
   private createNextSession() {
@@ -840,6 +945,10 @@ export class MatchAuthority {
         }),
       };
       for (const p of this.peers.values()) {
+        if (this.rotatesSnowballPlayers) {
+          p.consecutiveMatches++;
+          p.matchesPlayed++;
+        }
         p.active = p.connected && !p.suspended;
         p.lastInput = p.lastControl = this.tick;
         p.safetyCancel = false;

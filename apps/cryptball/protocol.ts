@@ -194,6 +194,7 @@ export interface Lobby {
   resultsTicksRemaining?: number;
   friends?: boolean;
   spectators?: Observer[];
+  /** Observer IDs in FIFO order, including reconnecting watchers. */
   queue?: string[];
   shuffle?: boolean;
   teamIds: TeamSelection;

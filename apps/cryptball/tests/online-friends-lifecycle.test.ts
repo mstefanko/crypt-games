@@ -193,11 +193,23 @@ it.each([["cryptball", 4], ["snowball", 8], ["snowball-teams", 8]] as const)(
   const full = capacity + 8;
   for (let i = 1; i < full; i++) {
     const member = await directory(groupKey);
-    players.push(await join(member, { courtId: court.roomId, sportId }));
+    const reservation = sportId === "cryptball" ? { courtId: court.roomId, sportId } : { sportId };
+    const joined = await join(member, reservation);
+    expect(joined.roomId).toBe(court.roomId);
+    players.push(joined);
   }
   const extra = await directory(groupKey);
   expect(new Set(extra.state.members.map((m: any) => m.name)).size).toBe(full + 1);
   await until(() => extra.state.courts.some((entry: any) => entry.courtId === court.roomId && entry.capacity === capacity && entry.participants.length === capacity && entry.spectators === 8));
+  if (sportId !== "cryptball") {
+    const queuePositions = () => extra.state.courts[0].watchers.map((w: { queuePosition?: number }) => w.queuePosition);
+    expect(queuePositions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    players[capacity]!.send("leave-queue");
+    await until(() => queuePositions()[0] === undefined);
+    expect(queuePositions()).toEqual([undefined, 1, 2, 3, 4, 5, 6, 7]);
+    players[capacity]!.send("play-next");
+    await until(() => queuePositions()[0] === 8);
+  }
   await expect(reserve(extra, { courtId: court.roomId, sportId })).rejects.toThrow();
   const token = players[0]!.reconnectionToken;
   players[0]!.connection.close(4010, "reload");
@@ -262,12 +274,15 @@ it("uses preferred sides, seats a queued viewer, and starts balanced four-player
   await until(() => lobby?.seats.length === 3);
   expect(lobby!.lineup).toEqual(lineup);
 
-  const late = await join(await directory(host.state.groupKey), { ...options, intent: "watch" });
-  let lateLobby: Lobby | undefined;
-  late.onMessage("lobby", value => { lateLobby = value; });
-  late.send("play-next");
-  await until(() => lateLobby?.queue?.includes(late.sessionId) === true);
-  expect(lateLobby!.lineup).toEqual(lineup);
+  const late = await join(await directory(host.state.groupKey), { sportId });
+  expect(late.roomId).toBe(court.roomId);
+  await until(() => lobby?.queue?.includes(late.sessionId) === true);
+  expect(lobby!.lineup).toEqual(lineup);
+
+  const newCourt = await join(await directory(host.state.groupKey), { sportId, courtId: court.roomId, newCourt: true });
+  expect(newCourt.roomId).not.toBe(court.roomId);
+  const waiting = await join(await directory(host.state.groupKey), { sportId });
+  expect(waiting.roomId).toBe(newCourt.roomId);
 });
 
 it("rejects superseded transfers and tickets issued to members who explicitly left", async () => {

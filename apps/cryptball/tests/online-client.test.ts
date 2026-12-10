@@ -77,6 +77,41 @@ beforeEach(() => {
     removeItem: (key: string) => storage.delete(key),
   });
 });
+it("waits for authoritative Snowball queue changes and permits opt-out in countdown", async () => {
+  const match = new MatchAuthority("room", true, "snowball-teams", false, true);
+  match.admit("p0", "Viewer", undefined, "watch");
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball-teams", groupKey: "group" });
+  await client.connect("join", "room");
+  const receiveLobby = fake.messages.get("lobby")!;
+  receiveLobby(match.lobby());
+  fake.messages.get("snapshot")!(encodeSnapshot(match.observerSnapshot([])));
+
+  client.toggleNextMatchQueue();
+  client.toggleNextMatchQueue();
+  expect(fake.sent.filter(([type]) => type === "play-next")).toHaveLength(1);
+  expect(client.queueRequestPending).toBe(true);
+  expect(client.lobby?.queue).toEqual([]);
+
+  const viewer = { ...match.lobby().spectators![0]!, queued: true };
+  const countdown = { ...match.lobby(), phase: "countdown", spectators: [viewer], queue: ["p0"] };
+  receiveLobby(countdown);
+  expect(client.queueRequestPending).toBe(false);
+  client.toggleNextMatchQueue();
+  expect(fake.sent.filter(([type]) => type === "leave-queue")).toHaveLength(1);
+  expect(client.queueRequestPending).toBe(true);
+  receiveLobby({ ...countdown, spectators: [{ ...viewer, queued: false }], queue: [] });
+  expect(client.queueRequestPending).toBe(false);
+  expect(client.spectator).toBe(true);
+  expect(client.sittingOut).toBe(false);
+
+  match.remove("p0");
+  match.join("p0", "Returning player");
+  receiveLobby({ ...match.lobby(), phase: "results" });
+  receiveLobby({ ...countdown, epoch: 2 });
+  expect(client.sittingOut).toBe(true);
+  receiveLobby({ ...countdown, epoch: 2, spectators: [{ ...viewer, queued: false }], queue: [] });
+  expect(client.sittingOut).toBe(false);
+});
 it("corrects and replays an in-flight hockey carry turn and dash from canonical pocket state", async () => {
   const authority = new MatchAuthority("room", true, "cryptcheck");
   for (const id of ["p0", "p1", "p2", "p3"]) {
