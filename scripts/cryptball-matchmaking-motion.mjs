@@ -16,6 +16,8 @@ const sports = [
   "rift-volley",
   "cryptcheck",
   "crypt-dodge",
+  "snowball",
+  "snowball-teams",
 ];
 const impairment = { seed: 42, jitterMs: 20, stallRate: 0.008, stallMs: 90 };
 
@@ -27,6 +29,12 @@ function ballEvidence(state) {
     tick: state.tick,
     phase: state.phase,
     score: state.score.join("-"),
+    ...(state.sportId === "snowball-teams" && {
+      athletes: state.players.map(p => ({
+        id: p.id, x: p.x / 256, y: p.y / 256, lives: state.dodge.athletes[p.id].lives,
+        speed: Math.hypot(p.vx, p.vy) / 256,
+      })),
+    }),
     x: b.x / 256,
     y: b.y / 256,
     z: (b.z ?? 0) / 256,
@@ -54,13 +62,16 @@ function recordFrame(
   covered,
   evidence,
   submitted,
+  observation,
+  geometry,
 ) {
   if (!frames) return;
   const balls = (state.dodge?.balls ?? [])
     .filter((b) => !b.retired)
     .map((b) => {
       const sprite = presenter.sprites.get(
-        b.id === "dodge-0" ? "ball" : "ball.extra." + b.id,
+        state.sportId === "snowball-teams" ? "ball.extra.team." + b.id :
+          b.id === "dodge-0" ? "ball" : "ball.extra." + b.id,
       );
       return {
         id: b.id,
@@ -74,7 +85,17 @@ function recordFrame(
         sprite: sprite?.visible ? [sprite.x, sprite.y] : null,
       };
     });
-  const freeBall = !state.dodge && !state.possessionId ? state.ball : null;
+  for (const [slot, shot] of (state.snowball?.shots ?? []).entries()) {
+    const sprite = presenter.sprites.get("ball.extra.shot." + slot);
+    balls.push({
+      id: shot.ownerId + ":" + shot.sequence, throwId: shot.spawnTick,
+      mode: "hostile-flight", holder: null,
+      x: shot.x / 256, y: shot.y / 256,
+      vx: shot.vx * 60 / 256, vy: shot.vy * 60 / 256,
+      sprite: sprite?.visible ? [sprite.x, sprite.y] : null,
+    });
+  }
+  const freeBall = !state.snowball && !state.dodge && !state.possessionId ? state.ball : null;
   const bodies = [
     ...state.players,
     ...(freeBall ? [{ ...freeBall, id: "ball" }] : []),
@@ -84,7 +105,52 @@ function recordFrame(
     y: p.y / 256,
     z: (p.z ?? 0) / 256,
     speed: Math.hypot(p.vx, p.vy, p.vz ?? 0) / 256,
+    lives: state.dodge?.athletes[p.id]?.lives,
   }));
+  const checkpoints = window.motionCheckpoints?.splice(0) ?? [];
+  const correction = window.motionCorrection;
+  window.motionCorrection = null;
+  const unblended = window.motionUnblended;
+  const attempt = window.motionHandoffAttempt;
+  window.motionUnblended = null;
+  window.motionHandoffAttempt = null;
+  const old = frames.at(-1);
+  const ground = state.sportId === "snowball-teams" ? bodies.filter(body => body.id === window.motionDeparted).map(body => {
+    const current = { x: Math.round(body.x * 256), y: Math.round(body.y * 256) };
+    const prior = old?.bodies.find(p => p.id === body.id);
+    const before = correction?.before.athletes?.find(p => p.id === body.id);
+    const after = correction?.after.athletes?.find(p => p.id === body.id);
+    const contact = (a, b) => geometry.contact(
+      { x: Math.round(a.x * 256), y: Math.round(a.y * 256) },
+      { x: Math.round((b.x - a.x) * 256), y: Math.round((b.y - a.y) * 256) },
+      0, geometry.radius,
+    );
+    const target = unblended?.[body.id];
+    const attemptedStand = attempt && geometry.stand({
+      x: Math.round(attempt.x * 256), y: Math.round(attempt.y * 256),
+    });
+    const attemptedContact = attempt && ((prior && contact(prior, attempt)) ||
+      (target && contact(attempt, target)));
+    const holder = observation.players.find(p => p.id === body.id);
+    const ball = balls.find(b => b.mode === "held" && b.holder === body.id);
+    const expected = ball && observation.dodge.balls.find(b =>
+      b.id === ball.id && b.mode.state === "held" && b.mode.holderId === body.id);
+    return {
+      id: body.id,
+      stand: geometry.stand(current),
+      stepClear: prior && !contact(prior, body),
+      attempt: attempt && { ...attempt, stand: attemptedStand, contact: attemptedContact },
+      attemptBlocked: attempt?.span > 1 && (!attemptedStand || Boolean(attemptedContact)),
+      correctionClear: before && after && !contact(before, after),
+      correctionEndpointsStand: before && after && [before, after].every(p =>
+        geometry.stand({ x: Math.round(p.x * 256), y: Math.round(p.y * 256) })),
+      attachmentError: expected && holder ? Math.hypot(
+        ball.x - body.x - (expected.physical.x - holder.x) / 256,
+        ball.y - body.y - (expected.physical.y - holder.y) / 256,
+      ) : null,
+      heldBall: expected?.id,
+    };
+  }) : undefined;
   const frame = frames.length;
   const at = performance.now();
   const stamp = document.getElementById("motion-sync");
@@ -114,7 +180,167 @@ function recordFrame(
     covered: Boolean(covered || online?.suspended),
     balls,
     bodies,
+    departed: window.motionDeparted,
+    checkpoints,
+    correction,
+    ground,
+    unblended,
+    renderMs: window.motionRenderMs,
+
   });
+}
+
+const bodyDistance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+const athlete = (frame, id) => frame?.bodies?.find(body => body.id === id);
+const sampleAthlete = (state, id) => state?.athletes?.find(body => body.id === id);
+const bodyTravel = (prev, next, before, after) =>
+  Math.max(before.speed, after.speed) *
+  (Math.max((next.at - prev.at) / 1000, (next.tick - prev.tick) / 60) + 1 / 60);
+
+function inspectSnowballHandoffs(frames, scenario) {
+  const moving = scenario === "snowball-moving-handoff";
+  const focused = moving || scenario === "snowball-handoff";
+  const failures = [], handoffEdges = [], handoffs = [], benchTransitions = [];
+  let lastCheckpoint, pending, measuring;
+  for (const [frame, next] of frames.entries()) {
+    const prev = frames[frame - 1];
+    for (const checkpoint of next.checkpoints ?? []) {
+      const sameMatch = lastCheckpoint?.epoch === checkpoint.epoch &&
+        lastCheckpoint.generation === checkpoint.generation &&
+        lastCheckpoint.participantId === checkpoint.participantId &&
+        lastCheckpoint.round === checkpoint.round;
+      if (!sameMatch) pending = measuring = null;
+      if (sameMatch) {
+        for (const current of checkpoint.controllers) {
+          if (current.playerId !== next.departed || current.id === checkpoint.participantId) continue;
+          const prior = lastCheckpoint.controllers.find(c =>
+            c.id === current.id && c.playerId === current.playerId);
+          if (current.active) pending = measuring = null;
+          if (prior?.active && current.active === false && current.revision !== prior.revision &&
+              lastCheckpoint.lives[current.playerId] > 0 && checkpoint.lives[current.playerId] > 0) {
+            pending = {
+              id: current.playerId, participant: current.id,
+              fromRevision: prior.revision, toRevision: current.revision,
+              checkpointTick: checkpoint.tick, seq: checkpoint.seq,
+              acceptedAt: checkpoint.at, livingBots: checkpoint.livingBots,
+            };
+          }
+        }
+      }
+      lastCheckpoint = checkpoint;
+    }
+    if (!prev || prev.epoch !== next.epoch || prev.round !== next.round || prev.score !== next.score)
+      continue;
+    for (const body of next.bodies ?? []) {
+      const old = athlete(prev, body.id);
+      const oldLives = old?.lives ?? sampleAthlete(prev.evidence?.submitted, body.id)?.lives;
+      const lives = body.lives ?? sampleAthlete(next.evidence?.submitted, body.id)?.lives;
+      if (oldLives !== 1 || lives !== 0) continue;
+      const authority = sampleAthlete(next.evidence?.authority, body.id);
+      const atBench = authority?.lives === 0 && bodyDistance(body, authority) === 0;
+      benchTransitions.push({ frame, tick: next.tick, id: body.id, atBench, step: bodyDistance(old, body) });
+      if (focused && !atBench)
+        failures.push({ frame, id: body.id, kind: "bench pose did not match the same-frame authority" });
+    }
+    if ([prev, next].some(f => f.screen !== "play" || f.phase !== "play" || f.covered)) {
+      pending = measuring = null;
+      continue;
+    }
+    if (pending && next.correction) {
+      const id = pending.id;
+      const old = athlete(prev, id), body = athlete(next, id);
+      const before = sampleAthlete(next.correction.before, id);
+      const after = sampleAthlete(next.correction.after, id);
+      const rawCorrection = before && after ? bodyDistance(before, after) : 0;
+      const limit = before?.speed >= 48 ? 56 : 32;
+      const ground = next.ground?.find(body => body.id === id);
+      const sameTick = !next.correction.reset && next.correction.before.tick === next.correction.after.tick;
+      handoffEdges.push({
+        ...pending, frame, tick: next.tick, correctionTick: next.correction.after.tick,
+        sameTick, rawCorrection, limit, correctionClear: ground?.correctionClear,
+        predictedSpeed: before?.speed,
+        step: old && body ? bodyDistance(old, body) : null,
+        speed: old?.speed, lives: old?.lives, heldBall: ground?.heldBall,
+        blended: next.unblended?.[id]?.blending ?? false,
+      });
+      if (sameTick && rawCorrection > limit && next.unblended?.[id]?.blending)
+        failures.push({ frame, id, kind: "handoff blended beyond the correction cap", rawCorrection, limit });
+      if (sameTick &&
+          old?.lives > 0 && body?.lives > 0 && before?.lives > 0 && after?.lives > 0 &&
+          rawCorrection > 12 && rawCorrection <= limit && ground?.correctionEndpointsStand) {
+        measuring = {
+          ...pending, frame, tick: next.tick, correctionTick: next.correction.after.tick,
+          rawCorrection, limit, clearCorrection: ground.correctionClear, startedAt: next.at,
+          maxStep: 0, maxExcess: 0, heldFrames: 0, blendedFrames: 0,
+          convergenceMs: null, guardedFallbackMs: null,
+          samples: [],
+        };
+        handoffs.push(measuring);
+      }
+      pending = null;
+    }
+    if (!measuring) continue;
+    const { id, startedAt, clearCorrection } = measuring;
+    const elapsed = next.at - startedAt;
+    const old = athlete(prev, id), body = athlete(next, id);
+    if (elapsed > 300 || !old?.lives || !body?.lives) {
+      measuring = null;
+      continue;
+    }
+    const ground = next.ground?.find(body => body.id === id);
+    const base = next.unblended?.[id];
+    const step = bodyDistance(old, body);
+    const allowance = bodyTravel(prev, next, old, body) + 12;
+    const gap = base ? bodyDistance(body, base) : null;
+    measuring.samples.push({ frame, elapsed, step, allowance, gap, ground, blending: base?.blending });
+    measuring.maxStep = Math.max(measuring.maxStep, step);
+    measuring.maxExcess = Math.max(measuring.maxExcess, step - allowance);
+    if (ground?.heldBall) {
+      measuring.heldFrames++;
+      if (ground.attachmentError > 1 / 256)
+        failures.push({ frame, id, kind: "held snowball detached from submitted athlete", error: ground.attachmentError });
+    }
+    if (clearCorrection && step > allowance)
+      failures.push({ frame, id, kind: "excessive living bot handoff step", step, allowance });
+    const guardedFallback = measuring.blendedFrames && gap === 0 && !base.blending &&
+      ground?.attemptBlocked && ground.stand;
+    if ((clearCorrection || base?.blending) && !guardedFallback) {
+      if (!ground?.stepClear || !ground.stand)
+        failures.push({ frame, id, kind: "handed-off athlete crossed ground cover" });
+    }
+    if (!clearCorrection && base?.blending)
+      failures.push({ frame, id, kind: "handoff blended across a blocked correction" });
+    if (base?.blending) measuring.blendedFrames++;
+    if (gap === 0 && !base.blending && (measuring.blendedFrames || !clearCorrection || elapsed === 0)) {
+      if (guardedFallback) measuring.guardedFallbackMs = elapsed;
+      else if (measuring.blendedFrames) measuring.convergenceMs = elapsed;
+      measuring = null;
+    }
+  }
+  const clear = handoffs.filter(handoff => handoff.clearCorrection);
+  if (focused && !clear.some(handoff => !moving || (handoff.limit === 56 && handoff.rawCorrection > 32)))
+    failures.push({ kind: moving
+      ? "focused moving scenario missed a living clear correction above 32 units"
+      : "focused scenario missed a living, clear, above-threshold remote handoff" });
+  for (const handoff of clear) {
+    if (focused && !handoff.heldFrames)
+      failures.push({ frame: handoff.frame, id: handoff.id, kind: "focused handoff missed held snowball coverage" });
+    if (focused && handoff.convergenceMs === null && handoff.guardedFallbackMs === null)
+      failures.push({ frame: handoff.frame, id: handoff.id, kind: "focused handoff missed a blended return to the exact pose within 300ms" });
+  }
+  const departureAt = handoffEdges[0]?.acceptedAt;
+  const postDropFrames = frames.filter(f => f.at >= departureAt && f.at < departureAt + 5000);
+  const checkpoints = postDropFrames.flatMap(f => (f.checkpoints ?? []).filter(c => c.at >= departureAt)
+    .map(c => ({ ageTicks: f.tick - c.tick, livingBots: c.livingBots, horizon: c.reconciledTick - c.tick, reconcileMs: c.reconcileMs })));
+  const renders = postDropFrames.map(f => f.renderMs).filter(Number.isFinite);
+  const p95 = values => values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1] ?? null;
+  return {
+    failures, handoffEdges, handoffs, benchTransitions,
+    postDropPerformance: {
+      checkpoints, renderCount: renders.length, renderP95Ms: p95(renders),
+      reconcileP95Ms: p95(checkpoints.map(c => c.reconcileMs)),
+    },
+  };
 }
 
 export function inspect(sport, frames, scenario) {
@@ -122,7 +348,10 @@ export function inspect(sport, frames, scenario) {
     flightPairs = 0,
     heldFrames = 0,
     softenedHandoffs = 0;
-  const failures = [],
+  const snowballHandoffs = sport === "snowball-teams"
+    ? inspectSnowballHandoffs(frames, scenario)
+    : undefined;
+  const failures = [...(snowballHandoffs?.failures ?? [])],
     largeSteps = [],
     transitions = [],
     launchOpportunities = [];
@@ -332,10 +561,6 @@ export function inspect(sport, frames, scenario) {
     }
     // Advisory: contacts, separation and authoritative corrections also move bodies.
     // These belong in the trace, even when there is no evidence of a rewind.
-    const seconds = Math.max(
-      (next.at - prev.at) / 1000,
-      (next.tick - prev.tick) / 60,
-    );
     for (const body of next.bodies ?? []) {
       const old = prev.bodies.find((p) => p.id === body.id);
       if (!old) continue;
@@ -356,7 +581,7 @@ export function inspect(sport, frames, scenario) {
             step,
           });
       }
-      const travel = Math.max(body.speed, old.speed) * (seconds + 1 / 60);
+      const travel = bodyTravel(prev, next, old, body);
       if (step > travel + 12 && category === "continuous play")
         largeSteps.push({
           frame: i,
@@ -405,7 +630,7 @@ export function inspect(sport, frames, scenario) {
   }
   if (
     playFrames < 60 ||
-    (sport === "crypt-dodge"
+    (["crypt-dodge", "snowball", "snowball-teams"].includes(sport)
       ? !flightPairs
       : scenario === "kick-restart"
         ? false
@@ -444,6 +669,12 @@ export function inspect(sport, frames, scenario) {
     flightPairs,
     heldFrames,
     softenedHandoffs,
+    ...(snowballHandoffs && {
+      handoffEdges: snowballHandoffs.handoffEdges,
+      handoffs: snowballHandoffs.handoffs,
+      benchTransitions: snowballHandoffs.benchTransitions,
+      postDropPerformance: snowballHandoffs.postDropPerformance,
+    }),
     evidenceQuality: frames.some((f) => f.evidence?.source === "pre-merge-v1")
       ? "pre-merge raw, authority and submitted snapshots"
       : "historical: raw snapshots absent or captured after merge; submitted launch checks only",
@@ -468,17 +699,22 @@ export function inspect(sport, frames, scenario) {
 
 async function collect() {
   const scenario = process.env.MOTION_SCENARIO;
-  if (scenario && scenario !== "kick-restart")
+  const movingDepartureKey = scenario === "snowball-moving-handoff" ? "KeyW" : null;
+  const focusedHandoff = Boolean(movingDepartureKey) || scenario === "snowball-handoff";
+  if (scenario && !["kick-restart", "snowball-handoff", "snowball-moving-handoff"].includes(scenario))
     throw Error("Unknown motion scenario: " + scenario);
   const requested =
     process.env.MOTION_SPORTS ??
     process.env.MOTION_SPORT ??
-    (scenario === "kick-restart" ? "cryptkick" : undefined);
+    (scenario === "kick-restart" ? "cryptkick" :
+      movingDepartureKey ? "snowball-teams" : focusedHandoff ? "snowball-teams,snowball" : undefined);
   const selected = requested
     ? [...new Set(requested.split(",").map((s) => s.trim()))]
     : sports;
   if (selected.some((s) => !sports.includes(s)))
     throw Error("Unknown online sport: " + requested);
+  if (focusedHandoff && !selected.includes("snowball-teams"))
+    throw Error(scenario + " requires snowball-teams");
   const videoDir =
     process.env.MOTION_VIDEO_DIR && resolve(process.env.MOTION_VIDEO_DIR);
   const port = Number(process.env.MOTION_WEB_PORT ?? 4268);
@@ -606,7 +842,27 @@ async function collect() {
                 "function confirmedObservation(observation: Observation): Observation {";
               if (!code.includes(entry))
                 throw Error("Missing pre-merge observation hook");
+              const replay = "diagnostics.replayMs = performance.now() - started;";
+              if (!code.includes(replay))
+                throw Error("Missing accepted checkpoint hook");
               return code
+                .replace(
+                  replay,
+                  replay + `if (window.motionFrames && sportId === "snowball-teams") {
+                    const athletes = snapshot.checkpoint.state.dodge.athletes;
+                    const controllers = snapshot.checkpoint.state.controllers.map(({id, playerId, active, revision}) => ({ id, playerId, active, revision }));
+                    (window.motionCheckpoints ??= []).push({
+                      seq: snapshot.snapshotSeq, tick: snapshot.tick,
+                      epoch: snapshot.epoch, generation: snapshot.generation,
+                      participantId: snapshot.participantId, at: performance.now(),
+                      round: snapshot.checkpoint.state.dodge.round,
+                      controllers, livingBots: snapshot.checkpoint.state.players.filter(p =>
+                        athletes[p.id].lives > 0 && !controllers.some(c => c.playerId === p.id && c.active)).length,
+                      lives: Object.fromEntries(Object.entries(athletes).map(([id, athlete]) => [id, athlete.lives])),
+                      reconciledTick: current.tick, reconcileMs: diagnostics.replayMs,
+                    });
+                  }`,
+                )
                 .replace(
                   entry,
                   entry +
@@ -623,18 +879,52 @@ async function collect() {
                     ")(authority)});",
                 );
             }
+            if (id.endsWith("/src/online/frame-interpolation.ts")) {
+              const draw = "return applyPoses(state, poses);";
+              const exceptional = "poses.set(id, drawn);";
+              const attempted = "const last = this.lastDrawn?.get(id);";
+              if (code.includes(exceptional) && !code.includes(attempted))
+                throw Error("Missing exceptional handoff candidate pose hook");
+              if (!code.includes(draw))
+                throw Error("Missing draw-pose hook");
+              return code.includes(exceptional)
+                ? code.replace(attempted, attempted + `if (window.motionFrames &&
+                    state.sportId === "snowball-teams" && id === "player:" + window.motionDeparted)
+                    window.motionHandoffAttempt = { x: candidate.x / 256, y: candidate.y / 256,
+                      span: Math.hypot(dx, dy) / 256 };`)
+                  .replace(exceptional, exceptional + `if (window.motionFrames &&
+                    state.sportId === "snowball-teams" && id === "player:" + window.motionDeparted)
+                    window.motionUnblended = { [window.motionDeparted]:
+                      { x: base.x / 256, y: base.y / 256, z: base.z / 256, blending: drawn !== base } };`)
+                : code.replace(draw, `if (window.motionFrames && state.sportId === "snowball-teams" && window.motionDeparted) {
+                    const pose = poses.get("player:" + window.motionDeparted);
+                    if (pose) window.motionUnblended = { [window.motionDeparted]:
+                      { x: pose.x / 256, y: pose.y / 256, z: pose.z / 256, blending: false } };
+                  }` + draw);
+            }
             if (!id.endsWith("/src/host.ts")) return;
             const submit = "stage.render(0);";
             if (!code.includes(submit))
               throw Error("Missing render submission hook");
-            return code.replace(
+            const capture = "if (correction) {";
+            const render = "      presenter.render(";
+            if (!code.includes(capture) || !code.includes(render))
+              throw Error("Missing presentation correction or render start hook");
+            return `import { coverContact as motionGroundContact, snowballCanStand as motionGroundStand } from "../sim/modes/snowball/geometry";
+              import { SNOW_BODY_RADIUS as motionGroundRadius } from "../sim/modes/snowball/spec";
+` + code
+              .replace(capture, capture + `if (window.motionFrames && correction.after.sportId === "snowball-teams")
+                window.motionCorrection = { before: (${ballEvidence.toString()})(correction.before),
+                  after: (${ballEvidence.toString()})(correction.after), reset: correction.reset };`)
+              .replace(render, "      const motionRenderStart = performance.now();\n" + render)
+              .replace(
               submit,
-              submit +
+              submit + "window.motionRenderMs = performance.now() - motionRenderStart;" +
                 "(" +
                 recordFrame.toString() +
                 ")(state,screen,presenter,online,window.motionFrames,window.motionPending?.get(observation),covered,window.motionEvidence?.get(observation),(" +
                 ballEvidence.toString() +
-                ")(state));",
+                ")(state),observation,{contact:motionGroundContact, stand:motionGroundStand, radius:motionGroundRadius});",
             );
           },
         },
@@ -652,13 +942,17 @@ async function collect() {
       ],
     });
     const report = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       scenario: scenario ?? "public-matchmaking",
       provenance: {
         collectedAt: new Date().toISOString(),
         label: process.env.MOTION_LABEL ?? null,
+        movingDepartureKey,
         scenario: scenario ?? "public-matchmaking",
-        fixture: scenario
+        fixture: focusedHandoff
+          ? "Three public clients with bots and ordered impairment. Close Charlie after the eighth input cycle while host observes the athlete alive under active remote control." +
+            (movingDepartureKey ? " Hold KeyW for 230ms before leaving." : "")
+          : scenario === "kick-restart"
           ? "Normal resetCourt(team=1), score 1-0, ready 120 ticks; player-2 remote strikes untouched free ball at default restart position"
           : null,
         commit: execFileSync("git", ["rev-parse", "HEAD"], {
@@ -712,17 +1006,22 @@ async function collect() {
             report.errors.push({ sport, message: error.message }),
           );
           await page.goto(origin + "/games/cryptball/?sport=" + sport);
-          for (const label of ["Play online", "Find a match"])
+          for (const label of ["Play online", ...(sport === "snowball-teams" ? ["4v4"] : []), "Find a match"])
             await page
               .getByRole("button", { name: label, exact: true })
               .click();
           await page.getByLabel("Player name", { exact: true }).fill(name);
-          await page.locator("form button[type=submit]").click();
+          await page.getByRole("button", { name: "Continue", exact: true }).click();
           await expect(page.locator(".lobby-roster")).toContainText(name);
         }
         const [host, peer, departing] = pages;
         await expect(host.locator(".lobby-roster")).toContainText("Charlie");
         await host.evaluate(() => (window.motionFrames = []));
+        if (sport === "snowball") {
+          await host.getByLabel("Fill empty spots with bots").check();
+          for (const page of pages)
+            await page.getByRole("button", { name: "Ready", exact: true }).click();
+        }
         await host
           .getByRole("button", { name: "Start with bots", exact: true })
           .click();
@@ -811,8 +1110,30 @@ async function collect() {
               await peer.keyboard.up("KeyJ");
             await delay(260);
             await host.keyboard.up(key);
+            if (sport.startsWith("snowball")) {
+              await host.keyboard.press("KeyE", { delay: 60 });
+              await delay(550);
+            }
             await peer.keyboard.press(i % 2 ? "KeyK" : "KeyJ");
-            if (i === 7) await departing.close();
+            if (i === 7) {
+              if (movingDepartureKey && sport === "snowball-teams") {
+                await departing.keyboard.down(movingDepartureKey);
+                await delay(230);
+              }
+              const id = await departing.locator("#game").getAttribute("data-controlled-id");
+              if (focusedHandoff && sport === "snowball-teams") {
+                const ready = await host.evaluate(id => {
+                  const frame = window.motionFrames.at(-1);
+                  const checkpoint = window.motionFrames.findLast(f => f.checkpoints.length)?.checkpoints.at(-1);
+                  return Boolean(id && frame?.phase === "play" && frame.controlledId !== id &&
+                    frame.bodies.some(body => body.id === id && body.lives > 0) &&
+                    checkpoint?.controllers.some(c => c.playerId === id && c.active));
+                }, id);
+                if (!ready) throw Error("Charlie is not a confirmed living remote athlete");
+              }
+              await host.evaluate(id => { window.motionDeparted = id; }, id);
+              await departing.close();
+            }
           }
         }
         report.sports[sport] = await host.evaluate(() => window.motionFrames);

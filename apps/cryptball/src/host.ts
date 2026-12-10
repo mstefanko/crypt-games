@@ -90,17 +90,24 @@ export async function mountCryptball() {
     "crypt-dodge": "pass while carrying or catch",
     "crypt-guardian": "pass while carrying, hold near a downed ally to revive, or dive",
   };
+  function controlDevice() {
+    return touchMode ? "touch" : usingSnowballPad ? "gamepad" : "keyboard";
+  }
   function controlsText() {
     if (touchMode) {
       const sides = `Drag on the ${prefs.leftHanded ? "right" : "left"} half to move. Use the ${prefs.leftHanded ? "left" : "right"} half for actions, even with one finger.`;
       const actions = `${touchGuidance[sportId]} Drag the action finger to aim.`;
       if (isSnowballSport(sportId))
-        return `${sides} ${actions} Hold Duck behind low cover. Tap Dive to move away from a shot. Tap the score to pause. Lift both fingers together to cancel a charge.`;
+        return `Drag on the ${prefs.leftHanded ? "right" : "left"} half to run. The ${prefs.leftHanded ? "left" : "right"} half aims and throws. ${actions} Hold Duck to crouch behind low cover. Tap Dive while moving to dive in that direction. Tap the score to pause.`;
       return `${sides} ${actions} To dash, lift the movement thumb, touch near its starting ring again, and drag quickly. Tap an ally ring to pass when playable or switch off-ball. Tap the score to pause. Lift both fingers together to cancel a charge.`;
     }
-    if (isSnowballSport(sportId))
-      return "WASD / arrows or left stick move. Stand still and press E / X to pack. J / left mouse / A also packs and throws. Aim with the mouse or right stick. Hold C / LB to crouch behind low cover and throw low. Press Space / L / RB or Shift / I to dive." +
-        (sportId === "snowball-teams" ? " Right-click to quick-throw." : "");
+    if (isSnowballSport(sportId)) {
+      const throwing = sportId === "snowball-teams" ? "Tap to throw or hold and release for a faster throw." : "Hold and release to throw.";
+      return usingSnowballPad
+        ? `Run with the left stick and aim with the right stick. When empty, stand still and press X or A to pack. With a snowball, use A. ${throwing} Hold LB to crouch behind low cover. Press RB to dive.`
+        : `Run with WASD or the arrow keys. You aim where you run, or you can point with the mouse. When empty, stand still and press E, J, or the left mouse button to pack. With a snowball, use J or the left mouse button. ${throwing} Hold C to crouch behind low cover. Press Space to dive (L, Shift, and I also work).` +
+          (sportId === "snowball-teams" ? " Right-click for a quick throw." : "");
+    }
     return `WASD / arrows move · J / left mouse ${sport().controls.strike.toLowerCase()} · K / middle mouse ${sport().controls.pass.toLowerCase()} · Right-click to ${secondaryGuidance[sportId]} · Shift / I ${sport().controls.slide.toLowerCase()}${sportId === "cryptcheck" ? " · E body-check" : ""} · Space / L ${sport().controls.dash.toLowerCase()} · Q switches`;
   }
   const canvas = document.createElement("canvas");
@@ -1824,9 +1831,15 @@ export async function mountCryptball() {
   }
   function help() {
     screen = "help";
+    const snowballMatch = sportId === "snowball"
+      ? "Two to eight players start with three lives and a packed snowball. The last survivor wins. At 90 seconds, survivors rank by remaining lives, then hits, then starting order."
+      : "Each player starts the round with three lives and a packed snowball. You can cross midfield. Rounds last 90 seconds. Win two rounds to take the match.";
+    const snowballRules = "Run as long as you like. Keep low cover between you and the thrower, then crouch to block high shots. Throw while crouched for a shorter low shot. Dive across a shot’s path to escape. If it hits you, you lose a life and the dive ends. After losing a life, you flash for two seconds. During the flash you absorb hits without losing another life, staggering, or restarting the timer.";
     menu(
       "How to play",
-      `${sport().description} ${sport().rules.join(". ")}. ${sport().scoring} ${controlsText()}${isSnowballSport(sportId) ? "" : touchMode ? " Movement and action regions can be swapped in Settings. Teammate rings appear when switching is available." : ". Aim with the mouse or your last movement direction. Hold the primary action to charge, then release. Q switches to a computer teammate."}${sportId === "cryptcheck" ? " Release movement to coast; move against your glide to brake before reversing. Aim turns your stick independently of your glide." : ""}`,
+      isSnowballSport(sportId)
+        ? `${snowballMatch} ${snowballRules} ${controlsText()}`
+        : `${sport().description} ${sport().rules.join(". ")}. ${sport().scoring} ${controlsText()}${touchMode ? " Movement and action regions can be swapped in Settings. Teammate rings appear when switching is available." : ". Aim with the mouse or your last movement direction. Hold the primary action to charge, then release. Q switches to a computer teammate."}${sportId === "cryptcheck" ? " Release movement to coast; move against your glide to brake before reversing. Aim turns your stick independently of your glide." : ""}`,
       [
         [
           "Back",
@@ -1955,7 +1968,7 @@ export async function mountCryptball() {
       portrait: winter ? { skin: seat?.skin ?? prefs.skin, uniform } : undefined,
     } : undefined;
     const wasOpening = game.dataset.opening === "true";
-    openingGuide.update(remaining, state.sportId, touchMode ? "touch" : usingSnowballPad ? "gamepad" : "keyboard", prefs.leftHanded, identity);
+    openingGuide.update(remaining, state.sportId, controlDevice(), prefs.leftHanded, identity);
     if (wasOpening !== (remaining > 0)) hudGeometry = undefined;
   }
   function positionOpeningGuide(state: typeof observation) {
@@ -1997,7 +2010,7 @@ export async function mountCryptball() {
       const action = winter ? "DIVE" : state.sportId === "cryptcheck" ? "POKE" : state.sportId === "rift-volley" ? "DIG" : "SLIDE";
       const time = Math.ceil((mine.slideReady - state.tick) / 60);
       writeText(slideStatus, mine.slideTicks > 0 ? action : mine.slideRecovery > 0 ? "RECOVER" :
-        time > 0 ? `${action} ${time}s` : winter ? "SPACE / L / RB · DIVE" : touchMode ? `FLICK · ${state.sportId === "cryptcheck" ? "CHECK" : action}` : `SHIFT / I · ${action}`);
+        time > 0 ? `${action} ${time}s` : winter ? usingSnowballPad ? "RB · DIVE" : "SPACE · DIVE" : touchMode ? `FLICK · ${state.sportId === "cryptcheck" ? "CHECK" : action}` : `SHIFT / I · ${action}`);
       slideStatus.style.color = TEAMS[state.teamIds[mine.team]].color;
     }
 
@@ -2024,7 +2037,7 @@ export async function mountCryptball() {
     if (!snow) writeText(modeSummary, state.guardian ? `${state.guardian.descriptor.name} · ${state.guardian.descriptor.weapon.toUpperCase()} · ${state.guardian.hp} / ${state.guardian.maxHp} HP` : winterTeams ? `ROUND ${state.dodge?.round ?? 1} · FIRST TO TWO` : "3 LIVES · BEST OF THREE");
     if (snow) {
       const symbol = snowMine?.phase === "gather" ? "◐" : snowMine?.phase === "empty" ? "○" : "●";
-      const action = snowMine?.health === 0 ? "Out · spectating" : modeStatus(state, touchMode);
+      const action = snowMine?.health === 0 ? "Out · spectating" : modeStatus(state, controlDevice());
       const health = snowMine ? `${snowMine.health}/3 HP` : "";
       writeText(modeSummary, !snowMine ? "Watching" : state.phase === "ready" ? health :
         `${health} · ${snowMine.health ? symbol + " " : ""}${action}`);
@@ -2127,7 +2140,7 @@ export async function mountCryptball() {
     );
     if (newMode) writeText(prompt, snow ? state.phase === "ready"
       ? `THROWS IN ${Math.max(1, Math.ceil(state.phaseTicks / 60))}` : ""
-      : online?.spectator && winterTeams && state.dodge?.subphase !== "countdown" ? "WATCHING" : modeStatus(state, touchMode));
+      : online?.spectator && winterTeams && state.dodge?.subphase !== "countdown" ? "WATCHING" : modeStatus(state, controlDevice()));
     status.dataset.urgent = String(state.phase === "ready" || state.phase === "goal" ||
       state.dodge?.subphase === "countdown");
     if (winterTeams && mine && !online?.spectator && state.dodge?.subphase === "countdown")

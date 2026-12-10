@@ -510,6 +510,19 @@ describe("Snowball free-for-all", () => {
     expect(resumed.drainEvents()).toEqual(live.drainEvents());
   });
 
+  it("agrees with the exact body sweep on routes grazing each cover edge", () => {
+    for (const prop of SNOW_COVER) {
+      const top = (prop.y - prop.depth / 2) * F - SNOW_BODY_RADIUS;
+      for (const offset of [-3, -2, -1, 0, 1, 2, 3]) {
+        const start = { x: (prop.x - prop.width / 2 - 20) * F, y: top + offset };
+        const goal = { x: (prop.x + prop.width / 2 + 20) * F, y: top + offset + 1 };
+        const motion = { x: goal.x - start.x, y: goal.y - start.y };
+        expect(routeSnowball(start, goal) === goal)
+          .toBe(coverTime(start, motion, 0, SNOW_BODY_RADIUS) === Infinity);
+      }
+    }
+  });
+
   it("routes around multiple obstacles using clear waypoint segments", () => {
     let start = { x: -155 * F, y: -39 * F };
     const goal = { x: 150 * F, y: 31 * F };
