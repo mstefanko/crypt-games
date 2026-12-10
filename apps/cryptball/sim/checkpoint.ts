@@ -8,7 +8,7 @@ import { validateTeamSelection } from "./team-identities";
 import { ROSTER, validateMatchConfig } from "./spec";
 import { isSportId, isSnowballSport, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sports-spec";
 import { validateDodgeState } from "./modes/crypt-dodge/index";
-import { SNOW_TEAM_BALL_LIMIT } from "./modes/crypt-dodge/spec";
+import { SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster } from "./modes/crypt-dodge/spec";
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
 import { validateSnowball } from "./modes/snowball/checkpoint";
@@ -29,13 +29,14 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    ![16, 17, 18, 19, 20, 21, 22, CHECKPOINT_VERSION].includes(checkpoint.version) ||
+    ![16, 17, 18, 19, 20, 21, 22, 23, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
-  if (checkpoint.version < 23 && s.sportId === "snowball-teams")
+  if (s.sportId === "snowball-teams" && (checkpoint.version < 23 ||
+    (checkpoint.version < 24 && s.dodge?.humanOnly)))
     throw Error("Incompatible team Snowball checkpoint");
   if (checkpoint.version < 20) {
     if (isSnowballSport(s.sportId)) throw Error(checkpoint.version >= 18
@@ -96,7 +97,9 @@ export function validateCheckpoint(
     !["match", "practice"].includes(s.mode) ||
     !["ready", "play", "goal", "results"].includes(s.phase) ||
     !Array.isArray(s.players) ||
-    (s.sportId === "snowball"
+    (s.sportId === "snowball-teams" && s.dodge?.humanOnly === true
+      ? !validSnowTeamRoster(s.players.map(p => p?.id))
+      : s.sportId === "snowball"
       ? s.players.length < 2 || s.players.length > sportPlayerCount(s.sportId)
       : s.players.length !== sportPlayerCount(s.sportId)) ||
     !Array.isArray(s.controllers) ||
@@ -122,10 +125,11 @@ export function validateCheckpoint(
   bounded(s.touchTick, -100, 10_000_000);
   const ids = s.players.map((p) => p.id);
   const teamSize = sportTeamSize(s.sportId);
+  const stableSeatIds = isSnowballSport(s.sportId);
   for (const [i, p] of s.players.entries()) {
-    const slot = s.sportId === "snowball" ? Number(p.id?.slice(7)) : i;
+    const slot = stableSeatIds ? Number(p.id?.slice(7)) : i;
     if (
-      (s.sportId === "snowball"
+      (stableSeatIds
         ? !isSnowballId(p.id) || (i > 0 && ids[i - 1] >= p.id)
         : p.id !== `player-${i}`) ||
       p.team !== (slot < teamSize ? 0 : 1) ||

@@ -22,9 +22,9 @@ let process: ChildProcess,
   output = "";
 const rooms: Room[] = [];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(predicate: () => boolean, timeout = 8000) {
+async function until(predicate: () => boolean | Promise<boolean>, timeout = 8000) {
   const end = Date.now() + timeout;
-  while (!predicate()) {
+  while (!(await predicate())) {
     if (Date.now() > end) throw Error(`Socket test timed out: ${output}`);
     await pause(20);
   }
@@ -119,6 +119,30 @@ describe("real Colyseus sockets", () => {
       }),
     ).rejects.toThrow();
   });
+  it("disposes a Snowball team court after every reconnect reservation expires", async () => {
+    const options = { build: BUILD, protocol: PROTOCOL, sportId: "snowball-teams" };
+    const first = track(await new Client(endpoint).create("cryptball", { ...options, private: true }));
+    const peers = [first];
+    for (let i = 1; i < 4; i++)
+      peers.push(track(await new Client(endpoint).joinById(first.room.roomId, options)));
+    for (const peer of peers) peer.room.send("ready");
+    await until(() => first.lobby?.seats.every(seat => seat.ready) === true);
+    first.room.send("start");
+    await until(() => first.snapshot?.phase === "playing");
+
+    const activeRooms = async () => (await (await fetch(`${endpoint}/metrics`, {
+      headers: { authorization: "Bearer socket-test" },
+    })).json()).rooms;
+    const token = first.room.reconnectionToken;
+    for (const peer of peers) {
+      peer.room.reconnection.enabled = false;
+      peer.room.connection.close(4010, "all players dropped");
+    }
+    await pause(500);
+    expect(await activeRooms()).toBe(1);
+    await until(async () => await activeRooms() === 0, 17000);
+    await expect(new Client(endpoint).reconnect(token)).rejects.toThrow();
+  }, 22000);
   it("isolates sport queues, discovers private-room sport by code, and rejects unknown or mismatched sport", async () => {
     const options = { build: BUILD, protocol: PROTOCOL };
     const groups = [];
@@ -332,6 +356,37 @@ describe("real Colyseus sockets", () => {
       ).status,
     ).toBe(403);
   });
+  it.each([
+    { seats: 4, privateRoom: true },
+    { seats: 6, privateRoom: false },
+  ])("starts a $seats-player Snowball team court manually with the occupied roster", async ({ seats, privateRoom }) => {
+    const options = { build: BUILD, protocol: PROTOCOL, sportId: "snowball-teams" };
+    const first = track(privateRoom
+      ? await new Client(endpoint).create("cryptball", { ...options, private: true })
+      : await new Client(endpoint).joinOrCreate("cryptball", options));
+    const peers = [first];
+    for (let i = 1; i < seats; i++) {
+      const client = new Client(endpoint);
+      const room = privateRoom
+        ? await client.joinById(first.room.roomId, { build: BUILD, protocol: PROTOCOL })
+        : await client.joinOrCreate("cryptball", options);
+      expect(room.roomId).toBe(first.room.roomId);
+      peers.push(track(room));
+    }
+    for (const peer of peers) peer.room.send("ready");
+    await until(() => first.lobby?.seats.length === seats && first.lobby.seats.every(seat => seat.ready));
+    expect(first.lobby!.phase).toBe("waiting");
+    first.room.send("start");
+    await until(() => peers.every(peer => peer.snapshot?.phase === "playing"));
+    const roster = first.lobby!.seats.map(seat => seat.playerId).sort();
+    for (const peer of peers) {
+      const state = peer.snapshot!.checkpoint.state;
+      expect(state.players.map(player => player.id)).toEqual(roster);
+      expect(state.players.filter(player => player.team === 0)).toHaveLength(seats / 2);
+      expect(state.dodge).toMatchObject({ humanOnly: true });
+    }
+  }, 10000);
+
   it.each([["cryptball", 4], ["snowball", 8], ["snowball-teams", 8]] as const)("fills the %s private room with %i real players and reconnects without changing ownership", async (sportId, capacity) => {
     const options = { build: BUILD, protocol: PROTOCOL };
     const first = track(

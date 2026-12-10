@@ -5,6 +5,11 @@ import { pack } from "msgpackr";
 
 const legacySports = ["cryptkick", "rift-volley", "cryptcheck"] as const;
 const sports = [...legacySports, "crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"] as const;
+const humanSnowTeamRosters = {
+  2: ["player-1", "player-3", "player-4", "player-6"],
+  3: ["player-0", "player-2", "player-3", "player-5", "player-6", "player-7"],
+  4: Array.from({ length: 8 }, (_, i) => `player-${i}`),
+};
 function hash(value: unknown) {
   const text = JSON.stringify(value);
   let a = 2166136261,
@@ -38,24 +43,36 @@ function command(tick: number, offset = 0) {
 export function runSportsDeterminism() {
   const scenarios = [];
   for (const sportId of sports) {
-    for (const humans of [false, true]) {
-      const session = createCryptballSession({ sportId, seed: 71337 });
-      session.setParticipants(
-        humans
+    const matchups = sportId === "snowball-teams" ? [false, true, 2, 3, 4] as const : [false, true] as const;
+    for (const matchup of matchups) {
+      const humans = matchup !== false;
+      const snowTeamSize = typeof matchup === "number" ? matchup : undefined;
+      const roster = snowTeamSize && humanSnowTeamRosters[snowTeamSize];
+      const session = createCryptballSession({ sportId, seed: 71337, snowballActiveIds: roster });
+      const participants = roster ? session.observe().players.map(p => ({ id: p.id, team: p.team, playerId: p.id })) : humans
           ? [
-              { id: "a", team: 0, playerId: "player-0" },
-              { id: "b", team: sportId === "crypt-guardian" || sportId === "snowball" ? 0 : 1, playerId: sportId === "snowball" ? "player-7" : sportId === "crypt-guardian" ? "player-1" : `player-${sportTeamSize(sportId)}` },
+              { id: "a", team: 0 as const, playerId: "player-0" },
+              { id: "b", team: sportId === "crypt-guardian" || sportId === "snowball" ? 0 as const : 1 as const, playerId: sportId === "snowball" ? "player-7" : sportId === "crypt-guardian" ? "player-1" : `player-${sportTeamSize(sportId)}` },
             ]
-          : [],
-      );
+          : [];
+      session.setParticipants(participants);
       const hashes: string[] = [];
       const eventCounts: Record<string, number> = {};
       let maximumHeight = 0;
-      for (let tick = 0; tick < (humans ? 2400 : 30000); tick++) {
-        if (humans && tick === 700) session.setParticipantActive("a", false);
-        if (humans && tick === 850) session.setParticipantActive("a", true);
+      const duration = snowTeamSize ? 1500 : humans ? 2400 : 30000;
+      for (let tick = 0; tick < duration; tick++) {
+        if (humans && tick === 700) session.setParticipantActive(participants[0].id, false);
+        if (humans && tick === 850) session.setParticipantActive(participants[0].id, true);
         session.stepParticipants(
-          humans ? {
+          roster ? Object.fromEntries(participants.map(({ id, team }, i) => {
+            const t = tick + i * 11;
+            const c = command(t);
+            return [id, {
+              moveX: c.moveX, moveY: c.moveY, aim: (team * 128 + (i % 3 - 1) * 8 + 256) % 256,
+              strikePressed: c.strikePressed, strikeHeld: c.strikeHeld,
+              strikeReleased: c.strikeReleased, slide: c.slide, duckHeld: t % 71 < 10,
+            }];
+          })) : humans ? {
             a: { ...command(tick), ...(isSnowballSport(sportId) ? { duckHeld: tick % 71 < 18 } : {}) },
             b: command(tick, 41),
           } : {},
@@ -70,7 +87,7 @@ export function runSportsDeterminism() {
         const checkpoint = session.capture();
         maximumHeight = Math.max(maximumHeight, checkpoint.state.ball.z, ...(checkpoint.state.snowball?.shots.map((shot) => shot.z) ?? []));
         // Restore real mid-rally/mid-possession states, not just initial fixtures.
-        if (tick === 333 || tick === 1100) session.restore(checkpoint);
+        if (tick === 333 || tick === 1100 || (roster && tick === 775)) session.restore(checkpoint);
         hashes.push(hash({ checkpoint, events }));
         if (checkpoint.state.phase === "results") break;
       }
@@ -78,6 +95,7 @@ export function runSportsDeterminism() {
       scenarios.push({
         sportId,
         humans,
+        snowTeamSize,
         hashes,
         eventCounts,
         maximumHeight,

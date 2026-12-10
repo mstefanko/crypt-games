@@ -10,12 +10,12 @@ import type {
 import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
 import { isSnowballSport, isSportId, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sim/sports-spec";
 import { isSnowballId, SNOWBALL_MAX_SHOTS } from "./sim/modes/snowball/spec";
-import { SNOW_TEAM_BALL_LIMIT } from "./sim/modes/crypt-dodge/spec";
+import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster } from "./sim/modes/crypt-dodge/spec";
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v26 shares held crouch and the dive press across both Snowball modes.
-export const PROTOCOL = 26;
+// v27 carries the fixed, human-only roster for an online Snowball team match.
+export const PROTOCOL = 27;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -187,6 +187,7 @@ export interface MatchResult {
 }
 export interface Lobby {
   result?: MatchResult;
+  lineup?: MatchResultEntry[];
   fillBots?: boolean;
   botFillOwner?: string;
   returning?: string[];
@@ -220,6 +221,28 @@ const isRosterPlayer = (value: unknown, sportId: SportId): value is string =>
   /^player-(0|[1-9][0-9]*)$/.test(value) &&
   Number(value.slice(7)) < sportPlayerCount(sportId);
 
+export { SNOWBALL_TEAMS_MIN_PER_SIDE };
+export function snowballTeamsStartStatus(seats: readonly Pick<Seat, "team" | "connected" | "ready">[]) {
+  const firstSide = seats.filter(seat => seat.team === 0).length;
+  if (firstSide !== seats.length - firstSide || firstSide < SNOWBALL_TEAMS_MIN_PER_SIDE ||
+      firstSide > sportTeamSize("snowball-teams")) return "roster";
+  return seats.every(seat => seat.connected && seat.ready) ? "start" : "ready";
+}
+
+function validSnowballTeamsLineup(lineup: MatchResultEntry[], seats: Seat[]): boolean {
+  return Array.isArray(lineup) &&
+    validSnowTeamRoster(lineup.map(entry => entry?.playerId)) &&
+    lineup.every(entry =>
+      entry.kind === "human" &&
+      typeof entry.participantId === "string" && entry.participantId.length > 0 &&
+      typeof entry.name === "string" && entry.name.length <= 24 &&
+      entry.team === (Number(entry.playerId.slice(7)) < sportTeamSize("snowball-teams") ? 0 : 1) &&
+      entry.avatarColor === DEFAULT_TEAM_IDS[entry.team] && isSnowballSkin(entry.skin),
+    ) &&
+    new Set(lineup.map(entry => entry.participantId)).size === lineup.length &&
+    seats.every(seat => lineup.some(entry => entry.participantId === seat.id && entry.playerId === seat.playerId));
+}
+
 export function validSnowballSeats(lobby: Lobby): boolean {
   if (!isSnowballSport(lobby.sportId)) return true;
   const seats = lobby.seats;
@@ -246,7 +269,8 @@ export function validSnowballSeats(lobby: Lobby): boolean {
     ) &&
     (lobby.botFillOwner === undefined || seats.some(seat => seat.id === lobby.botFillOwner && seat.connected)) &&
     new Set(seats.map((seat) => seat.id)).size === seats.length &&
-    new Set(seats.map((seat) => seat.playerId)).size === seats.length;
+    new Set(seats.map((seat) => seat.playerId)).size === seats.length &&
+    (lobby.lineup === undefined || (teams && lobby.phase === "playing" && validSnowballTeamsLineup(lobby.lineup, seats)));
 }
 export interface Snapshot {
   observer?: boolean;
@@ -406,18 +430,22 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
   }
   if (s.sportId === "snowball-teams") {
     const { controllers, players, dodge, teamIds } = s.checkpoint.state;
-    const playerCount = sportPlayerCount(s.sportId);
+    const humanOnly = dodge?.humanOnly === true;
+    const ids = Array.isArray(players) ? players.map(player => player?.id) : [];
     if (!dodge || !Number.isSafeInteger(dodge.throwSerial) ||
+        (dodge.humanOnly !== undefined && !humanOnly) ||
+        ((s.phase === "playing" || s.phase === "results") && !humanOnly) ||
         !Array.isArray(dodge.balls) || dodge.balls.length > SNOW_TEAM_BALL_LIMIT ||
         teamIds[0] !== DEFAULT_TEAM_IDS[0] || teamIds[1] !== DEFAULT_TEAM_IDS[1] ||
-        !Array.isArray(players) || players.length !== playerCount ||
-        players.some(player => !player || !isRosterPlayer(player.id, s.sportId) ||
+        (humanOnly ? !validSnowTeamRoster(ids) : ids.length !== sportPlayerCount(s.sportId)) ||
+        players.some((player, index) => !player || !isSnowballId(player.id) ||
+          (index > 0 && ids[index - 1] >= player.id) ||
           player.team !== (Number(player.id.slice(7)) < sportTeamSize(s.sportId) ? 0 : 1)) ||
-        new Set(players.map(player => player.id)).size !== playerCount ||
-        !Array.isArray(controllers) || controllers.length > playerCount ||
+        !Array.isArray(controllers) || controllers.length > ids.length ||
+        controllers.some(controller => !controller || !ids.includes(controller.playerId)) ||
         !s.remote || typeof s.remote !== "object" || Array.isArray(s.remote) ||
         Object.entries(s.remote).some(([id, command]) =>
-          !controllers.some(controller => controller?.id === id) ||
+          !controllers.some(controller => controller.id === id && (!humanOnly || controller.active)) ||
           !validCommand(command, s.sportId) ||
           Object.keys(command).some(key => ![
             "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "duckHeld", "cancel",

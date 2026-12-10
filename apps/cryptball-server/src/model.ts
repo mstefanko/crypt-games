@@ -31,10 +31,12 @@ import {
   type Heartbeat,
   PROTOCOL,
   REMATCH_TICKS,
+  SNOWBALL_TEAMS_MIN_PER_SIDE,
   SNOWBALL_SKINS,
   type MatchResult,
   heldCommand,
   resolveSportId,
+  snowballTeamsStartStatus,
   validateInput,
   type InputPacket,
   type Lobby,
@@ -318,11 +320,16 @@ export class MatchAuthority {
   }
   ready(id: string) {
     if (this.friends && !isSnowballSport(this.sportId)) return;
-    this.lobbyRevision++;
     const p = this.peers.get(id);
-    if (p) p.ready = true;
-    if (this.phase === "waiting" && this.readyCount === this.capacity)
-      this.start();
+    if (this.phase !== "waiting" || !p?.connected) return;
+    if (!p.ready) {
+      p.ready = true;
+      this.lobbyRevision++;
+    }
+    this.startFullCourt();
+  }
+  private startFullCourt() {
+    if (this.phase === "waiting" && this.readyCount === this.capacity) this.start();
   }
   get readyCount() {
     return [...this.peers.values()].filter((p) => p.connected && p.ready)
@@ -339,17 +346,18 @@ export class MatchAuthority {
       return true;
     }
     this.lobbyRevision++;
-    if (
-      this.phase !== "waiting" ||
-      this.readyCount < this.minimumPlayers ||
-      this.readyCount !== this.peers.size
-    )
-      return false;
+    if (this.phase !== "waiting" || !this.hasReadyRoster()) return false;
     this.beginCountdown();
     return true;
   }
   private get minimumPlayers() {
+    if (this.sportId === "snowball-teams") return 2 * SNOWBALL_TEAMS_MIN_PER_SIDE;
     return this.sportId === "crypt-guardian" ? 1 : 2;
+  }
+  private hasReadyRoster() {
+    if (this.sportId === "snowball-teams")
+      return snowballTeamsStartStatus([...this.peers.values()]) === "start";
+    return this.readyCount >= this.minimumPlayers && this.readyCount === this.peers.size;
   }
   private beginCountdown() {
     this.phase = "countdown";
@@ -366,9 +374,7 @@ export class MatchAuthority {
     this.seatWaitingQueue();
   }
   private resumeReplayCountdown() {
-    if (!this.replayCountdown || this.phase !== "waiting" ||
-        this.readyCount < this.minimumPlayers || this.readyCount !== this.peers.size)
-      return;
+    if (!this.replayCountdown || this.phase !== "waiting" || !this.hasReadyRoster()) return;
     this.beginCountdown();
   }
   drop(id: string) {
@@ -439,8 +445,10 @@ export class MatchAuthority {
     };
     p.suspended = true;
     p.active = false;
+    if (this.sportId === "snowball-teams") this.session.setParticipantActive(id, false);
     this.tryRematch();
     this.resumeReplayCountdown();
+    if (this.sportId === "snowball-teams") this.startFullCourt();
     return this.peers.get(id) ?? this.observers.get(id) ?? p;
   }
   suspend(id: string, suspended: boolean) {
@@ -791,8 +799,8 @@ export class MatchAuthority {
         seed:
           this.sportId === "crypt-guardian" ? this.encounterSeed : this.epoch,
         sportId: this.sportId,
-        ...(this.sportId === "snowball" && {
-          snowballActiveIds: this.fillBots
+        ...(isSnowballSport(this.sportId) && {
+          snowballActiveIds: this.sportId === "snowball" && this.fillBots
             ? this.seatOrder.map(slot => `player-${slot}`)
             : [...this.peers.values()].map(peer => peer.playerId),
         }),
@@ -866,7 +874,7 @@ export class MatchAuthority {
         if (p.active) {
           p.active = false;
           this.lobbyRevision++;
-          p.feedback.botTransitions++;
+          if (this.sportId !== "snowball-teams") p.feedback.botTransitions++;
           this.session.setParticipantActive(p.id, false);
         }
         for (const q of p.queue) this.terminal(p, q.seq, "inactive");
@@ -1047,6 +1055,7 @@ export class MatchAuthority {
       returning: [...this.peers.values()].filter(p => p.connected && p.rematch).map(p => p.id),
       resultsTicksRemaining: this.resultsTicksRemaining,
       ...(this.phase === "results" && { result: this.result }),
+      ...(this.sportId === "snowball-teams" && this.phase === "playing" && { lineup: this.result?.roster }),
       friends: this.friends,
       spectators: [...this.observers.values()].map(({ id, name, connected, generation, queued }) => ({
         id, name, connected, generation, queued,

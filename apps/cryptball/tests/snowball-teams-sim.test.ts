@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createCryptballSession, sportPlayerCount, sportTeamSize } from "../sim";
-import type { CommandFrame } from "../sim/contract";
+import { CHECKPOINT_VERSION, type CommandFrame } from "../sim/contract";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { snowballCanStand } from "../sim/modes/snowball/geometry";
 
 import {
   SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_DUCK_HEIGHT,
-  SNOWBALL_FLIGHT_TICKS, SNOWBALL_GATHER_TICKS, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_LOW_FLIGHT_TICKS,
+  SNOWBALL_FLIGHT_TICKS, SNOWBALL_GATHER_TICKS, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_LOW_FLIGHT_TICKS, SNOWBALL_RECOVERY_TICKS,
   SNOWBALL_STANDING_HEIGHT,
 } from "../sim/modes/snowball/spec";
 
@@ -18,6 +18,13 @@ function fixture() {
     id: p.id, playerId: p.id, team: p.team,
   })));
   return session;
+}
+
+function humanMatch(snowballActiveIds: string[]) {
+  const session = createCryptballSession({ sportId: "snowball-teams", snowballActiveIds });
+  const participants = session.observe().players.map(p => ({ id: p.id, playerId: p.id, team: p.team }));
+  session.setParticipants(participants);
+  return { session, participants };
 }
 
 function formation(session: ReturnType<typeof fixture>) {
@@ -44,7 +51,7 @@ function quickThrow(session: ReturnType<typeof fixture>, aims: Record<string, nu
 function incoming(session: ReturnType<typeof fixture>, count = 1, offset = 0) {
   const checkpoint = session.capture();
   const d = checkpoint.state.dodge!;
-  const target = checkpoint.state.players[4];
+  const target = checkpoint.state.players.find(p => p.team === 1)!;
   for (const shot of d.balls.slice(0, count)) {
     const passerId = shot.mode.holderId;
     Object.assign(shot.mode, {
@@ -60,6 +67,122 @@ function incoming(session: ReturnType<typeof fixture>, count = 1, offset = 0) {
   checkpoint.state.possessionId = null;
   session.restore(checkpoint);
 }
+
+describe("online human Snowball teams", () => {
+  it.each([
+    { roster: ["player-1", "player-3", "player-4", "player-7"] },
+    { roster: ["player-0", "player-2", "player-3", "player-4", "player-5", "player-7"] },
+    { roster: Array.from({ length: 8 }, (_, i) => `player-${i}`) },
+  ])("spawns only occupied seats in mirrored formations for $roster", ({ roster }) => {
+    const { session } = humanMatch([...roster].reverse());
+    const initial = session.capture();
+    const count = roster.length / 2;
+    expect(initial.state.players.map(p => p.id)).toEqual(roster);
+    expect(initial.state.players.every(snowballCanStand)).toBe(true);
+    expect(Object.keys(initial.state.dodge!.athletes)).toEqual(roster);
+    expect(heldBy(session)).toEqual(roster);
+    expect(initial.state.dodge!.humanOnly).toBe(true);
+    for (let i = 0; i < count; i++) {
+      const west = initial.state.players[i];
+      const east = initial.state.players[i + count];
+      expect(west.heading).toBe(0);
+      expect(east).toMatchObject({ x: -west.x, y: 0 - west.y, heading: 128 });
+    }
+    const resumed = createCryptballSession({ sportId: "snowball-teams" });
+    resumed.restore(JSON.parse(JSON.stringify(initial)));
+    expect(resumed.capture()).toEqual(initial);
+  });
+
+  it("rejects invalid seat lists and sparse checkpoints without human-only rules", () => {
+    for (const roster of [
+      ["player-0", "player-4"],
+      ["player-0", "player-1", "player-2", "player-4"],
+      ["player-0", "player-1", "player-4", "player-4"],
+      ["player-0", "player-1", "player-4", "player-8"],
+    ]) expect(() => humanMatch(roster)).toThrow(/Invalid Snowball roster/);
+
+    const { session } = humanMatch(["player-1", "player-3", "player-5", "player-7"]);
+    const invalid = session.capture();
+    delete invalid.state.dodge!.humanOnly;
+    expect(() => session.restore(invalid)).toThrow(/Invalid checkpoint state/);
+    expect(session.capture().state.dodge!.humanOnly).toBe(true);
+  });
+
+  it("clears held input, takes hits while idle, and rejoins the same athlete", () => {
+    const { session } = humanMatch(["player-1", "player-3", "player-5", "player-7"]);
+    const id = "player-5";
+    const origin = { epoch: 1, generation: 1, participantId: id, seq: 1 };
+    advance(session, DODGE.countdown);
+    session.stepParticipants({ [id]: { origin, strikePressed: true, strikeHeld: true, duckHeld: true } });
+    session.stepParticipants({ [id]: { moveX: 1, strikeReleased: true, duckHeld: true } });
+    expect(session.observe().dodge!.athletes[id].pendingThrow).toMatchObject({ origin });
+    session.setParticipantActive(id, false);
+    const inactive = session.observe();
+    const pose = inactive.players.find(p => p.id === id)!;
+    expect(pose).toMatchObject({ vx: 0, vy: 0, rx: 0, ry: 0, charging: false, chargeTicks: 0 });
+    expect(pose.chargeOrigin).toBeUndefined();
+    expect(inactive.dodge!.athletes[id]).toMatchObject({ pendingThrow: null, primaryHeld: false, ducking: false });
+
+    incoming(session);
+    session.stepParticipants({ [id]: { moveY: -1, duckHeld: true, slide: true, strikePressed: true } });
+    expect(session.observe().dodge!.athletes[id].lives).toBe(DODGE.lives - 1);
+    expect(session.observe().players.find(p => p.id === id)).toMatchObject({ x: pose.x, y: pose.y });
+    expect(session.drainEvents()).toContainEqual(expect.objectContaining({ type: "dodge-ding", playerId: id }));
+
+    const rejoined = createCryptballSession({ sportId: "snowball-teams" });
+    rejoined.restore(session.capture());
+    for (const instance of [session, rejoined]) {
+      instance.setParticipantActive(id, true);
+      expect(instance.getControllerRevision(id)).toBe(2);
+      advance(instance, SNOWBALL_RECOVERY_TICKS, { [id]: { strikeHeld: true } });
+      expect(instance.observe().dodge!.athletes[id].lives).toBe(DODGE.lives - 1);
+      expect(instance.observe().players.find(p => p.id === id)!.charging).toBe(false);
+      instance.stepParticipants({ [id]: { strikeReleased: true } });
+      instance.stepParticipants({ [id]: { strikePressed: true, strikeHeld: true } });
+      expect(instance.observe().players.find(p => p.id === id)!.charging).toBe(true);
+    }
+    expect(rejoined.capture()).toEqual(session.capture());
+  });
+
+  it("gives no inputs to vacant controllers and keeps kickoff IDs through scoring and round reset", () => {
+    const roster = ["player-1", "player-3", "player-5", "player-7"];
+    const { session } = humanMatch(roster);
+    const startingFormation = formation(session);
+    session.setParticipants([]);
+    advance(session, DODGE.countdown + 240);
+    expect(formation(session)).toEqual(startingFormation);
+    expect(heldBy(session)).toEqual(roster);
+    expect(session.drainEvents().map(e => e.type)).toEqual(["whistle"]);
+
+    const lateRound = session.capture();
+    lateRound.state.remainingTicks = 1;
+    lateRound.state.dodge!.athletes["player-5"].lives--;
+    session.restore(lateRound);
+    session.stepParticipants();
+    expect(session.observe()).toMatchObject({ score: [1, 0], phase: "goal" });
+    advance(session, DODGE.roundPause + DODGE.countdown + 120);
+    expect(formation(session)).toEqual(startingFormation);
+    expect(heldBy(session)).toEqual(roster);
+    expect(session.observe().dodge).toMatchObject({ round: 2, humanOnly: true, throwSerial: 0 });
+    expect(Object.values(session.observe().dodge!.athletes).map(a => a.lives)).toEqual(roster.map(() => DODGE.lives));
+    session.restore(session.capture());
+  });
+
+  it("continues legacy v23 four-a-side checkpoints with local bot behavior", () => {
+    const original = createCryptballSession({ sportId: "snowball-teams", seed: 123 });
+    original.setParticipants([]);
+    advance(original, DODGE.countdown + 180);
+    original.drainEvents();
+    const legacy = { ...original.capture(), version: 23 };
+    const resumed = createCryptballSession({ sportId: "snowball-teams" });
+    resumed.restore(legacy);
+    expect(resumed.capture().version).toBe(CHECKPOINT_VERSION);
+    for (const instance of [original, resumed]) advance(instance, 300);
+    expect(resumed.capture()).toEqual(original.capture());
+    expect(resumed.drainEvents()).toEqual(original.drainEvents());
+    expect(resumed.observe().dodge!.throwSerial).toBeGreaterThan(0);
+  });
+});
 
 describe("4v4 Snowball authority", () => {
   it("starts both sides in compact cover-safe formations with eight held snowballs", () => {

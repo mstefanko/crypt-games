@@ -66,6 +66,7 @@ export interface DodgeAthlete {
 export interface CryptDodgeState {
   kind: "crypt-dodge";
   aiSeed: number;
+  humanOnly?: true;
   throwSerial?: number;
   subphase: "countdown" | "live" | "settling" | "sudden-death" | "round-end";
   round: number;
@@ -114,6 +115,10 @@ export function clearSnowTeamInput(s: State, p: Player) {
   a.primaryHeld = false;
   p.charging = false;
   p.chargeTicks = 0;
+  if (s.dodge!.humanOnly) {
+    p.vx = p.vy = p.rx = p.ry = 0;
+    delete p.chargeOrigin;
+  }
 }
 
 function occupied(s: Pick<State, "dodge">, id: string) {
@@ -304,7 +309,7 @@ function restart(s: State, team: Team, preservePossession = false) {
       y: s.ball.y,
     });
 }
-export function resetDodge(s: State, seed?: number) {
+export function resetDodge(s: State, seed?: number, humanOnly = s.dodge?.humanOnly) {
   const old = s.dodge;
   const snow = snowTeams(s);
   const openingTeam: Team = old
@@ -325,6 +330,7 @@ export function resetDodge(s: State, seed?: number) {
     suddenDeathTicks: 0,
     settleTicks: 0,
     ...(snow ? { throwSerial: old?.throwSerial ?? 0 } : {}),
+    ...(humanOnly ? { humanOnly } : {}),
     athletes: Object.fromEntries(s.players.map((p) => [p.id, snow ? { ...athlete(), packUntil: 0, ducking: false } : athlete()])),
     balls: [],
     ball: {
@@ -347,9 +353,11 @@ export function resetDodge(s: State, seed?: number) {
     possessionDeadline: 0,
     transferAt: 0,
   };
+  const ranks = [0, 0];
+  const sideCount = humanOnly ? s.players.length / 2 : sportTeamSize(s.sportId);
   s.players = s.players.map((p, i) => {
     const side = p.team === 0 ? -1 : 1;
-    const spawn = snow ? snowTeamSpawn(p.team, rosterSlot(s, p)) : null;
+    const spawn = snow ? snowTeamSpawn(p.team, ranks[p.team]++, sideCount) : null;
     return {
       ...makePlayer(snow ? Number(p.id.slice("player-".length)) : i, s.sportId),
       x: (spawn?.x ?? side * (i % 2 ? 104 : 114)) * F,
@@ -622,9 +630,12 @@ function input(s: State, p: Player, c: CommandFrame) {
   const held =
     s.dodge!.ball.state === "held" && s.dodge!.ball.holderId === p.id;
   if (c.cancel) {
-    p.charging = false;
-    p.chargeTicks = 0;
-    a.pendingThrow = null;
+    if (snow) clearSnowTeamInput(s, p);
+    else {
+      p.charging = false;
+      p.chargeTicks = 0;
+      a.pendingThrow = null;
+    }
   }
   if (
     c.slide && (snow ? !c.cancel && canSnowballDive(p, s.tick) :
@@ -781,11 +792,11 @@ function movement(s: State): Path[] {
       const p = paths[i].player,
         q = paths[j].player;
       if (!snowTeams(s) && p.team !== q.team) continue;
-      const dx = q.x - p.x,
-        dy = q.y - p.y,
-        n = length(dx, dy),
-        r = 14 * F;
-      if (n >= r) continue;
+      const dx = q.x - p.x, dy = q.y - p.y, r = 14 * F;
+      // Positions and radius are fixed-point integers. Only overlapping
+      // pairs need a normalized separation vector.
+      if (dx * dx + dy * dy >= r * r) continue;
+      const n = length(dx, dy);
       const nx = n ? dx / n : 0,
         ny = n ? dy / n : 1;
       const immobile = (player: Player) => {
@@ -1235,7 +1246,7 @@ export function dodgeAI(
   s: State,
   humans: Map<string, CommandFrame>,
 ): Map<string, CommandFrame> {
-  if (snowTeams(s)) return snowTeamAI(s, humans);
+  if (snowTeams(s)) return s.dodge!.humanOnly ? new Map() : snowTeamAI(s, humans);
   const out = new Map<string, CommandFrame>(),
     d = s.dodge!;
   for (const p of s.players) {
@@ -1382,8 +1393,8 @@ export function stepDodge(
     advanceSnowTeamProtection(s);
     for (const p of s.players) p.staggerTicks = Math.max(0, p.staggerTicks - 1);
   }
-  const commands = dodgeAI(s, humans);
-  for (const [id, c] of humans) commands.set(id, c);
+  const commands = d.humanOnly ? humans : dodgeAI(s, humans);
+  if (!d.humanOnly) for (const [id, c] of humans) commands.set(id, c);
   for (const p of s.players) {
     const a = d.athletes[p.id];
     if (s.tick >= a.fireReturnUntil) a.fireReturnUntil = 0;
@@ -1601,7 +1612,8 @@ function validateSingleDodgeState(s: State) {
     throw Error("Invalid Dodge state");
   keys(
     d,
-    "kind,aiSeed,subphase,round,openingTeam,roundWinner,drawnRounds,suddenDeathTicks,settleTicks,athletes,balls,ball,possessionTeam,possessionDeadline,transferAt" + (snow ? ",throwSerial" : ""),
+    "kind,aiSeed,subphase,round,openingTeam,roundWinner,drawnRounds,suddenDeathTicks,settleTicks,athletes,balls,ball,possessionTeam,possessionDeadline,transferAt" +
+      (snow ? ",throwSerial" : "") + (snow && d.humanOnly === true ? ",humanOnly" : ""),
   );
   integer(d.aiSeed, 0, 4294967295);
   integer(d.round, 1, 10000);

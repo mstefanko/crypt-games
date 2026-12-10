@@ -284,22 +284,24 @@ it("serializes only the scene key rather than every entity generation", () => {
   }
 });
 
-it("keeps moving through ordinary Dodge damage and snaps to the sideline on elimination", () => {
-  const frame = new FrameInterpolation();
-  const state = createInitialState("match", {}, "crypt-dodge");
-  state.phase = "play";
-  const player = state.players[0];
-  const athlete = state.dodge!.athletes[player.id];
-  frame.capture(state);
-  state.tick++;
-  athlete.lives--;
-  player.x += 256;
-  expect(frame.draw(state, 16, 0.5).players[0].x).toBe(player.x - 128);
-  state.tick++;
-  athlete.lives = 0;
-  player.y = 86 * 256;
-  expect(frame.draw(state, 32, 0.5).players[0].y).toBe(player.y);
-});
+it.each(["crypt-dodge", "snowball-teams"] as const)(
+  "%s keeps moving through ordinary damage and snaps to the sideline on elimination", sportId => {
+    const frame = new FrameInterpolation();
+    const state = createInitialState("match", {}, sportId);
+    state.phase = "play";
+    const player = state.players[0];
+    const athlete = state.dodge!.athletes[player.id];
+    frame.capture(state);
+    state.tick++;
+    athlete.lives--;
+    player.x += 256;
+    expect(frame.draw(state, 16, 0.5).players[0].x).toBe(player.x - 128);
+    state.tick++;
+    athlete.lives = 0;
+    player.y = 86 * 256;
+    expect(frame.draw(state, 32, 0.5).players[0].y).toBe(player.y);
+  },
+);
 
 it("keeps Volley serve release local to the ball generation", () => {
   const f = new FrameInterpolation(),
@@ -346,246 +348,4 @@ it("attaches a waiting Volley serve to its interpolated server on either team", 
     expect(drawn.ball.x - drawnServer.x).toBe((team === 0 ? 11 : -11) * 256);
     expect(drawn.ball.y).toBe(drawnServer.y);
   }
-});
-
-const WORLD = 256;
-
-function snowballHandoffFrame(x: number, y: number) {
-  const state = createInitialState("match", {}, "snowball-teams");
-  state.phase = "play";
-  state.tick = 620;
-  state.dodge!.subphase = "live";
-  const player = state.players[1];
-  player.x = x * WORLD;
-  player.y = y * WORLD;
-  const ball = state.dodge!.balls[1];
-  ball.mode.state = "held";
-  ball.mode.holderId = player.id;
-  ball.physical.x = player.x + 5 * WORLD;
-  ball.physical.y = player.y - 3 * WORLD;
-  return { state, player, ball };
-}
-
-function moveSnowballHolder(state: ReturnType<typeof createInitialState>, x: number, y: number) {
-  const player = state.players[1];
-  const ball = state.dodge!.balls[1];
-  player.x += x * WORLD;
-  player.y += y * WORLD;
-  ball.physical.x += x * WORLD;
-  ball.physical.y += y * WORLD;
-}
-
-it("blends the tick-620 Snowball takeover while attaching and releasing its ball", () => {
-  const frame = new FrameInterpolation();
-  // The submitted player-1 positions from frames 677 and 678, used
-  // here as a same-tick fixture for the 23.93-unit presentation correction.
-  const { state, player } = snowballHandoffFrame(-198.92578125, -19.2421875);
-  const { state: after } = snowballHandoffFrame(-175.62890625, -13.75390625);
-  after.players[0].x += 24 * WORLD;
-  after.players[2].x += 24 * WORLD;
-  frame.draw(state, 84);
-  frame.correct(state, after, 100, "match", false, { started: [player.id], ended: [] });
-  const corrected = frame.draw(after, 100);
-  expect(corrected.players[1].x).toBe(player.x);
-  expect(corrected.players[1].y).toBe(player.y);
-  expect(corrected.players[0].x).toBe(after.players[0].x);
-  expect(corrected.players[2].x).toBe(after.players[2].x);
-  expect(corrected.dodge!.balls[1].physical.x - corrected.players[1].x).toBe(5 * WORLD);
-  expect(corrected.dodge!.balls[1].physical.y - corrected.players[1].y).toBe(-3 * WORLD);
-
-  after.tick++;
-  moveSnowballHolder(after, 1, 0);
-  const moving = frame.draw(after, 116, 0.5);
-  expect(moving.players[1].x - player.x).toBeLessThan(12 * WORLD);
-  expect(moving.dodge!.balls[1].physical.x - moving.players[1].x).toBe(5 * WORLD);
-  after.tick++;
-  const flight = after.dodge!.balls[1];
-  flight.mode.state = "hostile-flight";
-  flight.mode.holderId = null;
-  flight.mode.throwId++;
-  flight.physical.x += 4 * WORLD;
-  const released = frame.draw(after, 132, 0.5);
-  expect(released.dodge!.balls[1].physical.x).toBe(flight.physical.x);
-  expect(released.players[1].x).toBeLessThan(after.players[1].x);
-  for (let time = 148; time < 306; time += 16) frame.draw(after, time);
-  expect(frame.draw(after, 306).players[1].x).toBeLessThan(after.players[1].x);
-  expect(frame.draw(after, 307).players[1]).toEqual(after.players[1]);
-});
-
-it.each([
-  [0, 14, 19, -1], // Valid stands with a blocked chord past the snowman.
-  [-190, 62, -157, 62], // Open cover with a correction above the handoff cap.
-])("snaps a Snowball takeover from (%i, %i) to (%i, %i) outside the blend limits", (x, y, targetX, targetY) => {
-  const frame = new FrameInterpolation();
-  const before = snowballHandoffFrame(x, y);
-  const { state: after, player } = snowballHandoffFrame(targetX, targetY);
-  frame.draw(before.state, 84);
-  frame.correct(before.state, after, 100, "match", false, { started: [player.id], ended: [] });
-  expect(frame.draw(after, 100).players[1]).toEqual(player);
-});
-
-it("ends the Snowball blend as a moving target would pull its displayed body into cover", () => {
-  const frame = new FrameInterpolation();
-  const before = snowballHandoffFrame(36, 0);
-  const { state: after, player } = snowballHandoffFrame(56, 0);
-  frame.draw(before.state, 84);
-  frame.correct(before.state, after, 100, "match", false, { started: [player.id], ended: [] });
-  expect(frame.draw(after, 100).players[1].x).toBe(before.player.x);
-  after.tick++;
-  moveSnowballHolder(after, -5, 2);
-  expect(frame.draw(after, 116).players[1].x).toBeLessThan(player.x);
-  after.tick++;
-  moveSnowballHolder(after, -8, 8);
-  expect(frame.draw(after, 132).players[1]).toEqual(player);
-  after.tick++;
-  moveSnowballHolder(after, 1, 0);
-  expect(frame.draw(after, 148).players[1]).toEqual(player);
-});
-
-it.each(["bench", "reactivation", "round", "reset"] as const)(
-  "ends the Snowball blend immediately on %s",
-  reason => {
-    const frame = new FrameInterpolation();
-    const { state: before, player } = snowballHandoffFrame(-160, 62);
-    const after = structuredClone(before);
-    moveSnowballHolder(after, 24, 0);
-    frame.draw(before, 84);
-    frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-    expect(frame.draw(after, 100).players[1].x).toBe(player.x);
-    if (reason === "bench") {
-      after.tick++;
-      after.dodge!.athletes[player.id].lives = 0;
-      after.players[1].x = -180 * WORLD;
-      after.players[1].y = -75 * WORLD;
-    }
-    if (reason === "reactivation")
-      frame.correct(after, after, 116, "match", false, { started: [], ended: [player.id] });
-    if (reason === "round") after.dodge!.round++;
-    if (reason === "reset") frame.reset();
-    expect(frame.draw(after, 116, 0).players[1]).toEqual(after.players[1]);
-  },
-);
-
-it("uses each Snowball correction once and duplicate checkpoints preserve the decay clock", () => {
-  const frame = new FrameInterpolation();
-  const { state: before, player } = snowballHandoffFrame(-160, 62);
-  const after = structuredClone(before);
-  moveSnowballHolder(after, 24, 0);
-  frame.draw(before, 84);
-  frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-  const corrected = structuredClone(after);
-  moveSnowballHolder(corrected, 1, 0);
-  frame.correct(after, corrected, 100, "match");
-  expect(frame.draw(corrected, 100).players[1].x).toBe(player.x);
-  for (const time of [132, 164, 196, 228, 260, 292, 308]) {
-    frame.correct(corrected, corrected, time, "match");
-    expect(frame.draw(corrected, time).players[1].x).toBe(
-      Math.round(corrected.players[1].x - 25 * WORLD * Math.exp(-(time - 100) / 65)),
-    );
-  }
-  expect(frame.draw(corrected, 310).players[1].x).toBe(corrected.players[1].x);
-});
-
-it("combines a later Snowball correction with the already decayed active offset", () => {
-  const frame = new FrameInterpolation();
-  const { state: before, player } = snowballHandoffFrame(-160, 62);
-  const after = structuredClone(before);
-  moveSnowballHolder(after, 24, 0);
-  frame.draw(before, 84);
-  frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-  const active = frame.draw(after, 140).players[1].x;
-  const corrected = structuredClone(after);
-  moveSnowballHolder(corrected, 3, 0);
-  frame.correct(after, corrected, 140, "match");
-  expect(frame.draw(corrected, 140).players[1].x).toBe(active);
-  const expectedOffset = (-24 * Math.exp(-40 / 65) - 3) * Math.exp(-16 / 65);
-  expect(frame.draw(corrected, 156).players[1].x).toBe(
-    Math.round(corrected.players[1].x + expectedOffset * WORLD),
-  );
-});
-
-it("allows an ordinary correction after the Snowball handoff offset has decayed below one unit", () => {
-  const frame = new FrameInterpolation();
-  const { state: before, player } = snowballHandoffFrame(-160, 62);
-  const after = structuredClone(before);
-  moveSnowballHolder(after, 24, 0);
-  frame.draw(before, 84);
-  frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-  for (const time of [100, 150, 200, 250, 300]) frame.draw(after, time);
-  const corrected = structuredClone(after);
-  moveSnowballHolder(corrected, 3, 0);
-  frame.correct(after, corrected, 310, "match");
-  expect(frame.draw(corrected, 310).players[1].x).toBe(after.players[1].x);
-});
-
-it.each([
-  { correction: 48, speed: 96, blends: true },
-  { correction: 48, speed: 47, blends: false },
-  { correction: 57, speed: 96, blends: false },
-])("bounds a moving Snowball handoff at $speed units/s and $correction units of correction", ({ correction, speed, blends }) => {
-  const frame = new FrameInterpolation();
-  const { state: before, player } = snowballHandoffFrame(-198, -7);
-  player.vy = -speed * WORLD;
-  const after = structuredClone(before);
-  moveSnowballHolder(after, 0, -correction);
-  frame.draw(before, 84);
-  frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-  const corrected = frame.draw(after, 100).players[1];
-  expect(corrected.y).toBe(blends ? player.y : after.players[1].y);
-  if (!blends) return;
-
-  after.tick++;
-  moveSnowballHolder(after, 0, -Math.round(96 * WORLD / 60) / WORLD);
-  const moved = frame.draw(after, 116).players[1];
-  expect(Math.abs(moved.y - corrected.y)).toBeLessThanOrEqual((12 + 96 * 0.016) * WORLD);
-  expect(moved.y).toBeGreaterThan(after.players[1].y);
-});
-
-it("snaps when a rapid second moving correction pushes the existing handoff past its cap", () => {
-  const frame = new FrameInterpolation();
-  const { state: before, player } = snowballHandoffFrame(-198, -7);
-  player.vy = -96 * WORLD;
-  const after = structuredClone(before);
-  moveSnowballHolder(after, 0, -48);
-  frame.draw(before, 84);
-  frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-  expect(frame.draw(after, 100).players[1].y).toBe(player.y);
-  const corrected = structuredClone(after);
-  moveSnowballHolder(corrected, 0, -14);
-  frame.correct(after, corrected, 104, "match");
-  expect(frame.draw(corrected, 104).players[1].y).toBe(corrected.players[1].y);
-});
-
-it("keeps an ordinary correction when controller reactivation drops the exceptional tail", () => {
-  const frame = new FrameInterpolation();
-  const { state: before, player } = snowballHandoffFrame(-160, 62);
-  const after = structuredClone(before);
-  moveSnowballHolder(after, 24, 0);
-  frame.draw(before, 84);
-  frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-  expect(frame.draw(after, 100).players[1].x).toBe(player.x);
-  const regained = structuredClone(after);
-  moveSnowballHolder(regained, 4, 0);
-  frame.correct(after, regained, 116, "match", false, { started: [], ended: [player.id] });
-  expect(frame.draw(regained, 116).players[1].x).toBe(after.players[1].x);
-  expect(frame.draw(regained, 132).players[1].x).toBeGreaterThan(after.players[1].x);
-
-  const confirmed = structuredClone(regained);
-  moveSnowballHolder(confirmed, -2, 0);
-  frame.correct(regained, confirmed, 132, "match", false, { started: [], ended: [player.id] });
-  expect(frame.draw(confirmed, 132).players[1].x).toBeGreaterThan(after.players[1].x);
-});
-
-it("snaps a new 20-unit correction during an unrelated active handoff tail", () => {
-  const frame = new FrameInterpolation();
-  const { state: before, player } = snowballHandoffFrame(-160, 62);
-  const after = structuredClone(before);
-  moveSnowballHolder(after, 24, 0);
-  frame.draw(before, 84);
-  frame.correct(before, after, 100, "match", false, { started: [player.id], ended: [] });
-  expect(frame.draw(after, 100).players[1].x).toBe(player.x);
-  const corrected = structuredClone(after);
-  moveSnowballHolder(corrected, 20, 0);
-  frame.correct(after, corrected, 160, "match");
-  expect(frame.draw(corrected, 160).players[1].x).toBe(corrected.players[1].x);
 });

@@ -24,7 +24,7 @@ function quantity(count: number, singular: string, plural = `${singular}s`) {
 function matchStats(sport: SportId, { shots, goals, passes }: Stats) {
   const passCount = quantity(passes, "pass", "passes");
   switch (sport) {
-    case "snowball-teams":
+    case "snowball-teams": return quantity(shots, "throw");
     case "crypt-dodge": return `${quantity(shots, "throw")} · ${passCount}`;
     case "rift-volley": return `${quantity(shots, "attack")} · ${quantity(goals, "point")} · ${quantity(passes, "set")}`;
     default: return `${quantity(shots, "shot")} · ${quantity(goals, "goal")} · ${passCount}`;
@@ -79,6 +79,7 @@ function nextMatch({ lobby, participantId, locked, reconnecting }: VictoryPanelO
   else if (!open) status = "The rematch window has closed.";
   else if (viewer) status = "Join the queue for the next match.";
   else if (lobby.friends) status = "Opt in to play again, or return to the friends lobby when time runs out.";
+  else if (lobby.sportId === "snowball-teams") status = "Opt in to keep your seat. The next match needs equal teams of two to four.";
   else status = "Opt in before time runs out to keep your seat. The match can start early if everyone is ready.";
   const unavailable = !open || locked || reconnecting || !!returning || !!viewer?.queued
     || !(seat?.connected || viewer?.connected);
@@ -106,6 +107,9 @@ export function victoryContent(options: VictoryPanelOptions) {
   const sportId = isSportId(finished?.sportId) ? finished.sportId : snapshot.sportId;
   const teamIds = finished?.teamIds?.every(isTeamId) ? finished.teamIds : snapshot.teamIds;
   const roster = finished?.roster ?? [];
+  const snowballTeams = sportId === "snowball-teams";
+  const teamSize = snapshot.players.length / 2;
+  const sportLabel = snowballTeams ? `Snowball Fight · ${teamSize}v${teamSize}` : SPORTS[sportId].label;
   const { snowball, winner, score } = snapshot;
   const winningPlayer = roster.find(({ playerId }) => playerId === snowball?.winnerId);
   const winningTeam = typeof winner === "number" ? teamIds[winner] : undefined;
@@ -166,7 +170,7 @@ export function victoryContent(options: VictoryPanelOptions) {
     <div class="victory-scroll" role="region" aria-label="Match details" tabindex="0" data-focus-key="victory-details">
       <header class="victory-hero" data-art="${snowball ? "snowball" : "teams"}" style="--victory-art:url('${assets}${background}')">
         <div class="victory-headline">
-          <p class="victory-eyebrow">${SPORTS[sportId].label} <span aria-hidden="true">·</span> Match complete</p>
+          <p class="victory-eyebrow">${sportLabel} <span aria-hidden="true">·</span> Match complete</p>
           <span class="victory-result-label">${resultLabel}</span>
           <h2 id="victory-title">${textSlot(headline)}</h2>
           ${reason ? `<p class="victory-finish">${reason}</p>` : ""}
@@ -178,7 +182,7 @@ export function victoryContent(options: VictoryPanelOptions) {
         <section class="victory-card victory-final" aria-labelledby="victory-standings-title">
           <h3 id="victory-standings-title">${snowball ? "Final standings" : "Final lineups"}</h3>
           ${standings}
-          ${snowball ? "" : '<p class="victory-stat-note">Seat totals include plays made by computer cover.</p>'}
+          ${snowball || snowballTeams ? "" : '<p class="victory-stat-note">Seat totals include plays made by computer cover.</p>'}
         </section>
         ${liveCourt(lobby, participantId, textSlot)}
       </div>

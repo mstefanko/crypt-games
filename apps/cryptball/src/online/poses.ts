@@ -26,7 +26,7 @@ export type PoseFrame = {
 const snowballPoseId = (shot: { ownerId: string; sequence: number }) =>
   `snowball:${shot.ownerId}:${shot.sequence}`;
 
-export const sceneKey = (s: Observation) =>
+const sceneKey = (s: Observation) =>
   JSON.stringify([
     s.sportId,
     s.phase,

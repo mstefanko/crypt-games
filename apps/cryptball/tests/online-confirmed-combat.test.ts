@@ -136,6 +136,24 @@ it("confirms each Dodge fire trajectory, readiness and victim recovery from the 
   expect(drawn.dodge!.athletes[unhurt]).toMatchObject({ downUntil: 0, downHeading: 0, lives: 3 });
 });
 
+it("shows only the new Snowball team lineup across kickoff and rematch", () => {
+  const sportId = "snowball-teams";
+  const preview = createCryptballSession({ sportId }).observe();
+  const first = createCryptballSession({
+    sportId, snowballActiveIds: ["player-0", "player-2", "player-5", "player-6"],
+  }).observe();
+  const second = createCryptballSession({
+    sportId, snowballActiveIds: ["player-1", "player-2", "player-5", "player-7"],
+  }).observe();
+  for (const [predicted, authority] of [[preview, first], [first, second]]) {
+    const drawn = confirmedCombatPresentation(predicted, authority);
+    expect(drawn.players).toEqual(authority.players);
+    expect(drawn.dodge?.athletes).toEqual(authority.dodge?.athletes);
+    expect(drawn.dodge?.balls).toEqual(authority.dodge?.balls);
+    expect(drawn.players).not.toBe(authority.players);
+  }
+});
+
 it("draws empty confirmed Snowball supply during packing and rejects a stale recycled pose", () => {
   const authority = createCryptballSession({ sportId: "snowball-teams", mode: "practice" }).observe();
   const id = authority.controlledId;

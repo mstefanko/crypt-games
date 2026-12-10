@@ -62,8 +62,6 @@ function recordFrame(
   covered,
   evidence,
   submitted,
-  observation,
-  geometry,
 ) {
   if (!frames) return;
   const balls = (state.dodge?.balls ?? [])
@@ -108,49 +106,6 @@ function recordFrame(
     lives: state.dodge?.athletes[p.id]?.lives,
   }));
   const checkpoints = window.motionCheckpoints?.splice(0) ?? [];
-  const correction = window.motionCorrection;
-  window.motionCorrection = null;
-  const unblended = window.motionUnblended;
-  const attempt = window.motionHandoffAttempt;
-  window.motionUnblended = null;
-  window.motionHandoffAttempt = null;
-  const old = frames.at(-1);
-  const ground = state.sportId === "snowball-teams" ? bodies.filter(body => body.id === window.motionDeparted).map(body => {
-    const current = { x: Math.round(body.x * 256), y: Math.round(body.y * 256) };
-    const prior = old?.bodies.find(p => p.id === body.id);
-    const before = correction?.before.athletes?.find(p => p.id === body.id);
-    const after = correction?.after.athletes?.find(p => p.id === body.id);
-    const contact = (a, b) => geometry.contact(
-      { x: Math.round(a.x * 256), y: Math.round(a.y * 256) },
-      { x: Math.round((b.x - a.x) * 256), y: Math.round((b.y - a.y) * 256) },
-      0, geometry.radius,
-    );
-    const target = unblended?.[body.id];
-    const attemptedStand = attempt && geometry.stand({
-      x: Math.round(attempt.x * 256), y: Math.round(attempt.y * 256),
-    });
-    const attemptedContact = attempt && ((prior && contact(prior, attempt)) ||
-      (target && contact(attempt, target)));
-    const holder = observation.players.find(p => p.id === body.id);
-    const ball = balls.find(b => b.mode === "held" && b.holder === body.id);
-    const expected = ball && observation.dodge.balls.find(b =>
-      b.id === ball.id && b.mode.state === "held" && b.mode.holderId === body.id);
-    return {
-      id: body.id,
-      stand: geometry.stand(current),
-      stepClear: prior && !contact(prior, body),
-      attempt: attempt && { ...attempt, stand: attemptedStand, contact: attemptedContact },
-      attemptBlocked: attempt?.span > 1 && (!attemptedStand || Boolean(attemptedContact)),
-      correctionClear: before && after && !contact(before, after),
-      correctionEndpointsStand: before && after && [before, after].every(p =>
-        geometry.stand({ x: Math.round(p.x * 256), y: Math.round(p.y * 256) })),
-      attachmentError: expected && holder ? Math.hypot(
-        ball.x - body.x - (expected.physical.x - holder.x) / 256,
-        ball.y - body.y - (expected.physical.y - holder.y) / 256,
-      ) : null,
-      heldBall: expected?.id,
-    };
-  }) : undefined;
   const frame = frames.length;
   const at = performance.now();
   const stamp = document.getElementById("motion-sync");
@@ -182,11 +137,7 @@ function recordFrame(
     bodies,
     departed: window.motionDeparted,
     checkpoints,
-    correction,
-    ground,
-    unblended,
     renderMs: window.motionRenderMs,
-
   });
 }
 
@@ -197,175 +148,60 @@ const bodyTravel = (prev, next, before, after) =>
   Math.max(before.speed, after.speed) *
   (Math.max((next.at - prev.at) / 1000, (next.tick - prev.tick) / 60) + 1 / 60);
 
-function inspectSnowballHandoffs(frames, scenario) {
-  const moving = scenario === "snowball-moving-handoff";
-  const focused = moving || scenario === "snowball-handoff";
-  const failures = [], handoffEdges = [], handoffs = [], benchTransitions = [];
-  let lastCheckpoint, pending, measuring;
-  const interrupt = (frame, reason) => {
-    if (measuring) measuring.interruption = { frame, reason };
-    pending = measuring = null;
-  };
+function inspectTeamDepartures(frames, scenario) {
+  const failures = [], benchTransitions = [];
+  const focused = scenario === "snowball-departure";
+  let previous, departure, tracked, neutralCheckpoints = 0;
   for (const [frame, next] of frames.entries()) {
     const prev = frames[frame - 1];
     for (const checkpoint of next.checkpoints ?? []) {
-      const sameMatch = lastCheckpoint?.epoch === checkpoint.epoch &&
-        lastCheckpoint.generation === checkpoint.generation &&
-        lastCheckpoint.participantId === checkpoint.participantId &&
-        lastCheckpoint.round === checkpoint.round;
-      if (!sameMatch) interrupt(frame, "match identity or round changed");
-      const tracked = measuring ?? pending;
-      if (tracked) {
-        const current = checkpoint.controllers.find(c => c.id === tracked.participant);
-        if (!current || current.playerId !== tracked.id)
-          interrupt(frame, "controller missing or replaced");
-        else if (current.active || current.revision !== tracked.toRevision)
-          interrupt(frame, "controller activity or revision changed");
-        else if (checkpoint.lives[tracked.id] === 0)
-          interrupt(frame, "athlete benched");
+      const id = next.departed;
+      const current = checkpoint.controllers.find(c => c.playerId === id);
+      const prior = previous?.controllers.find(c => c.playerId === id);
+      const sameMatch = previous && ["epoch", "generation", "participantId", "round"]
+        .every(key => previous[key] === checkpoint[key]);
+      if (!sameMatch || !current || current.active || current.revision !== tracked?.revision ||
+          !checkpoint.lives[id]) tracked = undefined;
+      if (sameMatch && current && prior?.active && !current.active &&
+          current.id === prior.id && current.id !== checkpoint.participantId &&
+          current.revision !== prior.revision && checkpoint.lives[id] > 0)
+        tracked = departure = { id, tick: checkpoint.tick, revision: current.revision, at: checkpoint.at,
+          movingBeforeDrop: previous.athletes?.some(p => p.id === id && p.speed > 0) ?? false };
+      if (tracked && checkpoint.tick - tracked.tick >= 30) {
+        const body = checkpoint.athletes?.find(p => p.id === id);
+        if (body && body.speed === 0 && !body.charging && !body.packing)
+          neutralCheckpoints++;
+        else failures.push({ frame, kind: "inactive athlete continued acting" });
       }
-      if (sameMatch) {
-        for (const current of checkpoint.controllers) {
-          if (current.playerId !== next.departed || current.id === checkpoint.participantId) continue;
-          const prior = lastCheckpoint.controllers.find(c =>
-            c.id === current.id && c.playerId === current.playerId);
-          if (prior?.active && current.active === false && current.revision !== prior.revision &&
-              lastCheckpoint.lives[current.playerId] > 0 && checkpoint.lives[current.playerId] > 0) {
-            pending = {
-              id: current.playerId, participant: current.id,
-              fromRevision: prior.revision, toRevision: current.revision,
-              checkpointTick: checkpoint.tick, seq: checkpoint.seq,
-              acceptedAt: checkpoint.at, livingBots: checkpoint.livingBots,
-            };
-          }
-        }
-      }
-      lastCheckpoint = checkpoint;
+      if (focused && next.phase === "play" && (checkpoint.athletes?.length !== 4 || checkpoint.controllers.length !== 4))
+        failures.push({ frame, kind: "expected four reserved human seats" });
+      previous = checkpoint;
     }
     if (!prev) continue;
-    if (prev.epoch !== next.epoch || prev.round !== next.round || prev.score !== next.score) {
-      interrupt(frame, "submitted match or round changed");
-      continue;
-    }
     for (const body of next.bodies ?? []) {
       const old = athlete(prev, body.id);
       const oldLives = old?.lives ?? sampleAthlete(prev.evidence?.submitted, body.id)?.lives;
       const lives = body.lives ?? sampleAthlete(next.evidence?.submitted, body.id)?.lives;
-      if (oldLives !== 1 || lives !== 0) continue;
+      if (!old || oldLives !== 1 || lives !== 0) continue;
       const authority = sampleAthlete(next.evidence?.authority, body.id);
       const atBench = authority?.lives === 0 && bodyDistance(body, authority) === 0;
       benchTransitions.push({ frame, tick: next.tick, id: body.id, atBench, step: bodyDistance(old, body) });
       if (focused && !atBench)
         failures.push({ frame, id: body.id, kind: "bench pose did not match the same-frame authority" });
     }
-    if ([prev, next].some(f => f.screen !== "play" || f.phase !== "play" || f.covered)) {
-      interrupt(frame, "play covered or ended");
-      continue;
-    }
-    if (measuring && next.correction?.reset)
-      interrupt(frame, "presentation reset");
-    if (pending && next.correction) {
-      const id = pending.id;
-      const old = athlete(prev, id), body = athlete(next, id);
-      const before = sampleAthlete(next.correction.before, id);
-      const after = sampleAthlete(next.correction.after, id);
-      const rawCorrection = before && after ? bodyDistance(before, after) : 0;
-      const limit = before?.speed >= 48 ? 56 : 32;
-      const ground = next.ground?.find(body => body.id === id);
-      const sameTick = !next.correction.reset && next.correction.before.tick === next.correction.after.tick;
-      handoffEdges.push({
-        ...pending, frame, tick: next.tick, correctionTick: next.correction.after.tick,
-        sameTick, rawCorrection, limit, correctionClear: ground?.correctionClear,
-        predictedSpeed: before?.speed,
-        step: old && body ? bodyDistance(old, body) : null,
-        speed: old?.speed, lives: old?.lives, heldBall: ground?.heldBall,
-        blended: next.unblended?.[id]?.blending ?? false,
-      });
-      if (sameTick && rawCorrection > limit && next.unblended?.[id]?.blending)
-        failures.push({ frame, id, kind: "handoff blended beyond the correction cap", rawCorrection, limit });
-      if (sameTick &&
-          old?.lives > 0 && body?.lives > 0 && before?.lives > 0 && after?.lives > 0 &&
-          rawCorrection > 12 && rawCorrection <= limit && ground?.correctionEndpointsStand) {
-        measuring = {
-          ...pending, frame, tick: next.tick, correctionTick: next.correction.after.tick,
-          rawCorrection, limit, clearCorrection: ground.correctionClear, startedAt: next.at,
-          maxStep: 0, maxExcess: 0, heldFrames: 0, blendedFrames: 0,
-          convergenceMs: null, guardedFallbackMs: null,
-          samples: [],
-        };
-        handoffs.push(measuring);
-      }
-      pending = null;
-    }
-    if (!measuring) continue;
-    const { id, startedAt, clearCorrection } = measuring;
-    const elapsed = next.at - startedAt;
-    const old = athlete(prev, id), body = athlete(next, id);
-    if (elapsed > 300) {
-      measuring = null;
-      continue;
-    }
-    if (body?.lives === 0 || old?.lives === 0) {
-      interrupt(frame, "athlete benched");
-      continue;
-    }
-    if (!old || !body) {
-      interrupt(frame, "submitted athlete missing");
-      continue;
-    }
-    const ground = next.ground?.find(body => body.id === id);
-    const base = next.unblended?.[id];
-    const step = bodyDistance(old, body);
-    const allowance = bodyTravel(prev, next, old, body) + 12;
-    const gap = base ? bodyDistance(body, base) : null;
-    measuring.samples.push({ frame, elapsed, step, allowance, gap, ground, blending: base?.blending });
-    measuring.maxStep = Math.max(measuring.maxStep, step);
-    measuring.maxExcess = Math.max(measuring.maxExcess, step - allowance);
-    if (ground?.heldBall) {
-      measuring.heldFrames++;
-      if (ground.attachmentError > 1 / 256)
-        failures.push({ frame, id, kind: "held snowball detached from submitted athlete", error: ground.attachmentError });
-    }
-    if (clearCorrection && step > allowance)
-      failures.push({ frame, id, kind: "excessive living bot handoff step", step, allowance });
-    const guardedFallback = measuring.blendedFrames && gap === 0 && !base.blending &&
-      ground?.attemptBlocked && ground.stand;
-    if ((clearCorrection || base?.blending) && !guardedFallback) {
-      if (!ground?.stepClear || !ground.stand)
-        failures.push({ frame, id, kind: "handed-off athlete crossed ground cover" });
-    }
-    if (!clearCorrection && base?.blending)
-      failures.push({ frame, id, kind: "handoff blended across a blocked correction" });
-    if (base?.blending) measuring.blendedFrames++;
-    if (gap === 0 && !base.blending && (measuring.blendedFrames || !clearCorrection || elapsed === 0)) {
-      if (guardedFallback) measuring.guardedFallbackMs = elapsed;
-      else if (measuring.blendedFrames) measuring.convergenceMs = elapsed;
-      measuring = null;
-    }
   }
-  const qualifying = handoffs.filter(handoff => handoff.clearCorrection &&
-    (!moving || (handoff.limit === 56 && handoff.rawCorrection > 32)));
-  if (focused && !qualifying.length)
-    failures.push({ kind: moving
-      ? "focused moving scenario missed a living clear correction above 32 units"
-      : "focused scenario missed a living, clear, above-threshold remote handoff" });
-  if (focused && qualifying.length && qualifying.every(handoff => handoff.interruption))
-    failures.push({ kind: "focused scenario ended before completing a qualifying handoff" });
-  for (const handoff of qualifying) {
-    if (handoff.interruption) continue;
-    if (focused && !handoff.heldFrames)
-      failures.push({ frame: handoff.frame, id: handoff.id, kind: "focused handoff missed held snowball coverage" });
-    if (focused && handoff.convergenceMs === null && handoff.guardedFallbackMs === null)
-      failures.push({ frame: handoff.frame, id: handoff.id, kind: "focused handoff missed a blended return to the exact pose within 300ms" });
-  }
-  const departureAt = handoffEdges[0]?.acceptedAt;
+  if (focused && departure && !departure.movingBeforeDrop)
+    failures.push({ kind: "departed athlete was stationary before losing control" });
+  if (focused && (!departure || neutralCheckpoints < 5))
+    failures.push({ kind: "missing sustained neutral play after a living remote departure" });
+  const departureAt = departure?.at;
   const postDropFrames = frames.filter(f => f.at >= departureAt && f.at < departureAt + 5000);
   const checkpoints = postDropFrames.flatMap(f => (f.checkpoints ?? []).filter(c => c.at >= departureAt)
-    .map(c => ({ ageTicks: f.tick - c.tick, livingBots: c.livingBots, horizon: c.reconciledTick - c.tick, reconcileMs: c.reconcileMs })));
+    .map(c => ({ ageTicks: f.tick - c.tick, horizon: c.reconciledTick - c.tick, reconcileMs: c.reconcileMs })));
   const renders = postDropFrames.map(f => f.renderMs).filter(Number.isFinite);
   const p95 = values => values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1] ?? null;
   return {
-    failures, handoffEdges, handoffs, benchTransitions,
+    failures, departure, neutralCheckpoints, benchTransitions,
     postDropPerformance: {
       checkpoints, renderCount: renders.length, renderP95Ms: p95(renders),
       reconcileP95Ms: p95(checkpoints.map(c => c.reconcileMs)),
@@ -378,10 +214,10 @@ export function inspect(sport, frames, scenario) {
     flightPairs = 0,
     heldFrames = 0,
     softenedHandoffs = 0;
-  const snowballHandoffs = sport === "snowball-teams"
-    ? inspectSnowballHandoffs(frames, scenario)
+  const teamDepartures = sport === "snowball-teams"
+    ? inspectTeamDepartures(frames, scenario)
     : undefined;
-  const failures = [...(snowballHandoffs?.failures ?? [])],
+  const failures = [...(teamDepartures?.failures ?? [])],
     largeSteps = [],
     transitions = [],
     launchOpportunities = [];
@@ -699,11 +535,11 @@ export function inspect(sport, frames, scenario) {
     flightPairs,
     heldFrames,
     softenedHandoffs,
-    ...(snowballHandoffs && {
-      handoffEdges: snowballHandoffs.handoffEdges,
-      handoffs: snowballHandoffs.handoffs,
-      benchTransitions: snowballHandoffs.benchTransitions,
-      postDropPerformance: snowballHandoffs.postDropPerformance,
+    ...(teamDepartures && {
+      departure: teamDepartures.departure,
+      neutralCheckpoints: teamDepartures.neutralCheckpoints,
+      benchTransitions: teamDepartures.benchTransitions,
+      postDropPerformance: teamDepartures.postDropPerformance,
     }),
     evidenceQuality: frames.some((f) => f.evidence?.source === "pre-merge-v1")
       ? "pre-merge raw, authority and submitted snapshots"
@@ -729,21 +565,17 @@ export function inspect(sport, frames, scenario) {
 
 async function collect() {
   const scenario = process.env.MOTION_SCENARIO;
-  const movingDepartureKey = scenario === "snowball-moving-handoff" ? "KeyW" : null;
-  const focusedHandoff = Boolean(movingDepartureKey) || scenario === "snowball-handoff";
-  if (scenario && !["kick-restart", "snowball-handoff", "snowball-moving-handoff"].includes(scenario))
+  const focusedDeparture = scenario === "snowball-departure";
+  if (scenario && !["kick-restart", "snowball-departure"].includes(scenario))
     throw Error("Unknown motion scenario: " + scenario);
-  const requested =
-    process.env.MOTION_SPORTS ??
-    process.env.MOTION_SPORT ??
-    (scenario === "kick-restart" ? "cryptkick" :
-      movingDepartureKey ? "snowball-teams" : focusedHandoff ? "snowball-teams,snowball" : undefined);
+  const requested = process.env.MOTION_SPORTS ?? process.env.MOTION_SPORT ??
+    (scenario === "kick-restart" ? "cryptkick" : focusedDeparture ? "snowball-teams" : undefined);
   const selected = requested
     ? [...new Set(requested.split(",").map((s) => s.trim()))]
     : sports;
   if (selected.some((s) => !sports.includes(s)))
     throw Error("Unknown online sport: " + requested);
-  if (focusedHandoff && !selected.includes("snowball-teams"))
+  if (focusedDeparture && !selected.includes("snowball-teams"))
     throw Error(scenario + " requires snowball-teams");
   const videoDir =
     process.env.MOTION_VIDEO_DIR && resolve(process.env.MOTION_VIDEO_DIR);
@@ -886,8 +718,8 @@ async function collect() {
                       epoch: snapshot.epoch, generation: snapshot.generation,
                       participantId: snapshot.participantId, at: performance.now(),
                       round: snapshot.checkpoint.state.dodge.round,
-                      controllers, livingBots: snapshot.checkpoint.state.players.filter(p =>
-                        athletes[p.id].lives > 0 && !controllers.some(c => c.playerId === p.id && c.active)).length,
+                      controllers, athletes: snapshot.checkpoint.state.players.map(p => ({ id: p.id,
+                        speed: Math.hypot(p.vx, p.vy), charging: p.charging, packing: !!athletes[p.id].packUntil })),
                       lives: Object.fromEntries(Object.entries(athletes).map(([id, athlete]) => [id, athlete.lives])),
                       reconciledTick: current.tick, reconcileMs: diagnostics.replayMs,
                     });
@@ -909,43 +741,13 @@ async function collect() {
                     ")(authority)});",
                 );
             }
-            if (id.endsWith("/src/online/frame-interpolation.ts")) {
-              const draw = "return applyPoses(state, poses);";
-              const exceptional = "poses.set(id, drawn);";
-              const attempted = "const last = this.lastDrawn?.get(id);";
-              if (code.includes(exceptional) && !code.includes(attempted))
-                throw Error("Missing exceptional handoff candidate pose hook");
-              if (!code.includes(draw))
-                throw Error("Missing draw-pose hook");
-              return code.includes(exceptional)
-                ? code.replace(attempted, attempted + `if (window.motionFrames &&
-                    state.sportId === "snowball-teams" && id === "player:" + window.motionDeparted)
-                    window.motionHandoffAttempt = { x: candidate.x / 256, y: candidate.y / 256,
-                      span: Math.hypot(dx, dy) / 256 };`)
-                  .replace(exceptional, exceptional + `if (window.motionFrames &&
-                    state.sportId === "snowball-teams" && id === "player:" + window.motionDeparted)
-                    window.motionUnblended = { [window.motionDeparted]:
-                      { x: base.x / 256, y: base.y / 256, z: base.z / 256, blending: drawn !== base } };`)
-                : code.replace(draw, `if (window.motionFrames && state.sportId === "snowball-teams" && window.motionDeparted) {
-                    const pose = poses.get("player:" + window.motionDeparted);
-                    if (pose) window.motionUnblended = { [window.motionDeparted]:
-                      { x: pose.x / 256, y: pose.y / 256, z: pose.z / 256, blending: false } };
-                  }` + draw);
-            }
             if (!id.endsWith("/src/host.ts")) return;
             const submit = "stage.render(0);";
             if (!code.includes(submit))
               throw Error("Missing render submission hook");
-            const capture = "if (correction) {";
             const render = "      presenter.render(";
-            if (!code.includes(capture) || !code.includes(render))
-              throw Error("Missing presentation correction or render start hook");
-            return `import { coverContact as motionGroundContact, snowballCanStand as motionGroundStand } from "../sim/modes/snowball/geometry";
-              import { SNOW_BODY_RADIUS as motionGroundRadius } from "../sim/modes/snowball/spec";
-` + code
-              .replace(capture, capture + `if (window.motionFrames && correction.after.sportId === "snowball-teams")
-                window.motionCorrection = { before: (${ballEvidence.toString()})(correction.before),
-                  after: (${ballEvidence.toString()})(correction.after), reset: correction.reset };`)
+            if (!code.includes(render)) throw Error("Missing render start hook");
+            return code
               .replace(render, "      const motionRenderStart = performance.now();\n" + render)
               .replace(
               submit,
@@ -954,7 +756,7 @@ async function collect() {
                 recordFrame.toString() +
                 ")(state,screen,presenter,online,window.motionFrames,window.motionPending?.get(observation),covered,window.motionEvidence?.get(observation),(" +
                 ballEvidence.toString() +
-                ")(state),observation,{contact:motionGroundContact, stand:motionGroundStand, radius:motionGroundRadius});",
+                ")(state));",
             );
           },
         },
@@ -972,16 +774,14 @@ async function collect() {
       ],
     });
     const report = {
-      schemaVersion: 4,
+      schemaVersion: 5,
       scenario: scenario ?? "public-matchmaking",
       provenance: {
         collectedAt: new Date().toISOString(),
         label: process.env.MOTION_LABEL ?? null,
-        movingDepartureKey,
         scenario: scenario ?? "public-matchmaking",
-        fixture: focusedHandoff
-          ? "Three public clients with bots and ordered impairment. Close Charlie after the eighth input cycle while host observes the athlete alive under active remote control." +
-            (movingDepartureKey ? " Hold KeyW for 230ms before leaving." : "")
+        fixture: focusedDeparture
+          ? "Four human seats in a public 2v2 under ordered impairment. Charlie moves north for 230 ms and disconnects while alive."
           : scenario === "kick-restart"
           ? "Normal resetCourt(team=1), score 1-0, ready 120 ticks; player-2 remote strikes untouched free ball at default restart position"
           : null,
@@ -1019,7 +819,7 @@ async function collect() {
     for (const sport of selected) {
       const pages = [];
       try {
-        for (const name of ["Alpha", "Bravo", "Charlie"]) {
+        for (const name of ["Alpha", "Bravo", "Charlie", ...(sport === "snowball-teams" ? ["Delta"] : [])]) {
           const page = await browser.newPage({
             viewport: { width: 800, height: 600 },
             ...(videoDir && name === "Alpha"
@@ -1036,7 +836,7 @@ async function collect() {
             report.errors.push({ sport, message: error.message }),
           );
           await page.goto(origin + "/games/cryptball/?sport=" + sport);
-          for (const label of ["Play online", ...(sport === "snowball-teams" ? ["4v4"] : []), "Find a match"])
+          for (const label of ["Play online", ...(sport === "snowball-teams" ? ["Teams"] : []), "Find a match"])
             await page
               .getByRole("button", { name: label, exact: true })
               .click();
@@ -1047,13 +847,13 @@ async function collect() {
         const [host, peer, departing] = pages;
         await expect(host.locator(".lobby-roster")).toContainText("Charlie");
         await host.evaluate(() => (window.motionFrames = []));
-        if (sport === "snowball") {
-          await host.getByLabel("Fill empty spots with bots").check();
+        if (sport.startsWith("snowball")) {
+          if (sport === "snowball") await host.getByLabel("Fill empty spots with bots").check();
           for (const page of pages)
             await page.getByRole("button", { name: "Ready", exact: true }).click();
         }
         await host
-          .getByRole("button", { name: "Start with bots", exact: true })
+          .getByRole("button", { name: sport === "snowball-teams" ? "Start match" : "Start with bots", exact: true })
           .click();
         for (const p of pages) {
           await expect(p.locator("#game")).toHaveAttribute("data-sport", sport);
@@ -1146,12 +946,12 @@ async function collect() {
             }
             await peer.keyboard.press(i % 2 ? "KeyK" : "KeyJ");
             if (i === 7) {
-              if (movingDepartureKey && sport === "snowball-teams") {
-                await departing.keyboard.down(movingDepartureKey);
+              if (focusedDeparture && sport === "snowball-teams") {
+                await departing.keyboard.down("KeyW");
                 await delay(230);
               }
               const id = await departing.locator("#game").getAttribute("data-controlled-id");
-              if (focusedHandoff && sport === "snowball-teams") {
+              if (focusedDeparture && sport === "snowball-teams") {
                 const ready = await host.evaluate(id => {
                   const frame = window.motionFrames.at(-1);
                   const checkpoint = window.motionFrames.findLast(f => f.checkpoints.length)?.checkpoints.at(-1);
@@ -1174,6 +974,9 @@ async function collect() {
             sync: "Read the burned-in frame index to address sports[sport][frame] exactly. Video frames may repeat or omit render samples; do not infer sync from video time alone.",
             traceTimeOrigin: await host.evaluate(() => performance.timeOrigin),
           };
+      } catch (error) {
+        console.error(report.errors, await Promise.all(pages.filter(p => !p.isClosed()).map(p => p.locator("#overlay").innerText())));
+        throw error;
       } finally {
         await Promise.all(
           pages.filter((p) => !p.isClosed()).map((p) => p.close()),
@@ -1207,6 +1010,8 @@ if (
   const report = offline
     ? JSON.parse(await readFile(file, "utf8"))
     : await collect();
+  if (offline && ["snowball-handoff", "snowball-moving-handoff"].includes(report.scenario))
+    throw Error("This trace exercises legacy bot handoffs. Run the checker from its recorded revision.");
   if (!offline) {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify(report));

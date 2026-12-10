@@ -126,6 +126,9 @@ export function createSocketLoadClient(endpoint: string, sportId: SportId = "cry
     start() {
       room.send("start");
     },
+    rematch() {
+      room.send("rematch");
+    },
     async leave() {
       fixed.pause();
       await room?.leave();

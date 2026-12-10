@@ -388,21 +388,61 @@ test("Snowball honors a preferred side before quick matchmaking and friends cour
     for (const page of [quick, friends]) {
       await page.goto("/games/cryptball/?sport=snowball");
       await page.getByRole("button", { name: "Play online", exact: true }).click();
-      await page.getByRole("button", { name: "4v4", exact: true }).click();
+      await page.getByRole("button", { name: "Teams", exact: true }).click();
       await page.getByRole("button", { name: page === quick ? "Find a match" : "Play with friends", exact: true }).click();
-      const preference = page.getByRole("combobox", { name: "Preferred 4v4 side" });
+      const preference = page.getByRole("combobox", { name: "Preferred team side" });
       await expect(preference).toHaveValue("");
       await preference.selectOption({ label: "Foxes" });
       await expect(page.locator(".snow-character-portrait")).toHaveAttribute("src", /-ember\.png$/);
       await identify(page, page === quick ? "Aspen" : "Frost");
       if (page === friends) {
         await expect(preference).toHaveValue("1");
-        await page.getByRole("button", { name: "New 4v4 court" }).click();
+        await page.getByRole("button", { name: "New Teams court" }).click();
       }
       await expect(page.getByRole("combobox", { name: "Side", exact: true })).toHaveValue("1");
       await expect(page.locator(".lobby-roster > div").last()).toContainText(page === quick ? "Aspen" : "Frost");
     }
   } finally {
     await Promise.all([quick.close(), friends.close()]);
+  }
+});
+
+test("a friends link starts a Snowball Teams 2v2 once all four players are ready", async ({ browser }) => {
+  const [host, ...guests] = await Promise.all(Array.from({ length: 4 }, (_, i) =>
+    browser.newPage(i === 0 ? { permissions: ["clipboard-read", "clipboard-write"] } : {})));
+  const snowball = (page: Page) => page.locator("#overlay .friends-sport").filter({
+    has: page.getByRole("heading", { name: "Snowball Fight", exact: true }),
+  });
+
+  try {
+    await host.goto("/games/cryptball/?sport=snowball");
+    await host.getByRole("button", { name: "Play online", exact: true }).click();
+    await host.getByRole("button", { name: "Play with friends", exact: true }).click();
+    await identify(host, "Cedar");
+    await host.getByRole("button", { name: "Copy lobby link", exact: true }).click();
+    const invite = await host.evaluate(() => navigator.clipboard.readText());
+    await snowball(host).getByRole("button", { name: "New Teams court", exact: true }).click();
+
+    const start = host.getByRole("button", { name: "Start match", exact: true });
+    const names = ["Aspen", "Birch", "Fir"];
+    for (const [index, guest] of guests.entries()) {
+      await guest.goto(invite);
+      await identify(guest, names[index]!);
+      await snowball(guest).getByRole("button", { name: "Join court", exact: true }).click();
+      await expect(host.locator(".lobby-roster p")).toHaveCount(index + 2);
+      await expect(start).toHaveCount(0);
+    }
+    const ready = (page: Page) => page.getByRole("button", { name: "Ready", exact: true });
+    for (const player of [host, ...guests.slice(0, -1)]) await ready(player).click();
+    await expect(start).toHaveCount(0);
+    await ready(guests.at(-1)!).click();
+    await start.click();
+
+    for (const player of [host, ...guests]) {
+      await expect(player.locator("canvas")).toHaveAttribute("data-rendered-players", "4", { timeout: 20000 });
+      await expect(player.locator("#game")).toHaveAttribute("data-dodge-lives", "3,3,3,3");
+    }
+  } finally {
+    await Promise.all([host, ...guests].map(page => page.close()));
   }
 });

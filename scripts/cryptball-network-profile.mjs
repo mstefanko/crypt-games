@@ -45,6 +45,8 @@ if ((impairment.jitterMs || impairment.stallRate || recoverySeconds || recoveryR
   throw Error("Stream impairment/recovery requires the local online authority.");
 if (recoveryRequested && !recoverySeconds) throw Error("PROFILE_ASSERT_RECOVERY=1 requires a recovery tail.");
 let server, proxy, vite, browser, peer, peerPage;
+const teamPages = [];
+let teamFixture, fixtureHeartbeat;
 const peerKind = process.env.PROFILE_PEER ?? "browser";
 if (recoveryRequested && peerKind !== "browser") throw Error("Recovery acceptance requires two rendered browser clients.");
 const rematch = process.env.PROFILE_REMATCH === "1";
@@ -80,6 +82,8 @@ try {
       host: "127.0.0.1",
       port: 4239,
       strictPort: true,
+      hmr: false,
+      watch: null,
       proxy: process.env.PROFILE_ENDPOINT
         ? {
             "/cloud": {
@@ -103,17 +107,17 @@ try {
         enforce: "pre",
         transform(code, id) {
           if (id.endsWith("/src/host.ts")) {
-            if (!code.includes("presenter.render(state,")) throw Error("Profiler host render hook missing");
+            if (!code.includes("presenter.render(")) throw Error("Profiler host render hook missing");
             return code.replace(
-              "presenter.render(state,",
-              "globalThis.__profileDraw = state; globalThis.__profileLocal = session; session.rawObserve ??= session.observe.bind(session); session.diagnostics ??= {}; session.status ??= 'local'; for (const event of pendingEvents) globalThis.__cryptballPerformance?.record('simulation-event', { event: event.type, tick: event.tick, ballId: event.ballId ?? null }); presenter.render(state,",
+              "presenter.render(",
+              "globalThis.__profileDraw = state; globalThis.__profileLocal = session; session.rawObserve ??= session.observe.bind(session); session.diagnostics ??= {}; session.status ??= 'local'; for (const event of renderEvents) globalThis.__cryptballPerformance?.record('simulation-event', { event: event.type, tick: event.tick, ballId: event.ballId ?? null }); presenter.render(",
             );
           }
           if (id.endsWith("/src/online/session.ts")) {
-            if (!code.includes("return {\n    async connect")) throw Error("Profiler online session hook missing");
+            if (!code.includes("return {\n    async waitForCourtReady")) throw Error("Profiler online session hook missing");
             return code.replace(
-              "return {\n    async connect",
-              "return globalThis.__profileOnline = {\n    async connect",
+              "return {\n    async waitForCourtReady",
+              "return globalThis.__profileOnline = {\n    async waitForCourtReady",
             );
           }
         },
@@ -138,53 +142,69 @@ try {
   if (solo) {
     await page.getByRole("button", { name: "Single player", exact: true }).click();
   } else {
-  await page.getByRole("button", { name: "Play online", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Play with friends", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Create room", exact: true }).click();
-  await page.getByLabel("Player name", { exact: true }).fill("Profile");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.waitForFunction(
-    () => globalThis.__profileOnline?.lobby?.roomId,
-    {},
-    { timeout: 30000 },
-  );
-  const room = await page.evaluate(
-    () => globalThis.__profileOnline.lobby.roomId,
-  );
-  if (peerKind === "sdk") {
-    peer = createSocketLoadClient(endpoint, sport);
-    await peer.connect("join", room);
-    let tick = 0;
-    timer = setInterval(() => {
-      const t = tick++ % 180;
-      peer.step({ moveX: t < 90 ? -1 : 1, aim: 128,
-        strikePressed: t === 20, strikeHeld: t >= 20 && t < 32,
-        strikeReleased: t === 32, pass: t === 60 });
-    }, 1000 / 60);
-  } else {
-    peerPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    peerPage.on("pageerror", e => errors.push("peer: " + e.message));
-    await peerPage.goto("http://127.0.0.1:4239/games/cryptball/?diagnostics=1&diagnosticEvents=100000&sport=" + sport);
-    await peerPage.getByRole("button", { name: "Play online", exact: true }).click();
-    await peerPage.getByRole("button", { name: "Play with friends", exact: true }).click();
-    await peerPage.getByLabel("Room code or invite link").fill(room);
-    await peerPage.getByRole("button", { name: "Join room", exact: true }).click();
-    await peerPage.getByLabel("Player name", { exact: true }).fill("Profile peer");
-    await peerPage.getByRole("button", { name: "Continue", exact: true }).click();
-    await peerPage.waitForFunction(() => globalThis.__profileOnline?.lobby?.roomId);
-  }
+    let room;
+    if (sport === "snowball-teams") {
+      teamFixture = createSocketLoadClient(endpoint, sport);
+      room = await teamFixture.connect("private");
+      fixtureHeartbeat = setInterval(() => teamFixture.step({}), 1000 / 60);
+      await page.goto("http://127.0.0.1:4239/games/cryptball/?diagnostics=1&diagnosticEvents=100000&sport=" + sport + "&room=" + room);
+      await page.getByLabel("Player name", { exact: true }).fill("Profile");
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await page.waitForFunction(() => globalThis.__profileOnline?.lobby?.roomId);
+    } else {
+      await page.getByRole("button", { name: "Play online", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Play with friends", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Create room", exact: true }).click();
+      await page.getByLabel("Player name", { exact: true }).fill("Profile");
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await page.waitForFunction(
+        () => globalThis.__profileOnline?.lobby?.roomId,
+        {},
+        { timeout: 30000 },
+      );
+      room = await page.evaluate(
+        () => globalThis.__profileOnline.lobby.roomId,
+      );
+    }
+    async function joinPeerPage(name) {
+      const target = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      target.on("pageerror", e => errors.push(name + ": " + e.message));
+      const url = new URL("http://127.0.0.1:4239/games/cryptball/");
+      url.search = new URLSearchParams({ diagnostics: "1", diagnosticEvents: "100000", sport, room });
+      await target.goto(url.href);
+      await target.getByLabel("Player name", { exact: true }).fill(name);
+      await target.getByRole("button", { name: "Continue", exact: true }).click();
+      await target.waitForFunction(() => globalThis.__profileOnline?.lobby?.roomId);
+      return target;
+    }
+    if (peerKind === "sdk") {
+      peer = createSocketLoadClient(endpoint, sport);
+      await peer.connect("join", room);
+      let tick = 0;
+      timer = setInterval(() => {
+        const t = tick++ % 180;
+        peer.step({ moveX: t < 90 ? -1 : 1, aim: 128,
+          strikePressed: t === 20, strikeHeld: t >= 20 && t < 32,
+          strikeReleased: t === 32, pass: t === 60 });
+      }, 1000 / 60);
+    } else {
+      peerPage = await joinPeerPage("Profile peer");
+    }
+    if (sport === "snowball-teams")
+      teamPages.push(await joinPeerPage("Profile fourth"));
   }
   try {
     await new Promise((r) => setTimeout(r, 500));
     if (peer) peer.ready();
-    if (peerPage) {
-      const ready = peerPage.getByRole("button", { name: "Ready", exact: true });
+    if (teamFixture) teamFixture.ready();
+    for (const target of [peerPage, ...teamPages, ...(sport === "snowball-teams" ? [page] : [])].filter(Boolean)) {
+      const ready = target.getByRole("button", { name: "Ready", exact: true });
       if (await ready.count()) await ready.click();
     }
     if (!solo) await page
-      .getByRole("button", { name: "Start with bots", exact: true })
+      .getByRole("button", { name: sport === "snowball-teams" ? "Start match" : "Start with bots", exact: true })
       .click();
     await page.waitForFunction(
       () => document.querySelector("#game")?.dataset.menu === "play",
@@ -213,7 +233,8 @@ try {
         // Logical-tick tape, independent of send pacing and wall clock. Different peer seed.
         const cycle = (t + seed) % 240, angle = Math.floor((t + seed) / 90) * Math.PI / 2;
         const combat = sport === "crypt-dodge" || sport === "crypt-guardian";
-        const command = { moveX: Math.cos(angle), moveY: Math.sin(angle),
+        const teamRest = sport === "snowball-teams" && t % 60 < 12;
+        const command = teamRest ? {} : { moveX: Math.cos(angle), moveY: Math.sin(angle),
           aim: (Math.floor((t + seed) / 90) * 64 + (combat ? 32 : 0)) % 256,
           strikePressed: cycle === 30, strikeHeld: cycle >= 30 && cycle < (sport === "rift-volley" ? 36 : 48),
           strikeReleased: cycle === (sport === "rift-volley" ? 36 : 48),
@@ -279,7 +300,8 @@ try {
         if (await retry.isVisible() && await retry.isEnabled()) await retry.click();
       }
       if (!rematch) continue;
-      for (const target of [page, peerPage]) {
+      if (teamFixture?.lobby?.phase === "results") teamFixture.rematch();
+      for (const target of [page, peerPage, ...teamPages]) {
         const button = target.getByRole("button", { name: "Play again", exact: true });
         if (await button.isVisible() && await button.isEnabled()) await button.click();
       }
@@ -419,6 +441,8 @@ try {
     peer = null;
   }
 } finally {
+  clearInterval(fixtureHeartbeat);
+  await teamFixture?.leave();
   await browser?.close();
   await vite?.close();
   await proxy?.close();

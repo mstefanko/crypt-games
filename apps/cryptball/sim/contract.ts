@@ -235,7 +235,7 @@ export interface Controller extends Participant {
   switchReady: number;
   revision: number;
 }
-export const CHECKPOINT_VERSION = 23;
+export const CHECKPOINT_VERSION = 24;
 export interface Checkpoint {
   version: typeof CHECKPOINT_VERSION;
   state: State;

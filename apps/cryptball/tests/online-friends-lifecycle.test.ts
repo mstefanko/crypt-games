@@ -216,7 +216,7 @@ it.each([["cryptball", 4], ["snowball", 8], ["snowball-teams", 8]] as const)(
   ).rejects.toThrow();
 }, 20000);
 
-it("admits Snowball team friends with a preferred side and seats a watcher on request", async () => {
+it("uses preferred sides, seats a queued viewer, and starts balanced four-player Snowball teams", async () => {
   const host = await directory();
   const sportId = "snowball-teams";
   const court = await join(host, { sportId, preferredSide: 1, avatar: { skin: "pilot" } });
@@ -240,6 +240,34 @@ it("admits Snowball team friends with a preferred side and seats a watcher on re
   expect(lobby!.seats).toContainEqual(
     expect.objectContaining({ id: watcher.sessionId, playerId: "player-5", skin: "captain", avatarColor: "foxes" }),
   );
+  const teamZero = await directory(host.state.groupKey);
+  const teamOne = await directory(host.state.groupKey);
+  const extra = await join(teamZero, { sportId, courtId: court.roomId, preferredSide: 0 });
+  const last = await join(teamOne, { sportId, courtId: court.roomId, preferredSide: 1 });
+  for (const member of [court, watcher, extra, last]) member.send("ready");
+  await until(() => lobby?.seats.length === 4 && lobby.seats.every(seat => seat.ready));
+  watcher.send("start");
+  watcher.send("side", { side: 0 });
+  await until(() => lobby?.seats.find(seat => seat.id === watcher.sessionId)?.team === 0);
+  expect(lobby!.phase).toBe("waiting");
+  expect(lobby!.seats.find(seat => seat.id === watcher.sessionId)?.ready).toBe(false);
+  watcher.send("ready");
+  await until(() => lobby?.seats.every(seat => seat.ready) === true);
+  expect(lobby!.phase).toBe("waiting");
+  watcher.send("start");
+  await until(() => lobby?.phase === "playing");
+  const lineup = lobby!.lineup;
+  expect(lineup?.map(entry => entry.participantId).sort()).toEqual([court, watcher, extra, last].map(member => member.sessionId).sort());
+  await extra.leave();
+  await until(() => lobby?.seats.length === 3);
+  expect(lobby!.lineup).toEqual(lineup);
+
+  const late = await join(await directory(host.state.groupKey), { ...options, intent: "watch" });
+  let lateLobby: Lobby | undefined;
+  late.onMessage("lobby", value => { lateLobby = value; });
+  late.send("play-next");
+  await until(() => lateLobby?.queue?.includes(late.sessionId) === true);
+  expect(lateLobby!.lineup).toEqual(lineup);
 });
 
 it("rejects superseded transfers and tickets issued to members who explicitly left", async () => {

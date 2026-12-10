@@ -17,9 +17,9 @@ import { snowTeamBallLine } from "../sim/modes/crypt-dodge/snowball";
 
 describe("full regulation multiplayer authority", () => {
   for (const sportId of SPORT_IDS) {
-    const humanCounts = isSnowballSport(sportId) ? [2, 5, 8] : sportId === "crypt-guardian" ? [1, 2] : [2, 3, 4];
+    const humanCounts = sportId === "snowball-teams" ? [4, 6, 8] : sportId === "snowball" ? [2, 5, 8] : sportId === "crypt-guardian" ? [1, 2] : [2, 3, 4];
     for (const humans of humanCounts) {
-      it(`${sportId}: ${humans} humans play a complete seeded match with coherent replicas and bot ownership`, () => {
+      it(`${sportId}: ${humans} humans play a complete seeded match with coherent replicas and stable ownership`, () => {
         const authority = new MatchAuthority(
           `full-${sportId}-${humans}`,
           true,

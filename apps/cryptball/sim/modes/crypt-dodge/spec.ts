@@ -1,4 +1,14 @@
-import { SNOWBALL_MAX_SHOTS } from "../snowball/spec";
+import { sportTeamSize } from "../../sports-spec";
+import { isSnowballId, SNOWBALL_MAX_SHOTS } from "../snowball/spec";
+
+export const SNOWBALL_TEAMS_MIN_PER_SIDE = 2;
+export function validSnowTeamRoster(ids: unknown): ids is string[] {
+  const teamSize = sportTeamSize("snowball-teams");
+  if (!Array.isArray(ids) || ids.length < 2 * SNOWBALL_TEAMS_MIN_PER_SIDE || ids.length > 2 * teamSize ||
+      ids.length % 2 || !Array.from(ids).every(isSnowballId) || new Set(ids).size !== ids.length)
+    return false;
+  return ids.filter(id => Number(id.slice(7)) < teamSize).length === ids.length / 2;
+}
 
 /** Authored starting balance. All durations are authoritative 60 Hz ticks. */
 export const DODGE = Object.freeze({

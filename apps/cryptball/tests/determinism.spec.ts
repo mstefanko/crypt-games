@@ -100,16 +100,20 @@ test("new sports preserve complete match and takeover hashes across runtimes", a
     const source = expected[i],
       result = actual[i];
     expect(result.sportId).toBe(source.sportId);
+    const scenario = "snowTeamSize" in source && source.snowTeamSize
+      ? `${source.snowTeamSize}v${source.snowTeamSize} human Snowball teams` : `${source.sportId} humans=${source.humans}`;
     expect(result.hashes.length).toBe(source.hashes.length);
     const mismatch = result.hashes.findIndex(
       (value, tick) => value !== source.hashes[tick],
     );
     expect(
       mismatch,
-      `${source.sportId} humans=${source.humans} first divergent tick ${mismatch + 1}`,
+      `${scenario} first divergent tick ${mismatch + 1}`,
     ).toBe(-1);
     expect(result.eventCounts).toEqual(source.eventCounts);
     expect(result.score).toEqual(source.score);
+    if ("snowTeamSize" in source && source.snowTeamSize)
+      expect(result.eventCounts["dodge-throw"], scenario).toBeGreaterThan(0);
     if (!result.humans) {
       expect(result.phase, `${result.sportId} bots must finish a match`).toBe(
         "results",

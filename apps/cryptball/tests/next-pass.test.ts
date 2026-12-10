@@ -41,7 +41,7 @@ describe("next pass simulation", () => {
       roster.map((p) => ({ id: p.id, playerId: p.id, team: p.team })),
     );
     expect(session.capture().state.controllers).toHaveLength(4);
-    expect(session.capture().version).toBe(23);
+    expect(session.capture().version).toBe(24);
     const before = session.capture(),
       old = structuredClone(before) as unknown as { version: number };
     old.version = 3;

@@ -21,15 +21,16 @@ const replayBudgetMs = 4;
 function evolvingSnowballCheckpoints(
   sport: SportId,
   seed: number,
+  startingHumans: number,
   retainedHumans: number,
 ) {
   const authority = new MatchAuthority(`benchmark-${seed}`, false, sport);
   // MatchAuthority uses the round epoch as the Snowball simulation seed.
   authority.epoch = seed;
-  const peers = ["p0", "p1", "p2"].map((id) => authority.join(id, "Guest"));
+  const peers = Array.from({ length: startingHumans }, (_, i) => authority.join("p" + i, "Guest"));
   if (sport === "snowball") authority.setBotFill("p0", true);
   for (const peer of peers) authority.ready(peer.id);
-  expect(authority.start()).toBe(true);
+  if (authority.phase === "waiting") expect(authority.start()).toBe(true);
   while (
     authority.session.getTick() < MULTIPLAYER_OPENING_TICKS ||
     authority.phase === "countdown"
@@ -43,10 +44,18 @@ function evolvingSnowballCheckpoints(
   // Warm the replay path on earlier checkpoints. The first measured group
   // includes the actual departure and the following three simulation ticks.
   const departureAge = warmups * snapshotEvery + 1;
+  const rejoinAge = departureAge + 120;
   const lastAge = departureAge + samples * snapshotEvery - 1;
   for (let age = 1; age <= lastAge; age++) {
     if (age === departureAge)
       for (const peer of peers.slice(retainedHumans)) authority.drop(peer.id);
+    if (sport === "snowball-teams" && age === rejoinAge) {
+      for (const peer of peers.slice(retainedHumans)) {
+        authority.reconnect(peer.id);
+        authority.suspend(peer.id, false);
+        expect(peer.active).toBe(true);
+      }
+    }
     for (const [index, peer] of peers.entries()) {
       if (!peer.active || !peer.connected) continue;
       const cycle = (age + seed * 7 + index * 19) % 96;
@@ -56,7 +65,7 @@ function evolvingSnowballCheckpoints(
         authority.receive(peer.id, {
           epoch: authority.epoch,
           generation: peer.generation,
-          seq: age,
+          seq: peer.lastSeq + 1,
           tick: authority.session.getTick() + 1,
           revision: authority.session.getControllerRevision(peer.id)!,
           command: {
@@ -88,7 +97,7 @@ function evolvingSnowballCheckpoints(
           state.dodge?.athletes[player.id]?.lives ??
           0) > 0,
     );
-    const livingBots = living.filter(
+    const uncontrolled = living.filter(
       (player) =>
         !state.controllers.some(
           (controller) =>
@@ -99,29 +108,39 @@ function evolvingSnowballCheckpoints(
       checkpointTick: snapshot.tick,
       matchAgeTicks: snapshot.tick - MULTIPLAYER_OPENING_TICKS,
       fromDepartureTicks: age - departureAge,
-      livingBots,
-      livingHumans: living.length - livingBots,
+      livingBots: state.dodge?.humanOnly ? 0 : uncontrolled,
+      idleHumans: state.dodge?.humanOnly ? uncontrolled : 0,
+      activeHumans: living.length - uncontrolled,
+      athletes: state.players.length,
       bytes: encodeSnapshot(snapshot),
     });
   }
   expect(checkpoints).toHaveLength((warmups + samples) * snapshotEvery);
-  expect(checkpoints[departureAge - 1]?.livingBots).toBe(8 - retainedHumans);
+  const edge = checkpoints[departureAge - 1]!;
+  if (sport === "snowball-teams") {
+    expect(edge.athletes).toBe(startingHumans);
+    expect(edge.livingBots).toBe(0);
+    expect(edge.idleHumans).toBe(startingHumans - retainedHumans);
+    expect(checkpoints[rejoinAge - 1]!.idleHumans).toBe(0);
+  } else expect(edge.livingBots).toBe(8 - retainedHumans);
   return checkpoints;
 }
 
 function benchmarkEvolvingSnowball() {
   const results = [];
   for (const sport of ["snowball", "snowball-teams"] as const) {
-    for (const { seed, retainedHumans } of [
-      { seed: 1, retainedHumans: 1 },
-      { seed: 7, retainedHumans: 2 },
-      { seed: 29, retainedHumans: 1 },
-    ]) {
-      const checkpoints = evolvingSnowballCheckpoints(
-        sport,
-        seed,
-        retainedHumans,
-      );
+    const fixtures = sport === "snowball" ? [
+      { seed: 1, startingHumans: 3, retainedHumans: 1 },
+      { seed: 7, startingHumans: 3, retainedHumans: 2 },
+      { seed: 29, startingHumans: 3, retainedHumans: 1 },
+    ] : [
+      { seed: 29, startingHumans: 4, retainedHumans: 3 },
+      { seed: 29, startingHumans: 6, retainedHumans: 5 },
+      { seed: 29, startingHumans: 8, retainedHumans: 7 },
+      { seed: 29, startingHumans: 8, retainedHumans: 8 },
+    ];
+    for (const { seed, startingHumans, retainedHumans } of fixtures) {
+      const checkpoints = evolvingSnowballCheckpoints(sport, seed, startingHumans, retainedHumans);
       for (const [offset, horizon] of horizons.entries()) {
         const session = createCryptballSession({ sportId: sport });
         const sequence = checkpoints.filter(
@@ -160,6 +179,7 @@ function benchmarkEvolvingSnowball() {
           sport,
           horizon,
           seed,
+          startingHumans,
           retainedHumans,
           samples: measured.length,
           firstCheckpointMs: measured[0].ms,
@@ -192,7 +212,25 @@ it("measures simulation decode/restore/replay/event intake at bounded horizons w
     }
     authority.start();
     const sampleTick = MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS + 60;
-    for (let tick = 0; tick < sampleTick; tick++) authority.advance();
+    for (let tick = 0; tick < sampleTick; tick++) {
+      if (sport === "snowball-teams" && authority.phase === "playing" &&
+          authority.session.getTick() >= MULTIPLAYER_OPENING_TICKS) {
+        // The authority neutralizes silent controllers after 30 ticks. Keep
+        // these seats human-driven so the measured commands actually execute.
+        for (const id of ids) {
+          const peer = authority.peers.get(id)!;
+          expect(authority.receive(id, {
+            epoch: authority.epoch, generation: peer.generation,
+            seq: peer.lastSeq + 1, tick: authority.session.getTick() + 1,
+            revision: authority.session.getControllerRevision(id)!,
+            command: { aim: peer.team ? 128 : 0, moveY: tick % 60 < 30 ? 1 : -1 },
+          })).toBe(true);
+        }
+      }
+      authority.advance();
+    }
+    if (sport === "snowball-teams")
+      expect(authority.session.capture().state.controllers.filter(c => c.active)).toHaveLength(ids.length);
     expect(authority.session.getPhase()).toBe("play");
     const bytes = encodeSnapshot(
       authority.snapshot("p0", authority.session.drainEvents()),

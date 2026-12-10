@@ -4,7 +4,7 @@ import { length } from "./rules";
 import type { State, Team, Player, SportId } from "./contract";
 import { FIXED as F, RULES } from "./rules";
 import { event, recordStat } from "./actions";
-import { sportTeamSize } from "./sports-spec";
+import { isSnowballSport, sportTeamSize } from "./sports-spec";
 export function makePlayer(i: number, sportId: SportId = "cryptball"): Player {
   const teamSize = sportTeamSize(sportId);
   return {
@@ -66,7 +66,7 @@ export function resetCourt(s: State, team: Team | null = null) {
     ];
   });
   s.players = s.players.map((p, i) => ({
-    ...makePlayer(s.sportId === "snowball" ? Number(p.id.slice(7)) : i, s.sportId),
+    ...makePlayer(isSnowballSport(s.sportId) ? Number(p.id.slice(7)) : i, s.sportId),
     x: poses[i][0] * F,
     y: poses[i][1] * F,
     distance: p.distance,

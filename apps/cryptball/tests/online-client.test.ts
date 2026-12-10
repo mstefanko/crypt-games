@@ -1595,8 +1595,12 @@ it.each(["cryptkick", "rift-volley"] as const)("%s renders movement after a conf
 
 it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated server tick and discards opening action input", async sportId => {
   const authority = new MatchAuthority("room", true, sportId);
-  for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
-  authority.start("p0");
+  const count = sportId === "snowball-teams" ? 4 : 2;
+  for (let i = 0; i < count; i++) {
+    authority.join(`p${i}`, `Player ${i}`);
+    authority.ready(`p${i}`);
+  }
+  expect(authority.start("p0")).toBe(true);
   for (let tick = 0; tick < MULTIPLAYER_LOBBY_TICKS; tick++) authority.advance();
   const client = createOnlineSession({ endpoint: "ws://test", sportId });
   await client.connect("quick");
@@ -1654,12 +1658,16 @@ it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated s
   expect(applied.feedback.rejectionReasons["sequence-gap"]).toBe(0);
 });
 
-it("rejoins the same Snowball opening and controls the original athlete on release", async () => {
-  const authority = new MatchAuthority("room", true, "snowball");
-  for (const id of ["p0", "p1"]) { authority.join(id, id); authority.ready(id); }
+it.each(["snowball", "snowball-teams"] as const)("%s rejoins the same opening and controls the original athlete on release", async sportId => {
+  const authority = new MatchAuthority("room", true, sportId);
+  const count = sportId === "snowball-teams" ? 4 : 2;
+  for (let i = 0; i < count; i++) {
+    authority.join(`p${i}`, `Player ${i}`);
+    authority.ready(`p${i}`);
+  }
   expect(authority.start("p0")).toBe(true);
   for (let tick = 0; tick < MULTIPLAYER_LOBBY_TICKS + 30; tick++) authority.advance();
-  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball" });
+  const client = createOnlineSession({ endpoint: "ws://test", sportId });
   await client.connect("quick");
   const deliver = () => {
     fake.messages.get("lobby")!(authority.lobby());
@@ -1690,13 +1698,20 @@ it("rejoins the same Snowball opening and controls the original athlete on relea
   while (authority.session.getTick() < MULTIPLAYER_OPENING_TICKS) authority.advance();
   now += 12 * TICK_MS;
   deliver();
-  client.step({});
-  now += TICK_MS;
   const moveX = spawn.x < 0 ? 1 : -1;
+  if (sportId === "snowball-teams") {
+    client.step({ moveX });
+    now += TICK_MS;
+    client.step({ moveX: 0.1 });
+  } else {
+    client.step({});
+  }
+  now += TICK_MS;
   client.step({ moveX });
   const commands = fake.sent.filter(([type]) => type === "input")
     .map(([, packet]) => packet as import("../protocol").InputPacket);
-  expect(commands).toHaveLength(2);
+  expect(commands).toHaveLength(sportId === "snowball-teams" ? 3 : 2);
+  expect(commands.slice(0, -1).every(packet => !packet.command.moveX)).toBe(true);
   expect(commands.at(-1)).toMatchObject({ epoch, generation: generation + 1, command: { moveX } });
   for (const packet of commands) expect(authority.receive("p0", packet)).toBe(true);
   while (authority.session.getTick() < commands.at(-1)!.tick) authority.advance();
@@ -1706,10 +1721,10 @@ it("rejoins the same Snowball opening and controls the original athlete on relea
 
 it("shows the remaining opening from a spectator's late checkpoint without enabling control", async () => {
   const authority = new MatchAuthority("room", true, "snowball-teams", false, true);
-  authority.join("a", "A");
-  authority.join("b", "B");
-  authority.ready("a");
-  authority.ready("b");
+  for (const id of ["a", "b", "c", "d"]) {
+    authority.join(id, id);
+    authority.ready(id);
+  }
   expect(authority.start("a")).toBe(true);
   const startTick = MULTIPLAYER_OPENING_TICKS - 10;
   for (let tick = 0; tick < MULTIPLAYER_LOBBY_TICKS + startTick; tick++) authority.advance();
@@ -1876,6 +1891,7 @@ it("sends side selections only in a waiting Snowball team room", async () => {
   expect(fake.joins.at(-1)).toMatchObject({ sportId: "snowball-teams", preferredSide: 0 });
   const deliverLobby = () => fake.messages.get("lobby")!(authority.lobby());
   deliverLobby();
+  expect(fake.sent.some(([type]) => type === "ready")).toBe(false);
   client.selectSide(1);
   expect(fake.sent.at(-1)).toEqual(["side", { side: 1 }]);
   authority.selectSide("p0", 1);
@@ -1887,109 +1903,3 @@ it("sends side selections only in a waiting Snowball team room", async () => {
   client.selectSide(0);
   expect(fake.sent).toHaveLength(before);
 });
-
-it.each(["takeover", "view reset", "coalesced reactivation", "already inactive", "replacement", "elimination"] as const)(
-  "uses accepted Snowball controller checkpoints for %s",
-  async scenario => {
-    const authority = new MatchAuthority("room", true, "snowball-teams");
-    for (const id of ["p0", "p1"]) {
-      authority.join(id, id);
-      authority.ready(id);
-    }
-    expect(authority.start("p0")).toBe(true);
-    advanceToPlay(authority);
-
-    const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball-teams" });
-    await client.connect("quick");
-    fake.messages.get("lobby")!(authority.lobby());
-    const send = (snapshot = authority.snapshot("p0", [])) =>
-      fake.messages.get("snapshot")!(encodeSnapshot(snapshot));
-    const setRemoteX = (x: number) => {
-      const checkpoint = authority.session.capture();
-      const controller = checkpoint.state.controllers.find(c => c.id === "p1")!;
-      const player = checkpoint.state.players.find(p => p.id === controller.playerId)!;
-      player.x = x * 256;
-      player.y = 62 * 256;
-      if (scenario === "elimination" && x > -160) {
-        const dodge = checkpoint.state.dodge!;
-        dodge.athletes[player.id].lives = 0;
-        dodge.balls = dodge.balls.filter(ball => ball.mode.holderId !== player.id);
-        dodge.ball = dodge.balls[0].mode;
-        checkpoint.state.ball = dodge.balls[0].physical;
-        checkpoint.state.possessionId = dodge.ball.holderId;
-        const side = player.team === 0 ? -1 : 1;
-        const slot = checkpoint.state.players.indexOf(player) % 4;
-        player.x = side * (158 + slot * 22) * 256;
-        player.y = side * 75 * 256;
-      }
-      authority.session.restore(checkpoint);
-      return player.id;
-    };
-    const athleteId = setRemoteX(-160);
-    if (scenario === "already inactive") authority.suspend("p1", true);
-    const initial = authority.snapshot("p0", []);
-    send(initial);
-    expect(client.takePresentationCorrection()!.handoff.started).toEqual([]);
-    const interpolation = new FrameInterpolation();
-    now = 84;
-    interpolation.draw(client.observe(), now);
-
-    authority.suspend("p1", true);
-    setRemoteX(-136);
-    const takeover = authority.snapshot("p0", []);
-    send(takeover);
-    send(initial); // A reordered active checkpoint cannot cancel or restart the edge.
-    if (scenario === "coalesced reactivation") authority.suspend("p1", false);
-    if (scenario === "replacement") {
-      const checkpoint = authority.session.capture();
-      checkpoint.state.controllers.find(controller => controller.id === "p1")!.id = "replacement";
-      checkpoint.state.participantStats.replacement = checkpoint.state.participantStats.p1;
-      delete checkpoint.state.participantStats.p1;
-      authority.session.restore(checkpoint);
-    } else {
-      setRemoteX(-135);
-    }
-    send();
-    send(takeover); // A stale inactive packet cannot reopen a canceled edge.
-
-    const correction = client.takePresentationCorrection()!;
-    expect(correction.reset).toBe(false);
-    const startsHandoff = scenario === "takeover" || scenario === "view reset";
-    expect(correction.handoff.started).toEqual(startsHandoff ? [athleteId] : []);
-    const position = (state: typeof correction.after) => state.players.find(p => p.id === athleteId)!;
-    now = 100;
-    interpolation.correct(correction.before, correction.after, now, correction.key, correction.reset, correction.handoff);
-    const drawn = position(interpolation.draw(correction.after, now));
-    expect(drawn.x).toBe(startsHandoff ? -160 * 256 : position(correction.after).x);
-    if (scenario === "elimination") {
-      expect(Math.abs(drawn.y)).toBe(75 * 256);
-      expect(drawn).toEqual(position(correction.after));
-    }
-
-    if (scenario === "takeover") {
-      authority.suspend("p1", false);
-      send();
-      const reactivation = client.takePresentationCorrection()!;
-      expect(reactivation.handoff.ended).toEqual([athleteId]);
-      now = 116;
-      interpolation.correct(reactivation.before, reactivation.after, now, reactivation.key,
-        reactivation.reset, reactivation.handoff);
-      expect(position(interpolation.draw(reactivation.after, now)).x).toBe(-135 * 256);
-    }
-    if (scenario === "view reset") {
-      // Local suspension and resumption complete before the next checkpoint
-      // observes the change, so the local authority revision stays unchanged.
-      client.suspend();
-      client.resume();
-      setRemoteX(-131);
-      send();
-      const resumed = client.takePresentationCorrection()!;
-      expect(resumed.reset).toBe(false);
-      expect(resumed.handoff).toEqual({ started: [], ended: [], reset: true });
-      now = 116;
-      interpolation.correct(resumed.before, resumed.after, now, resumed.key, resumed.reset, resumed.handoff);
-      expect(position(interpolation.draw(resumed.after, now)).x).toBe(-135 * 256);
-      expect(position(interpolation.draw(resumed.after, 132)).x).toBeGreaterThan(-135 * 256);
-    }
-  },
-);

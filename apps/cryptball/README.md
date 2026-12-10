@@ -1,6 +1,6 @@
 # Crypt Games
 
-A dungeon sports prototype with six competitive modes and one solo boss mode with an allied bot. Uses the shared public simulation geometry, browser lifecycle, Pixi renderer and audio synth. Quick Play and private rooms seat up to eight humans in Snowball Fight and four in the other competitive sports, with reconnect takeover. Snowball Battle Royale offers optional bot fill. Snowball 4v4 fills each team to four. There are no dedicated keepers.
+A dungeon sports prototype with six competitive modes and one solo boss mode with an allied bot. Uses the shared public simulation geometry, browser lifecycle, Pixi renderer and audio synth. Quick Play and private rooms seat up to eight humans in Snowball Fight and four in the other competitive sports. Snowball Battle Royale offers optional bot fill. Online Snowball Teams starts with two, three or four ready humans per side. A disconnected athlete stays on court with neutral input until their player reconnects or the match ends. Solo 4v4 fills the other seats with bots. There are no dedicated keepers.
 
 | Sport | Play | Scoring |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ A dungeon sports prototype with six competitive modes and one solo boss mode wit
 | Cryptcheck · Hockey | Momentum skating, exposed stick control, low passes, wrist/slap shots and committed checks | Same timed scoring; neutral center faceoffs |
 | Rift Volley | Stay on your half; serve, set, attack and dig over the spectral net; three team contacts with no consecutive contact by one athlete | First to 11, win by two, capped at 15 |
 | Crypt Dodge | 2v2, two balls, stay on your half, deliberate catches and diving saves, charged throws and teammate passes | Three lives per athlete; best of three rounds |
-| Snowball Fight | Two to eight contestants in a fenced cabin yard with a playable route around the cabin, a birdhouse birch, snowman, sledding mound and firewood crib | Battle Royale by default, three lives and an individual winner. Select 4v4 for opposite-side team starts, free movement and deliberate snowball packing. First team to win two rounds takes the match |
+| Snowball Fight | Two to eight contestants in a fenced cabin yard with a playable route around the cabin, a birdhouse birch, snowman, sledding mound and firewood crib | Battle Royale by default, three lives and an individual winner. Select Teams online or 4v4 in solo play for opposite-side team starts, free movement and deliberate snowball packing. First team to win two rounds takes the match |
 | Crypt Guardian | Two allies carry, throw and pass two orbs against a seeded cannon/hook/maul guardian, read weapon tells and dodge attacks and revive allies | Defeat the boss before the party falls or the three-minute limit |
 
 Select a sport before Solo, Practice or Find a match. Play with friends opens a named group where each of the six competitive sports can have multiple courts. Share the group link, join a waiting court and start with any two connected players. Watchers can choose Play next for the next lineup. The victory screen shows final standings and who is still on court. Choose Play again within 30 seconds to reserve a ready seat. The longest-waiting queued spectators get seats first in friends courts. When the lineup is decided, two or more players start the next countdown automatically. A lone returning player waits for company. Legacy room links still open a specific court. Crypt Shuffle rotates sports in single player. Guardian is solo only.
@@ -57,7 +57,7 @@ Teams (Rams, Foxes, Owls, Gators, Bats, Hornets) are assigned randomly and are c
 
 The title screen uses large activity cards with clear sport subtitles and the existing pixel-art banners. Scoring triggers a 650 ms seven-pixel scorer hop; Dodge round winners and a victorious Guardian party celebrate together. Reduced motion omits the hop. Gameplay timing is unchanged.
 
-In both Snowball modes, stand still and press J, E, left mouse or gamepad A or X to pack an empty hand. On touch, tap the action half. Release the button immediately and wait for the gather pose and progress to finish. Moving, diving, crouching or taking damage interrupts packing. With a ball, tap for a quick 4v4 throw or hold and release to charge. In either mode, hold C or LB to crouch behind low cover or release a low throw. Space or RB dives in your movement direction. Contact during a dive still deals damage. After a hit, flashing signals two seconds of protection.
+In both Snowball modes, stand still and press J, E, left mouse or gamepad A or X to pack an empty hand. On touch, tap the action half. Release the button immediately and wait for the gather pose and progress to finish. Moving, diving, crouching or taking damage interrupts packing. With a ball, tap for a quick team throw or hold and release to charge. In either mode, hold C or LB to crouch behind low cover or release a low throw. Space or RB dives in your movement direction. Contact during a dive still deals damage. After a hit, flashing signals two seconds of protection.
 
 ## Assets and sound
 

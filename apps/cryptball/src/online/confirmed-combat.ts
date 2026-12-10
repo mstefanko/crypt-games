@@ -69,6 +69,10 @@ export function confirmedCombatPresentation(
     const winter = predicted.sportId === "snowball-teams";
     const a = authority.dodge,
       p = predicted.dodge;
+    // A kickoff can replace the lobby preview or the previous match's roster.
+    if (winter && (predicted.players.length !== authority.players.length ||
+        predicted.players.some((player, i) => player.id !== authority.players[i].id)))
+      return structuredClone(authority);
     const predictedBalls = new Map(p.balls.map((ball) => [ball.id, ball]));
     const balls = a.balls.map((known) => {
       const local = predictedBalls.get(known.id);

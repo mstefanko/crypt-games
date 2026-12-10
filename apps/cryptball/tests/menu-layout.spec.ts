@@ -39,7 +39,7 @@ async function expectActivities(page: Page) {
   await expect(nameplates).toHaveCount(8);
   await expect(nameplates).toHaveText([
     "CryptballArena ball", "CryptkickSoccer", "Rift VolleyVolleyball",
-    "Cryptcheck · HockeyHockey", "Crypt DodgeDodgeball", "Snowball FightWinter yard · Battle Royale or 4v4", "Crypt GuardianSolo boss battle",
+    "Cryptcheck · HockeyHockey", "Crypt DodgeDodgeball", "Snowball FightWinter yard · Battle Royale or Teams", "Crypt GuardianSolo boss battle",
     "Crypt ShuffleFive sports · changes after each match",
   ]);
   await expect(page.locator('.title-menu > p')).toHaveCount(0);

@@ -6,6 +6,7 @@ import {
   decodeSnapshot,
   MAX_SNOWBALL_PACKET_BYTES,
   REMATCH_TICKS,
+  NETWORK_LIMITS,
   MULTIPLAYER_LOBBY_TICKS,
   MULTIPLAYER_OPENING_TICKS,
   isMultiplayerOpening,
@@ -32,7 +33,7 @@ function starting(count = 2, sportId: SportId = "cryptball") {
     m.join(`p${i}`, `Guest ${i}`);
     m.ready(`p${i}`);
   }
-  if (count < 4) m.start();
+  if (count < m.capacity) m.start();
   return m;
 }
 function playing(count = 2, sportId: SportId = "cryptball") {
@@ -297,7 +298,7 @@ describe("multiplayer result and rematch", () => {
 
 describe("sport-specific online authority", () => {
   it.each(SPORT_IDS)("freezes %s at the authoritative spawn until the opening releases", sportId => {
-    const match = starting(2, sportId);
+    const match = starting(sportId === "snowball-teams" ? 4 : 2, sportId);
     expect(match.countdown).toBe(MULTIPLAYER_LOBBY_TICKS);
     for (let tick = 1; tick < MULTIPLAYER_LOBBY_TICKS; tick++) match.advance();
     expect(match.phase).toBe("countdown");
@@ -349,7 +350,7 @@ describe("sport-specific online authority", () => {
     expect(applied.feedback.rejectionReasons["sequence-gap"]).toBe(0);
   });
   it.each(["crypt-dodge", "snowball-teams"] as const)("keeps the shorter %s restart after a drawn opening round", sportId => {
-    const match = playing(2, sportId);
+    const match = playing(sportId === "snowball-teams" ? 4 : 2, sportId);
     const checkpoint = match.session.capture();
     checkpoint.state.phase = "goal";
     checkpoint.state.phaseTicks = 1;
@@ -410,9 +411,9 @@ describe("sport-specific online authority", () => {
     ).toThrow();
   });
   it.each(SPORT_IDS)(
-    "preserves %s through authority, bot coverage, checkpoint replay, reconnect and rematch",
+    "preserves %s through loss of control, checkpoint replay, reconnect and rematch",
     (sportId) => {
-      const match = playing(2, sportId);
+      const match = playing(sportId === "snowball-teams" ? 4 : 2, sportId);
       expect(match.lobby().sportId).toBe(sportId);
       expect(match.session.observe().sportId).toBe(sportId);
       const owned = match.peers.get("p0")!.playerId;
@@ -439,8 +440,8 @@ describe("sport-specific online authority", () => {
       }
       expect(restored.capture()).toEqual(match.session.capture());
       match.phase = "results";
-      match.rematch("p0");
-      match.rematch("p1");
+      for (const id of match.peers.keys()) match.rematch(id);
+      expect(match.phase).toBe("countdown");
       expect(match.session.observe().sportId).toBe(sportId);
       expect(match.lobby().sportId).toBe(sportId);
     },
@@ -645,8 +646,61 @@ describe("sport-specific online authority", () => {
 });
 
 describe("Snowball teams", () => {
+  it.each([
+    { size: 2, privateRoom: false, friends: false },
+    { size: 3, privateRoom: true, friends: false },
+    { size: 4, privateRoom: true, friends: true },
+  ])("starts a balanced $size versus $size court only once everyone is ready", ({ size, privateRoom, friends }) => {
+    const match = new MatchAuthority("winter", privateRoom, "snowball-teams", false, friends);
+    for (let i = 0; i < 2 * size; i++) match.admit(`p${i}`, `Player ${i}`);
+    for (let i = 1; i < 2 * size; i++) match.ready(`p${i}`);
+    expect(match.start("p1")).toBe(false);
+    match.ready("p0");
+    if (size < 4) {
+      expect(match.phase).toBe("waiting");
+      expect(match.start("outsider")).toBe(false);
+      expect(match.start("p1")).toBe(true);
+    }
+    expect(match.phase).toBe("countdown");
+    advanceToPlay(match);
+    const roster = match.lobby().seats.map(seat => seat.playerId).sort();
+    const { state } = decodeSnapshot(encodeSnapshot(match.snapshot("p0", []))).checkpoint;
+    expect(state.players.map(player => player.id)).toEqual(roster);
+    expect(state.players.filter(player => player.team === 0)).toHaveLength(size);
+    expect(state.dodge!.balls.map(ball => ball.mode.holderId).sort()).toEqual(roster);
+  });
+
+  it("blocks undersized and uneven teams and cancels a countdown when a seat drops", () => {
+    const match = new MatchAuthority("winter", true, "snowball-teams", false, true);
+    for (const id of ["a", "b"]) {
+      match.admit(id, id, undefined, "play", undefined, id === "a" ? 0 : 1);
+      match.ready(id);
+    }
+    expect(match.start("a")).toBe(false);
+    for (const id of ["c", "d"]) {
+      match.admit(id, id, undefined, "play", undefined, 0);
+      match.ready(id);
+    }
+    expect(match.start("a")).toBe(false);
+    expect(match.selectSide("d", 1)).toBe(true);
+    expect(match.start("a")).toBe(false);
+    match.ready("d");
+    expect(match.start("a")).toBe(true);
+    match.admit("watcher", "Watch", undefined, "queue", "captain", 1);
+    expect(match.observers.has("watcher")).toBe(true);
+    match.drop("d");
+    expect(match.phase).toBe("waiting");
+    expect(match.start("a")).toBe(false);
+    match.remove("d");
+    expect(match.peers.get("watcher")).toMatchObject({ team: 1, skin: "captain", ready: false });
+    advanceToPlay(match);
+    expect(match.phase).toBe("waiting");
+    match.ready("watcher");
+    expect(match.start("watcher")).toBe(true);
+  });
+
   it("keeps crouch held across team snapshots and treats dive as a single press", () => {
-    const match = playing(2, "snowball-teams");
+    const match = playing(4, "snowball-teams");
     const frame = packet(match, "p0", 1, match.session.getTick() + 2);
     expect(match.receive("p0", { ...frame, command: { slide: true, duckHeld: true, moveX: 1 } })).toBe(true);
     match.advance();
@@ -680,22 +734,28 @@ describe("Snowball teams", () => {
     expect(validSnowballSeats(incorrect)).toBe(false);
   });
 
-  it("starts with four per side, fills vacancy bots, and preserves returning seats through a friends rematch", () => {
+  it("preserves sparse returning seats and waits for balanced teams during a friends rematch", () => {
     const match = new MatchAuthority("winter", true, "snowball-teams", false, true);
     const a = match.join("a", "Ada", undefined, "keeper", 1);
     const b = match.join("b", "Bea", undefined, "keeper");
+    match.join("c", "Cem", undefined, "pilot", 1);
+    match.join("d", "Dev", undefined, "witch", 0);
+    // Preserve holes on both sides so a rematch cannot compact the roster.
+    match.join("e", "Eve", undefined, "cowboy", 0);
+    match.join("f", "Fay", undefined, "cowboy", 1);
+    match.remove("c");
+    match.remove("d");
     expect(match.setBotFill("a", false)).toBe(false);
     const identities = [a, b].map(({ playerId, team, skin, avatarColor }) => ({ playerId, team, skin, avatarColor }));
     match.drop("a");
     expect(match.reconnect("a")).toMatchObject(identities[0]);
     match.suspend("a", false);
-    match.ready("a");
-    match.ready("b");
+    for (const id of ["a", "b", "e", "f"]) match.ready(id);
     expect(match.start("a")).toBe(true);
     advanceToPlay(match);
     const snapshot = decodeSnapshot(encodeSnapshot(match.snapshot("a", [])));
     expect(snapshot.sportId).toBe("snowball-teams");
-    expect(snapshot.checkpoint.state.players.map(player => player.team)).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+    expect(snapshot.checkpoint.state.players.map(player => player.id)).toEqual(["player-0", "player-2", "player-4", "player-6"]);
     expect(snapshot.checkpoint.state.dodge).toBeTruthy();
     const input = packet(match, "a");
     expect(validateInput({ ...input, command: { slide: true } }, "snowball-teams")).toBeTruthy();
@@ -710,7 +770,7 @@ describe("Snowball teams", () => {
     expect(match.selectSide("a", 0)).toBe(false);
 
     match.admit("watcher", "Watch", undefined, "watch", "captain", 1);
-    expect(match.lobby().seats).toHaveLength(2);
+    expect(match.lobby().seats).toHaveLength(4);
     expect(match.playNext("watcher")).toBe(true);
     const checkpoint = match.session.capture();
     checkpoint.state.phase = "results";
@@ -718,16 +778,109 @@ describe("Snowball teams", () => {
     match.session.restore(checkpoint);
     match.advance();
     const roster = match.lobby().result!.roster;
-    expect(roster.filter(entry => entry.kind === "bot")).toHaveLength(6);
+    expect(roster).toHaveLength(4);
+    expect(roster.every(entry => entry.kind === "human")).toBe(true);
     expect(roster.find(entry => entry.participantId === "a")).toMatchObject(identities[0]);
     for (const entry of roster) expect(entry.avatarColor).toBe(DEFAULT_TEAM_IDS[entry.team]);
 
-    match.rematch("a");
-    match.rematch("b");
-    expect(match.lobby()).toMatchObject({ sportId: "snowball-teams", epoch: 2, phase: "countdown" });
+    for (const id of ["a", "b", "e", "f"]) match.rematch(id);
+    expect(match.lobby()).toMatchObject({ sportId: "snowball-teams", epoch: 2, phase: "waiting" });
+    expect(match.start("a")).toBe(false);
     expect(match.peers.get("a")).toMatchObject(identities[0]);
     expect(match.peers.get("b")).toMatchObject(identities[1]);
     expect(match.peers.get("watcher")).toMatchObject({ team: 1, playerId: "player-5", skin: "captain", avatarColor: DEFAULT_TEAM_IDS[1] });
+    match.admit("next", "Next", undefined, "queue", "pilot", 1);
+    expect(match.peers.get("next")).toMatchObject({ team: 1, playerId: "player-7", skin: "pilot" });
+    expect(match.start("a")).toBe(false);
+    expect(match.selectSide("next", 0)).toBe(true);
+    expect(match.peers.get("next")).toMatchObject({ team: 0, playerId: "player-1", skin: "pilot", ready: false });
+    expect(match.start("a")).toBe(false);
+    match.ready("next");
+    expect(match.phase).toBe("waiting");
+    expect(match.start("a")).toBe(true);
+    expect(match.phase).toBe("countdown");
+  });
+
+  it.each(["drop", "suspend"] as const)("keeps a hittable neutral athlete on %s and discards pre-interruption commands", action => {
+    const match = playing(4, "snowball-teams");
+    const id = "p1", playerId = match.peers.get(id)!.playerId;
+    const press = packet(match, id);
+    const release = packet(match, id, 2, press.tick + 8);
+    expect(match.receive(id, { ...press, command: { strikePressed: true, strikeHeld: true } })).toBe(true);
+    expect(match.receive(id, { ...release, command: { strikeReleased: true } })).toBe(true);
+    match.advance();
+    expect(match.session.observeFor(id).players.find(player => player.id === playerId)?.charging).toBe(true);
+
+    if (action === "drop") match.drop(id);
+    else match.suspend(id, true);
+    const paused = match.snapshot(id, []);
+    expect(paused.remote[id]).toBeUndefined();
+    expect(paused.terminalSeq).toBe(2);
+    expect(paused.feedback.rejectionReasons.inactive).toBe(1);
+    expect(paused.checkpoint.state.controllers.find(controller => controller.id === id)).toMatchObject({ active: false, playerId });
+    const target = paused.checkpoint.state.players.find(player => player.id === playerId)!;
+    expect(target.charging).toBe(false);
+
+    const dodge = paused.checkpoint.state.dodge!;
+    const shot = dodge.balls[0];
+    Object.assign(shot.mode, {
+      state: "hostile-flight", passerId: shot.mode.holderId, holderId: null,
+      attackingTeam: 0, receivingTeam: 1, throwId: ++dodge.throwSerial!, releaseTick: paused.tick,
+      lastX: target.x - 10 * 256 + 1, lastY: target.y,
+    });
+    Object.assign(shot.physical, {
+      x: target.x - 10 * 256 + 1, y: target.y, z: SNOWBALL_STANDING_HEIGHT,
+      vx: DODGE.quickSpeed, vy: 0, vz: 0, passTick: paused.tick,
+    });
+    paused.checkpoint.state.possessionId = null;
+    match.session.restore(paused.checkpoint);
+    for (let i = 0; i < 10; i++) match.advance();
+    expect(match.session.observe().dodge!.athletes[playerId].lives).toBe(2);
+    expect(match.session.drainEvents()).toContainEqual(expect.objectContaining({ type: "snow-splat", playerId }));
+
+    if (action === "drop") match.reconnect(id);
+    match.suspend(id, false);
+    const fresh = packet(match, id, action === "drop" ? 1 : 3);
+    expect(fresh.revision).toBe(press.revision + 2);
+    expect(fresh.generation).toBe(press.generation + (action === "drop" ? 1 : 0));
+    expect(match.receive(id, { ...release, tick: fresh.tick })).toBe(false);
+    expect(match.receive(id, { ...fresh, command: {} })).toBe(true);
+    match.advance();
+    expect(match.session.observeFor(id)).toMatchObject({ controlledId: playerId, dodge: { athletes: { [playerId]: { lives: 2, pendingThrow: null } } } });
+    expect(match.session.drainEvents().some(event => event.type === "dodge-throw")).toBe(false);
+  });
+
+  it("leaves silent and permanently departed athletes idle until the next kickoff", () => {
+    const match = playing(4, "snowball-teams");
+    const playerId = match.peers.get("p1")!.playerId;
+    const before = match.session.observe().players;
+    for (let i = 0; i < NETWORK_LIMITS.botTicks + 120; i++) match.advance();
+    expect(match.lobby().seats.every(seat => !seat.active)).toBe(true);
+    expect(match.session.observe().players).toEqual(before);
+    expect(match.snapshot("p1", []).feedback.botTransitions).toBe(0);
+
+    match.remove("p1");
+    expect(() => match.reconnect("p1")).toThrow("Seat expired");
+    expect(match.canJoin()).toBe(false);
+    const lobby = match.lobby();
+    expect(lobby.seats).toHaveLength(3);
+    expect(lobby.lineup).toHaveLength(4);
+    expect(lobby.lineup).toContainEqual(expect.objectContaining({ playerId, participantId: "p1", name: "Guest 1" }));
+    expect(validSnowballSeats(lobby)).toBe(true);
+    expect(validSnowballSeats({ ...lobby, lineup: lobby.lineup!.filter(entry => entry.playerId !== playerId) })).toBe(false);
+    const checkpoint = match.session.capture();
+    checkpoint.state.phase = "results";
+    match.session.restore(checkpoint);
+    match.advance();
+    expect(match.lobby().result?.roster).toContainEqual(expect.objectContaining({ kind: "human", playerId, participantId: "p1" }));
+    for (const id of ["p0", "p2", "p3"]) match.rematch(id);
+    expect(match.phase).toBe("results");
+    while (match.phase === "results") match.advance();
+    expect(match.lobby()).toMatchObject({ phase: "waiting", epoch: 2 });
+    expect(match.start("p0")).toBe(false);
+    expect(match.join("replacement", "New").playerId).toBe(playerId);
+    match.ready("replacement");
+    expect(match.start("p0")).toBe(true);
   });
 
   it("reconnects an eight-player court while throws fly and personal supplies pack", () => {

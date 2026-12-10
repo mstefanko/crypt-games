@@ -986,6 +986,12 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+#mode-hud[data-mode="snowball-teams"] [data-team-size="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#mode-hud[data-mode="snowball-teams"] [data-team-size="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 #mode-hud[data-mode="snowball-teams"] .mode-roster span {
   overflow: hidden;
   text-overflow: ellipsis;

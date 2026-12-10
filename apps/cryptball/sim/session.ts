@@ -44,7 +44,8 @@ import { resetSport, stepSport, advanceSportPhase } from "./sports";
 import { configureGuardianPractice } from "./modes/crypt-guardian/index";
 import type { GuardianWeapon } from "./modes/crypt-guardian/types";
 import { isSportId, isSnowballSport, sportTeamSize, isCooperativeSport, sportHasSpecials, sportPlayerCount, supportsPassControlTransfer, usesDodgeRules } from "./sports-spec";
-import { clearSnowTeamInput } from "./modes/crypt-dodge";
+import { clearSnowTeamInput, resetDodge } from "./modes/crypt-dodge";
+import { validSnowTeamRoster } from "./modes/crypt-dodge/spec";
 import { clearSnowballInput, isSnowballId } from "./modes/snowball";
 export * from "./modes/snowball/spec";
 export type * from "./modes/snowball/types";
@@ -82,18 +83,22 @@ export function createInitialState(
 ): State {
   if (!isSportId(sportId)) throw Error("Invalid sport");
   validateTeamSelection(teamIds);
-  if (snowballActiveIds !== undefined && (sportId !== "snowball" ||
-    !Array.isArray(snowballActiveIds) || snowballActiveIds.length < 2 ||
-    snowballActiveIds.length > 8 || !Array.from(snowballActiveIds).every(isSnowballId) ||
-    new Set(snowballActiveIds).size !== snowballActiveIds.length))
-    throw Error("Invalid Snowball roster");
+  if (snowballActiveIds !== undefined) {
+    const valid = sportId === "snowball-teams" ? validSnowTeamRoster(snowballActiveIds) :
+      sportId === "snowball" && Array.isArray(snowballActiveIds) &&
+      snowballActiveIds.length >= 2 && snowballActiveIds.length <= sportPlayerCount(sportId) &&
+      Array.from(snowballActiveIds).every(isSnowballId) &&
+      new Set(snowballActiveIds).size === snowballActiveIds.length;
+    if (!valid) throw Error("Invalid Snowball roster");
+  }
   const roster = snowballActiveIds ? [...snowballActiveIds].sort() :
     Array.from({ length: sportPlayerCount(sportId) }, (_, i) => `player-${i}`);
   if (snowballTeam !== undefined &&
       (sportId !== "snowball-teams" || (snowballTeam !== 0 && snowballTeam !== 1)))
     throw Error("Invalid Snowball team");
   const localTeam = snowballTeam ?? 0;
-  const localId = roster[localTeam * sportTeamSize(sportId)];
+  const teamSize = sportTeamSize(sportId);
+  const localId = roster.find(id => (Number(id.slice(7)) < teamSize ? 0 : 1) === localTeam)!;
   const s: State = {
     specials: [
       { cooldownTicks: 720, rechargeTicks: 720, active: null },
@@ -170,7 +175,8 @@ export function createInitialState(
     touchTick: -100,
   };
   resetCourt(s);
-  if (sportId !== "cryptball") resetSport(s, null, seed);
+  if (sportId === "snowball-teams") resetDodge(s, seed, snowballActiveIds ? true : undefined);
+  else if (sportId !== "cryptball") resetSport(s, null, seed);
   if (
     mode === "practice" &&
     sportId !== "snowball" &&
@@ -440,6 +446,7 @@ export function createCryptballSession(
     mode?: "match" | "practice";
     seed?: number;
     config?: Partial<Omit<MatchConfig, "version">>;
+    /** Stable seats at kickoff. A roster for Snowball Teams makes every athlete human-only. */
     snowballActiveIds?: string[];
     snowballTeam?: Team;
     guardianPractice?: { weapon?: GuardianWeapon; immortal?: boolean };

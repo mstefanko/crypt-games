@@ -197,28 +197,22 @@ async function enterOnlineCourt(page: Page, sportId: string, label: string) {
   await expect(page.locator("#game")).toHaveAttribute("data-sport", sportId, {
     timeout: 20000,
   });
-  // Two software-rendered clients can exceed the local frame budget during
-  // mode/reload warmup. Only the recognized bot-cover flow may be resumed;
-  // connection errors, waiting lobbies and other overlays must still fail.
+  // Concurrent contexts can enter the frame-debt pause during startup or reload.
+  const paused = page.getByRole("heading", {
+    name: sportId === "snowball-teams" ? "Play paused" : "Computer covering",
+    exact: true,
+  });
   await expect
     .poll(
       async () =>
-        (await page.locator("#overlay").isHidden()) ||
-        (await page
-          .getByRole("heading", { name: "Computer covering", exact: true })
-          .isVisible()),
+        (await page.locator("#overlay").isHidden()) || (await paused.isVisible()),
       { timeout: 20000 },
     )
     .toBe(true);
-  if (
-    await page
-      .getByRole("heading", { name: "Computer covering", exact: true })
-      .isVisible()
-  ) {
+  if (await paused.isVisible()) {
     const tick = await page.locator("#game").getAttribute("data-tick");
     expect(tick).not.toBeNull();
-    // Covered clients do not predict: a changing tick proves authority snapshots
-    // continue through bot takeover rather than a successful-looking frozen HUD.
+    // A paused client still receives advancing authority checkpoints.
     await expect(page.locator("#game")).not.toHaveAttribute("data-tick", tick!);
     await page
       .getByRole("button", { name: "Return to play", exact: true })
@@ -237,7 +231,7 @@ for (const [sportId, label] of [
   ["cryptcheck", "Cryptcheck · Hockey"],
   ["crypt-dodge", "Crypt Dodge"],
   ["snowball", "Snowball Fight"],
-  ["snowball-teams", "Snowball Fight · 4v4"],
+  ["snowball-teams", "Snowball Fight · Teams"],
 ] as const) {
   test(`${label} private invitation hydrates the sport, starts a match, and reconnects on reload`, async ({
     browser, baseURL,
@@ -253,13 +247,16 @@ for (const [sportId, label] of [
     const errors: string[] = [];
     for (const page of [creator, returning])
       page.on("pageerror", (error) => errors.push(error.message));
-    let fixture: Room | undefined;
+    const fixtures: Room[] = [];
+    const pauseHeading = sportId === "snowball-teams" ? "Play paused" : "Computer covering";
     let fixtureLobby: import("../protocol").Lobby | undefined;
     try {
       const { BUILD, PROTOCOL } = await import("../protocol");
-      fixture = await new Client("http://127.0.0.1:2568").create("cryptball", {
+      const sdk = new Client("http://127.0.0.1:2568");
+      const fixture = await sdk.create("cryptball", {
         build: BUILD, protocol: PROTOCOL, private: true, sportId, name: "Fixture",
       });
+      fixtures.push(fixture);
       fixture.onMessage("*", () => {});
       fixture.onMessage("lobby", lobby => { fixtureLobby = lobby; });
       fixture.send("ready");
@@ -284,8 +281,8 @@ for (const [sportId, label] of [
         )).toBe("owls");
         await nextCharacter.evaluate(button => { button.setAttribute("data-focus-check", "original"); });
         await nextCharacter.focus();
-        url.searchParams.set("sport", "snowball");
       }
+      if (winter) url.searchParams.set("sport", sportId);
       await returning.goto(url.href);
       if (sportId === "snowball") {
         await returning.setViewportSize({ width: 390, height: 844 });
@@ -327,18 +324,42 @@ for (const [sportId, label] of [
         await returning.screenshot({ path: info.outputPath("online-waiting-short.png") });
       }
       if (sportId === "snowball-teams") {
-        await expect(creator.locator(".lobby-roster p")).toHaveCount(8);
-        await expect(creator.getByRole("combobox", { name: "Side", exact: true })).toHaveValue("1");
-        await creator.getByRole("combobox", { name: "Side", exact: true }).selectOption("0");
+        const roster = creator.locator(".lobby-roster");
+        const ready = (page: Page) => page.getByRole("button", { name: "Ready", exact: true });
+        const startMatch = creator.getByRole("button", { name: "Start match", exact: true });
+        const side = creator.getByRole("combobox", { name: "Side", exact: true });
+        await expect(roster.locator("p")).toHaveCount(3);
+        await expect(creator.getByText("Invite more players. Each side needs at least two.")).toBeVisible();
+        await expect(startMatch).toHaveCount(0);
+        await expect(side).toHaveValue("1");
+        await side.selectOption("0");
         await expect.poll(() => fixtureLobby?.seats.find(s => s.name === "Juniper")?.team).toBe(0);
         await expect(creator.getByRole("group", { name: "Character selection" }).locator("img"))
           .toHaveAttribute("src", /-ivory\.png$/);
-        await creator.getByRole("button", { name: "Ready", exact: true }).click();
+
+        const fourth = await sdk.joinById(fixture.roomId, {
+          build: BUILD, protocol: PROTOCOL, sportId, preferredSide: 1, name: "Fourth player",
+        });
+        fixtures.push(fourth);
+        fourth.onMessage("*", () => {});
+        fourth.send("ready");
+        await ready(creator).click();
+        await ready(returning).click();
+        await expect(creator.getByText("Use Side to make both teams the same size.")).toBeVisible();
+        await expect(startMatch).toHaveCount(0);
+
+        await side.selectOption("1");
+        await expect(creator.getByText("Each player needs to choose Ready.")).toBeVisible();
+        await expect(startMatch).toHaveCount(0);
+        await ready(creator).click();
+        await expect(roster.locator("p")).toHaveCount(4);
+        await expect(roster).not.toContainText("Computer");
+        await expect(creator.getByText("Start now or wait for more players.")).toBeVisible();
       }
       expect(new URL(await copyInvite(returning)).searchParams.get("sport")).toBe(sportId);
       if (sportId === "snowball")
         await returning.screenshot({ path: info.outputPath("online-waiting-short-actions.png") });
-      await creator.getByRole("button", { name: sportId === "snowball" ? "Start match" : "Start with bots", exact: true }).click();
+      await creator.getByRole("button", { name: winter ? "Start match" : "Start with bots", exact: true }).click();
       if (winter) {
         await Promise.all([creator, returning].map(async (page, index) => {
           const opening = page.locator('#game[data-opening="true"]');
@@ -372,10 +393,23 @@ for (const [sportId, label] of [
       await enterOnlineCourt(creator, sportId, label);
       await creator.keyboard.press("Escape");
       await expect(
-        creator.getByRole("heading", { name: "Computer covering" }),
+        creator.getByRole("heading", { name: pauseHeading }),
       ).toBeVisible();
       await creator.getByRole("button", { name: "Return to play" }).click();
       const returningSeat = await returning.locator("#game").getAttribute("data-controlled-id");
+      const oldSeat = fixtureLobby?.seats.find(seat => seat.playerId === returningSeat);
+      if (sportId === "snowball-teams") {
+        await expect(creator.locator(".mode-roster [data-player]")).toHaveCount(4);
+        await enterOnlineCourt(returning, sportId, label);
+        const game = returning.locator("#game");
+        const before = await game.getAttribute("data-player-y");
+        await returning.keyboard.down("KeyS");
+        try {
+          await expect(game).not.toHaveAttribute("data-player-y", before!);
+        } finally {
+          await returning.keyboard.up("KeyS");
+        }
+      }
       if (sportId === "snowball") {
         await returning.evaluate(() => {
           const prefs = JSON.parse(localStorage.getItem("cryptball-preferences")!);
@@ -385,7 +419,7 @@ for (const [sportId, label] of [
         });
       }
       await returning.reload();
-      if (sportId === "snowball") await expect(returning.getByText(/rejoining keeps your current character/i)).toBeVisible();
+      if (winter) await expect(returning.getByText(/rejoining keeps your current character/i)).toBeVisible();
       await enterName(returning);
       await enterOnlineCourt(returning, sportId, label);
       if (sportId === "snowball") {
@@ -397,7 +431,7 @@ for (const [sportId, label] of [
       await returning.keyboard.press("Escape");
       await expect(
         returning.getByRole("heading", {
-          name: "Computer covering",
+          name: pauseHeading,
           exact: true,
         }),
       ).toBeVisible();
@@ -429,17 +463,28 @@ for (const [sportId, label] of [
       }
       if (sportId === "snowball-teams") {
         await expect(returning.locator("#game")).toHaveAttribute("data-controlled-id", returningSeat!);
-        await expect(returning.locator("#game")).toHaveAttribute("data-dodge-lives", /^(?:[0-3],){7}[0-3]$/);
-        await expect(returning.locator("canvas")).toHaveAttribute("data-rendered-players", "8");
+        expect(oldSeat).toBeDefined();
+        await expect.poll(() => fixtureLobby?.seats.find(seat => seat.playerId === returningSeat))
+          .toMatchObject({ name: oldSeat!.name, team: oldSeat!.team, connected: true, generation: oldSeat!.generation + 1 });
+        await expect(returning.locator("#game")).toHaveAttribute("data-dodge-lives", "3,3,3,3");
+        await expect(returning.locator(".mode-roster [data-player]")).toHaveCount(4);
+        await expect(returning.locator("canvas")).toHaveAttribute("data-rendered-players", "4");
         await expect.poll(async () => {
           const canvas = returning.locator("canvas");
           return canvas.evaluate(node => {
             const positions = JSON.parse(node.dataset.ballPositions ?? "[]") as { id: string }[];
-            return positions.length > 2 &&
+            return positions.length === 4 &&
               positions.length === Number(node.dataset.renderedBalls) &&
               positions.length === new Set(positions.map(ball => ball.id)).size;
           });
         }).toBe(true);
+
+        const fourth = fixtures.pop()!;
+        const clockBeforeDeparture = await returning.locator("#clock").textContent();
+        await fourth.leave();
+        await expect.poll(() => fixtureLobby?.seats.some(seat => seat.name === "Fourth player")).toBe(false);
+        await expect(returning.locator("#clock")).not.toHaveText(clockBeforeDeparture!);
+        await expect(returning.locator(".mode-roster [data-player]").filter({ hasText: "Fourth player" })).toHaveCount(1);
       }
       if (sportId === "crypt-dodge") {
         await expect(returning.locator("canvas")).toHaveAttribute("data-new-modes-atlas-ready", "true");
@@ -447,7 +492,7 @@ for (const [sportId, label] of [
       }
       expect(errors).toEqual([]);
     } finally {
-      await fixture?.leave();
+      await Promise.allSettled(fixtures.map(fixture => fixture.leave()));
       await Promise.all(contexts.map((context) => context.close()));
     }
   });
