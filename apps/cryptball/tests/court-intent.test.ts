@@ -79,17 +79,24 @@ describe("shared court action policy", () => {
     s.ball.z++;
     expect(resolveCourtAction(s, "contextual").press).toEqual({});
   });
-  it("keeps the Snowball Teams primary press distinct from the secondary quick throw", () => {
-    const s = stateFor("snowball-teams");
-    const ball = s.dodge!.balls.find(ball => ball.mode.holderId === s.controlledId)!;
-    expect(resolveCourtAction(s, "primary").press).toEqual({ strikePressed: true });
-    expect(resolveCourtAction(s, "contextual").press).toEqual({ strikePressed: true, strikeReleased: true });
-    ball.mode.state = "dead-loose";
-    ball.mode.holderId = null;
-    expect(resolveCourtAction(s, "primary").press).toEqual({ strikePressed: true });
-    expect(resolveCourtAction(s, "contextual").press).toEqual({});
-    expect(resolveCourtAction(s, "commit").press).toEqual({ slide: true });
-  });
+  for (const sport of ["snowball", "snowball-teams"] as const) {
+    it(`${sport} resolves primary to pack or throw and secondary to an edge dive`, () => {
+      const s = stateFor(sport);
+      const actions = () => {
+        expect(resolveCourtAction(s, "primary").press).toEqual({ strikePressed: true });
+        expect(resolveCourtAction(s, "contextual")).toEqual({ press: { slide: true }, held: {} });
+        expect(resolveCourtAction(s, "commit").press).toEqual({ slide: true });
+      };
+      actions();
+      if (s.snowball) s.snowball.athletes[s.controlledId].phase = "empty";
+      else {
+        const ball = s.dodge!.balls.find(ball => ball.mode.holderId === s.controlledId)!;
+        ball.mode.state = "dead-loose";
+        ball.mode.holderId = null;
+      }
+      actions();
+    });
+  }
 
   it("catches immediately empty-handed in dodge and escapes empty-handed in guardian", () => {
     const d = stateFor("crypt-dodge");

@@ -213,8 +213,73 @@ async function startWinterCourt(page: Page, mode: 'snowball' | 'snowball-teams')
 const packing = /PACKING \d+%/;
 const empty = /STAND STILL.*PACK/;
 
+test('Snowball Teams uses the standard controller to throw, pack, duck and dive', async ({ page }) => {
+  await page.addInitScript(() => {
+    const pad = {
+      connected: true, mapping: 'standard', index: 0,
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 6 }, () => ({ pressed: false })),
+    };
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
+  });
+  const setButton = (index: number, pressed: boolean) => page.evaluate(([index, pressed]) => {
+    const button = navigator.getGamepads()[0]!.buttons[index] as { pressed: boolean };
+    button.pressed = pressed;
+  }, [index, pressed] as const);
+  await startWinterCourt(page, 'snowball-teams');
+  const game = page.locator('#game'), prompt = page.locator('#prompt');
+
+  await setButton(0, true);
+  await expect(prompt).toHaveText('RELEASE TO THROW');
+  await setButton(0, false);
+  await expect(prompt).toHaveText('STAND STILL · A / X TO PACK');
+  await setButton(2, true);
+  await expect(prompt).toHaveText(packing);
+  await setButton(2, false);
+  await expect(prompt).toHaveText(/PACKED.*TAP A TO THROW/);
+  await setButton(4, true);
+  await expect(game).toHaveAttribute('data-controlled-action', 'duck');
+  await setButton(4, false);
+  await setButton(5, true);
+  await expect(game).toHaveAttribute('data-controlled-action', 'slide');
+  await setButton(5, false);
+  await expect(page.locator('#slide-status')).toHaveText('RB · DIVE');
+});
+
 for (const mode of ['snowball', 'snowball-teams'] as const) {
   const ready = mode === 'snowball' ? /HOLD \/ RELEASE.*THROW/ : /PACKED/;
+
+  for (const armed of [true, false]) {
+    test(`${mode} right mouse dives on press while ${armed ? 'armed' : 'empty'}`, async ({ page }) => {
+      await startWinterCourt(page, mode);
+      const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+      const slide = page.locator('#slide-status');
+      const bounds = (await page.locator('canvas').boundingBox())!;
+      const x = bounds.x + bounds.width * .24, y = bounds.y + bounds.height * .55;
+      await page.mouse.move(x, y);
+      await expect(prompt).toHaveText(ready);
+      if (!armed) {
+        await page.mouse.click(x, y);
+        await expect(prompt).toHaveText(empty);
+      }
+      await expect(slide).toHaveText('RIGHT CLICK / SPACE · DIVE');
+      await page.mouse.down({ button: 'right' });
+      // The cooldown is still observable if a bot hit interrupts the dive.
+      await expect(slide).toHaveText(/^(?:DIVE(?: \d+s)?|RECOVER)$/);
+      await page.mouse.up({ button: 'right' });
+      await expect(prompt).toHaveText(armed ? ready : empty);
+
+      if (armed) {
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: 'How to play', exact: true }).click();
+        await expect(page.getByText(/Right-click or press Space to dive/)).toBeVisible();
+        await page.getByRole('button', { name: 'Back', exact: true }).click();
+        await page.getByRole('button', { name: 'Settings', exact: true }).click();
+        await page.getByText('Controls', { exact: true }).click();
+        await expect(page.getByText(/Right-click or press Space to dive/)).toBeVisible();
+      }
+    });
+  }
 
   test(`${mode} desktop movement cancels a held pack and a click starts a new one`, async ({ page }, info) => {
     await startWinterCourt(page, mode);
@@ -304,15 +369,21 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await expect(page.getByRole('button', { name: 'Dive', exact: true })).toBeEnabled();
     });
 
-    test('action taps pack and a direct movement drag interrupts progress', async ({ page, browserName }, info) => {
+    test('action taps pack, movement interrupts, and attempting while moving explains how to retry', async ({ page, browserName }, info) => {
       test.skip(browserName !== 'chromium', 'Uses CDP touch input for a movement drag');
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      const mirrored = mode === 'snowball-teams';
+      if (mirrored) await page.addInitScript(() => {
+        localStorage.setItem('cryptball-preferences', JSON.stringify({ leftHanded: true }));
+      });
       await startWinterCourt(page, mode);
       const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
       const game = page.locator('#game');
       const bounds = (await page.locator('canvas').boundingBox())!;
-      const actionTap = () => page.touchscreen.tap(bounds.x + bounds.width * .73, bounds.y + bounds.height * .54);
+      const action = { id: 2, x: bounds.x + bounds.width * (mirrored ? .27 : .73), y: bounds.y + bounds.height * .54 };
+      const actionTap = () => page.touchscreen.tap(action.x, action.y);
+      await expect(game).toHaveAttribute('data-left-handed', String(mirrored));
 
       const label = page.locator('.snow-action-label');
       await expect(label).toBeVisible();
@@ -323,14 +394,19 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
 
       await actionTap();
       await expect(prompt).toHaveText(packing);
-      const move = { id: 1, x: bounds.x + bounds.width * .18, y: bounds.y + bounds.height * .55 };
+      const move = { id: 1, x: bounds.x + bounds.width * (mirrored ? .82 : .18), y: bounds.y + bounds.height * .55 };
+      const drag = { ...move, y: move.y + 70 };
       const yBefore = await game.getAttribute('data-player-y');
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [move] });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...move, y: move.y + 70 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [drag] });
       await expect.poll(() => game.getAttribute('data-player-y')).not.toBe(yBefore);
       await expect(prompt).toHaveText(empty);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [drag, action] });
+      await expect(label).toHaveText('Stop to pack');
+      await expect(prompt).toHaveText(empty);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await page.waitForTimeout(650);
+      await active(page);
+      await expect(label).toHaveText('Pack');
       await expect(prompt).toHaveText(empty);
 
       await actionTap();

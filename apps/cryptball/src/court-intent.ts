@@ -1,6 +1,6 @@
 import type { CommandFrame, Observation, SportId } from "./contract";
 import { RULES } from "../sim/rules";
-import { groundContactReach } from "../sim/sports-spec";
+import { groundContactReach, isSnowballSport } from "../sim/sports-spec";
 import { volleyReach } from "../sim/modes/rift-volley";
 import { reviveTarget } from "../sim/modes/crypt-guardian/damage";
 
@@ -20,7 +20,7 @@ export const COURT_ACTIONS: Record<
   cryptkick: { commit: { slide: true }, level: true },
   "rift-volley": { commit: { slide: true }, level: true },
   cryptcheck: { commit: { check: true }, level: false },
-  snowball: { commit: {}, level: false },
+  snowball: { commit: { slide: true }, level: false },
   "snowball-teams": { commit: { slide: true }, level: false },
   "crypt-dodge": { commit: { slide: true }, level: false },
   "crypt-guardian": { commit: { slide: true }, level: false },
@@ -30,21 +30,16 @@ export function resolveCourtAction(
   intent: "contextual" | "commit" | "primary",
 ): CourtAction {
   const policy = COURT_ACTIONS[state.sportId];
+  if (isSnowballSport(state.sportId)) {
+    const id = state.controlledId;
+    if (!(state.snowball?.athletes[id]?.health ?? state.dodge?.athletes[id]?.lives))
+      return edge({});
+    return edge(intent === "primary" ? { strikePressed: true } : policy.commit);
+  }
   if (intent === "commit") return edge(policy.commit);
   const p = state.players.find((p) => p.id === state.controlledId);
   if (!p) return edge({});
   switch (state.sportId) {
-    case "snowball":
-      return edge(state.snowball?.athletes[p.id]?.health ? { strikePressed: true } : {});
-    case "snowball-teams": {
-      if (!state.dodge?.athletes[p.id]?.lives) return edge({});
-      const held = state.dodge.balls.some(
-        (b) => !b.retired && b.mode.state === "held" && b.mode.holderId === p.id,
-      );
-      return edge(intent === "primary"
-        ? { strikePressed: true }
-        : held ? { strikePressed: true, strikeReleased: true } : {});
-    }
     case "crypt-dodge":
       return edge(
         state.dodge?.balls.some(

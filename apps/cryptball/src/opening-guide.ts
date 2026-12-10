@@ -20,7 +20,7 @@ function keyboardHints(sport: SportId): Hint[] {
 }
 
 function snowballHints(sport: SportId, device: ControlDevice, leftHanded: boolean): Hint[] {
-  const throwing = sport === "snowball-teams" ? "Tap to throw. Hold for power, then release." : "Hold, then release to throw";
+  const throwing = sport === "snowball-teams" ? "Tap to throw. Hold and release for speed." : "Hold and release to throw";
   if (device === "touch") {
     const move = leftHanded ? "Right half" : "Left half";
     const action = leftHanded ? "Left half" : "Right half";
@@ -35,10 +35,10 @@ function snowballHints(sport: SportId, device: ControlDevice, leftHanded: boolea
   return [
     pad ? ["Run", "Left stick"] : ["Run", "WASD", "Arrows"],
     ["Aim", pad ? "Right stick" : "Mouse"],
-    ["Pack while standing still", pad ? "X" : "E"],
+    ["Stand still to pack", ...(pad ? ["A", "X"] : ["J", "Left click", "E"])],
     [throwing, ...(pad ? ["A"] : ["J", "Left click"])],
     ["Hold to crouch behind low cover", pad ? "LB" : "C"],
-    ["Dive in your movement direction", pad ? "RB" : "Space"],
+    ["Dive", ...(pad ? ["RB"] : ["Right click", "Space"])],
   ];
 }
 

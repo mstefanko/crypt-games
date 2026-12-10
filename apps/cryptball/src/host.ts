@@ -22,7 +22,7 @@ import {
   type SportId,
 } from "./session";
 import { reviveTarget } from "../sim/modes/crypt-guardian/damage";
-import { snowballDodgePhase } from "../sim/modes/snowball/spec";
+import { SNOWBALL_DEAD_ZONE, snowballDodgePhase } from "../sim/modes/snowball/spec";
 import { isNewMode, modeStatus } from "./new-mode-presentation";
 import { CourtTouchControls } from "./touch-controls";
 import { ownControlSwitched, eligibleTouchTeammates } from "./control-events";
@@ -81,23 +81,19 @@ export async function mountCryptball() {
   let guardianPractice: { weapon?: "cannon" | "hook" | "maul"; immortal?: boolean } = {};
   let guardianSeed = (Date.now() ^ 0xc7ba11) >>> 0;
   let touchMode = matchMedia("(pointer: coarse)").matches;
-  const touchGuidance: Record<SportId, string> = {
+  const touchGuidance: Record<Exclude<SportId, "snowball" | "snowball-teams">, string> = {
     cryptball: "Tap to pass a playable ball or slide otherwise. Hold / release to shoot; flick to slide.",
     cryptkick: "Tap to pass in possession or tackle otherwise. Hold / release to shoot; flick to slide.",
     cryptcheck: "Tap to pass with the puck or poke without it. Hold / release to shoot; flick to body-check.",
     "rift-volley": "Tap to serve, set a reachable ball, or dig a low falling ball. Hold / release to attack; flick to dig.",
-    snowball: "Stand still and tap the action half to pack. When ready, hold and release to throw.",
-    "snowball-teams": "Stand still and tap the action half to pack. With a ball, tap to throw or hold and release for a faster throw.",
     "crypt-dodge": "Empty-handed: touch to catch immediately. Carrying: tap to pass, hold / release to throw. Flick to dive.",
     "crypt-guardian": "Collect an orb; tap to pass, hold / release to throw. Empty-handed: tap to evade, hold to catch. Hold near a downed ally to revive; flick to escape.",
   };
-  const secondaryGuidance: Record<SportId, string> = {
+  const secondaryGuidance: typeof touchGuidance = {
     cryptball: "pass a reachable orb or slide",
     cryptkick: "pass in possession or tackle",
     cryptcheck: "push-pass with the puck or poke",
     "rift-volley": "serve, set, or dig a low falling ball",
-    snowball: "aim",
-    "snowball-teams": "quick-throw",
     "crypt-dodge": "pass while carrying or catch",
     "crypt-guardian": "pass while carrying, hold near a downed ally to revive, or dive",
   };
@@ -105,19 +101,21 @@ export async function mountCryptball() {
     return touchMode ? "touch" : usingSnowballPad ? "gamepad" : "keyboard";
   }
   function controlsText() {
+    const moveHalf = prefs.leftHanded ? "right" : "left";
+    const actionHalf = prefs.leftHanded ? "left" : "right";
+    if (sportId === "snowball" || sportId === "snowball-teams") {
+      const throwing = sportId === "snowball-teams"
+        ? "Tap to throw or hold and release for a faster throw." : "Hold and release to throw.";
+      if (touchMode)
+        return `Drag on the ${moveHalf} half to run. Use the ${actionHalf} half to aim, pack and throw. When empty, stop moving and tap to pack. ${throwing} Hold Duck to crouch behind low cover. Tap Dive to evade. Tap the score to pause.`;
+      if (usingSnowballPad)
+        return `Run with the left stick and aim with the right stick. When empty, stand still and press A or X to pack. With a snowball, use A. ${throwing} Hold LB to crouch behind low cover. Press RB to dive.`;
+      return `Run with WASD or the arrow keys and aim with the mouse. When empty, stand still and left-click or press J or E to pack. With a snowball, use left-click or J. ${throwing} Hold C to crouch behind low cover. Right-click or press Space to dive (L, Shift and I also work).`;
+    }
     if (touchMode) {
       const actions = `${touchGuidance[sportId]} Drag the action finger to aim.`;
-      if (isSnowballSport(sportId))
-        return `Drag on the ${prefs.leftHanded ? "right" : "left"} half to run. Use the ${prefs.leftHanded ? "left" : "right"} half for actions. ${actions} Hold Duck to crouch behind low cover. Tap Dive while moving to dive in that direction. Tap the score to pause.`;
-      const sides = `Drag on the ${prefs.leftHanded ? "right" : "left"} half to move. Use the ${prefs.leftHanded ? "left" : "right"} half for actions, even with one finger.`;
+      const sides = `Drag on the ${moveHalf} half to move. Use the ${actionHalf} half for actions, even with one finger.`;
       return `${sides} ${actions} To dash, lift the movement thumb, touch near its starting ring again, and drag quickly. Tap an ally ring to pass when playable or switch off-ball. Tap the score to pause. Lift both fingers together to cancel a charge.`;
-    }
-    if (isSnowballSport(sportId)) {
-      const throwing = sportId === "snowball-teams" ? "Tap to throw or hold and release for a faster throw." : "Hold and release to throw.";
-      return usingSnowballPad
-        ? `Run with the left stick and aim with the right stick. When empty, stand still and press X or A to pack. With a snowball, use A. ${throwing} Hold LB to crouch behind low cover. Press RB to dive.`
-        : `Run with WASD or the arrow keys. You aim where you run, or you can point with the mouse. When empty, stand still and press E, J, or the left mouse button to pack. With a snowball, use J or the left mouse button. ${throwing} Hold C to crouch behind low cover. Press Space to dive (L, Shift, and I also work).` +
-          (sportId === "snowball-teams" ? " Right-click for a quick throw." : "");
     }
     return `WASD / arrows move · J / left mouse ${sport().controls.strike.toLowerCase()} · K / middle mouse ${sport().controls.pass.toLowerCase()} · Right-click to ${secondaryGuidance[sportId]} · Shift / I ${sport().controls.slide.toLowerCase()}${sportId === "cryptcheck" ? " · E body-check" : ""} · Space / L ${sport().controls.dash.toLowerCase()} · Q switches`;
   }
@@ -224,6 +222,7 @@ export async function mountCryptball() {
   moveCue.append(document.createElement("i")); actionCue.append(document.createElement("i"));
   const snowActionLabel = document.createElement("span");
   snowActionLabel.className = "snow-action-label";
+  let stopToPackUntil = 0;
   touchCues.append(moveCue, actionCue, teammateCues, snowActionLabel); game.append(touchCues);
   let touchFacing: number | undefined;
   const capturedTouches = new Set<number>();
@@ -276,6 +275,7 @@ export async function mountCryptball() {
   };
   const cancel = () => {
     touch.cancel(); touchFacing = undefined; middleHeld = false;
+    stopToPackUntil = 0;
     for (const id of capturedTouches) releaseTouch(id);
     keys.clear();
     releaseDuck(); pad.reset();
@@ -514,7 +514,7 @@ export async function mountCryptball() {
     scoreboard.hidden = !["play", "pause"].includes(screen);
     if (screen !== "loading") resize();
     overlay.hidden = false;
-    duckButton.hidden = true;
+    diveButton.hidden = duckButton.hidden = true;
     touchCues.hidden = true;
     modeHud.hidden = true;
     slideStatus.hidden = true;
@@ -1389,7 +1389,7 @@ export async function mountCryptball() {
   function snowballSetup(mode: "match" | "practice") {
     screen = "snow-character-setup";
     const teams = sportId === "snowball-teams";
-    menu("Snowball Fight", teams ? "Three lives per athlete. First to two rounds. Stand still and press the action to pack another snowball."
+    menu("Snowball Fight", teams ? "Three lives per athlete. First to two rounds."
       : mode === "practice"
         ? "Start with a packed snowball and practice aiming, throwing and diving against seven computers."
         : "Be the last player standing against seven computers.", [
@@ -1882,7 +1882,7 @@ export async function mountCryptball() {
     session = createCryptballSession({ mode, sportId, teamIds: localTeams(), seed: guardianSeed, ...(sportId === "snowball-teams" && { snowballTeam: snowballSide }), ...(mode === "practice" && sportId === "crypt-guardian" ? {guardianPractice} : {}) });
     canvas.setAttribute("aria-label", `${sport().label} court`);
     practicePrompt =
-      isSnowballSport(sportId) ? controlsText() : sportId === "rift-volley"
+      sportId === "rift-volley"
         ? "Move under the ball. K sets high; hold J and release to attack."
         : sportId === "cryptkick"
           ? "Move to the ball to dribble. Hold J, then release to kick."
@@ -2142,7 +2142,7 @@ export async function mountCryptball() {
       const action = winter ? "DIVE" : state.sportId === "cryptcheck" ? "POKE" : state.sportId === "rift-volley" ? "DIG" : "SLIDE";
       const time = Math.ceil((mine.slideReady - state.tick) / 60);
       writeText(slideStatus, mine.slideTicks > 0 ? action : mine.slideRecovery > 0 ? "RECOVER" :
-        time > 0 ? `${action} ${time}s` : winter ? usingSnowballPad ? "RB · DIVE" : "SPACE · DIVE" : touchMode ? `FLICK · ${state.sportId === "cryptcheck" ? "CHECK" : action}` : `SHIFT / I · ${action}`);
+        time > 0 ? `${action} ${time}s` : winter ? usingSnowballPad ? "RB · DIVE" : "RIGHT CLICK / SPACE · DIVE" : touchMode ? `FLICK · ${state.sportId === "cryptcheck" ? "CHECK" : action}` : `SHIFT / I · ${action}`);
       slideStatus.style.color = TEAMS[state.teamIds[mine.team]].color;
     }
 
@@ -2158,7 +2158,8 @@ export async function mountCryptball() {
     if (showSnowAction) {
       const packing = snowMine?.phase === "gather" || !!teamAthlete?.packUntil;
       const armed = snowMine ? snowMine.phase !== "empty" : carrying;
-      writeText(snowActionLabel, packing ? "Packing" : armed ? "Throw" : "Pack");
+      writeText(snowActionLabel, packing ? "Packing" : armed ? "Throw" :
+        performance.now() < stopToPackUntil ? "Stop to pack" : "Pack");
     } else writeText(snowActionLabel, "");
     touch.setContext({
       primary: isSnowballSport(state.sportId),
@@ -2249,7 +2250,11 @@ export async function mountCryptball() {
       "urgent",
       sportId !== "rift-volley" && (state.mode !== "practice" || !!snow) && secs <= 10,
     );
-    writeText(
+    if (newMode) writeText(prompt, snow ? state.phase === "ready"
+      ? `THROWS IN ${Math.max(1, Math.ceil(state.phaseTicks / 60))}` : ""
+      : online?.spectator && winterTeams && state.dodge?.subphase !== "countdown"
+        ? online.sittingOut ? "SITTING OUT THIS MATCH" : "WATCHING" : modeStatus(state, controlDevice()));
+    else writeText(
       prompt,
       state.phase === "ready"
         ? sportId === "rift-volley"
@@ -2264,19 +2269,13 @@ export async function mountCryptball() {
             ? "POINT!"
             : "GOAL!"
           : state.mode === "practice"
-            ? sportId === "snowball" && touchMode
-              ? "Drag to move · Stand still and tap the action half to pack · Hold and release to throw · Hold Duck behind cover"
-              : touchMode ? `Move: ${prefs.leftHanded ? "right" : "left"} half · Action: ${prefs.leftHanded ? "left" : "right"} half · Tap: contextual · Hold/release: shoot · Flick: ${sportId === "cryptcheck" ? "body-check" : "dive"}` : practicePrompt
+            ? touchMode ? `Move: ${prefs.leftHanded ? "right" : "left"} half · Action: ${prefs.leftHanded ? "left" : "right"} half · Tap: contextual · Hold/release: shoot · Flick: ${sportId === "cryptcheck" ? "body-check" : "dive"}` : practicePrompt
             : state.volley
               ? state.volley.serving
                 ? `${TEAMS[state.teamIds[state.volley.serveTeam]].name.toUpperCase()} SERVES · ${touchMode ? "HOLD / RELEASE TO ATTACK" : "J / LEFT MOUSE TO ATTACK"}`
                 : `${TEAMS[state.teamIds[state.volley.lastContactTeam === 1 ? 1 : 0]].name.toUpperCase()} · ${state.volley.teamContacts} / 3 CONTACTS · ${touchMode ? "TAP SETS / LOW BALL DIGS · FLICK DIGS" : "K SETS · SHIFT DIGS"}`
               : "",
     );
-    if (newMode) writeText(prompt, snow ? state.phase === "ready"
-      ? `THROWS IN ${Math.max(1, Math.ceil(state.phaseTicks / 60))}` : ""
-      : online?.spectator && winterTeams && state.dodge?.subphase !== "countdown"
-        ? online.sittingOut ? "SITTING OUT THIS MATCH" : "WATCHING" : modeStatus(state, controlDevice()));
     status.dataset.urgent = String(state.phase === "ready" || state.phase === "goal" ||
       state.dodge?.subphase === "countdown");
     if (winterTeams && mine && !online?.spectator && state.dodge?.subphase === "countdown")
@@ -2302,7 +2301,8 @@ export async function mountCryptball() {
       }
     }
     if (screen !== "play") return;
-    const gesture = touch.consume(performance.now());
+    const now = performance.now();
+    const gesture = touch.consume(now);
     const winter = isSnowballSport(sportId);
     const controller = winter ? pad.sample() : undefined;
     if (controller?.cancel) online?.releaseInput();
@@ -2324,6 +2324,15 @@ export async function mountCryptball() {
     const move = { x: direction.x * magnitude, y: direction.y * magnitude };
     const state = online ? online.rawObserve() : observation,
       player = state.players.find((p) => p.id === state.controlledId) ?? state.players[0]!;
+    if (winter && touchMode) {
+      if (magnitude <= SNOWBALL_DEAD_ZONE) stopToPackUntil = 0;
+      else if (gesture.edges.strikePressed) {
+        const empty = state.snowball
+          ? state.snowball.athletes[state.controlledId]?.phase === "empty"
+          : !state.dodge?.balls.some(b => !b.retired && b.mode.state === "held" && b.mode.holderId === state.controlledId);
+        if (empty) stopToPackUntil = now + 1200;
+      }
+    }
     let aim: number | undefined;
     if (controller && (controller.aim.x || controller.aim.y)) {
       const v = screenVectorToWorld(controller.aim.x, controller.aim.y, sportId);
@@ -2382,7 +2391,7 @@ export async function mountCryptball() {
           ? "K sets the ball high. Q switches control. Stay on your side of the net."
           : sportId === "cryptcheck"
             ? "K passes. Shift / I pokes; right-click passes with the puck or pokes without it; E body-checks; Space / L dashes. Move opposite your glide to brake."
-            : winter ? "Stand still and press E to pack. Space dives." : "K passes toward your teammate. Q switches control.";
+            : "K passes toward your teammate. Q switches control.";
     if (events.some((e) => e.type === "pass"))
       practicePrompt = sportId === "cryptcheck"
         ? "Space / L commits a skate burst. Release movement to coast; move opposite to brake. Escape opens the menu."
@@ -2593,19 +2602,19 @@ export async function mountCryptball() {
   // Mouse buttons have independent down/up edges even when chorded. Pointer
   // down/up only report the first/last button and cannot represent this mapping.
   canvas.addEventListener("mousedown", e => {
-      if (screen !== "play" || touchMode) return;
+      if (screen !== "play" || touchMode || friendsPanel.querySelector("details")?.open) return;
       e.preventDefault();
       pointerAim = { x: e.clientX, y: e.clientY };
       if (e.button === 0) {
         pointerHeld = true;
         edges.strikePressed = true;
       }
-      if (sportId !== "snowball" && e.button === 2) {
+      if (e.button === 2) {
         if (!secondaryHeld) {
           secondaryAction = resolveCourtAction(online ? online.rawObserve() : session.observe(), "contextual");
           Object.assign(edges, secondaryAction.press);
         }
-        secondaryHeld = true; pointerAim = { x: e.clientX, y: e.clientY };
+        secondaryHeld = true;
       }
       if (!isSnowballSport(sportId) && e.button === 1) { edges.pass = true; middleHeld=true; }
   }, { signal });
@@ -2622,7 +2631,7 @@ export async function mountCryptball() {
   );
   window.addEventListener("mouseup", e => {
       if (e.button === 1) middleHeld=false;
-      if (sportId !== "snowball" && e.button === 2) { secondaryHeld = false; secondaryAction = undefined; }
+      if (e.button === 2) { secondaryHeld = false; secondaryAction = undefined; }
       if (e.button === 0) {
         if (screen === "play" && pointerHeld) edges.strikeReleased = true;
         pointerHeld = false;
