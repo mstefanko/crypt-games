@@ -29,7 +29,7 @@ export class CosmeticLedger {
     if (
       !origin ||
       origin.participantId !== participantId ||
-      !["swing", winter ? "slide" : "dash"].includes(event.type)
+      !(winter ? ["slide", "snowball-gather"] : ["swing", "dash"]).includes(event.type)
     )
       return false;
     const key = keyOf(event)!;

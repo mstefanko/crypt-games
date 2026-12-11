@@ -2,6 +2,7 @@ import { courtStorageBase, multiplayerEndpoint, reconnectAfterReload, savedCourt
 import type { MusicStamp } from "../audio-music-policy";
 import { Client, type Room } from "@colyseus/sdk";
 import { LateLaunchPresentation } from "./late-launch";
+import { SnowballMotion } from "./snowball-motion";
 import { CoveredViewBuffer } from "./covered-view-buffer";
 import { NetworkClock } from "./clock";
 import { InputScheduler, replaySchedule } from "./input-scheduler";
@@ -91,6 +92,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     lastFeedbackSampleSeq = -1;
   const pendingAppearances: SnowballAppearance[] = [];
   const coveredView = new CoveredViewBuffer();
+  const snowballMotion = new SnowballMotion();
   let authorityCovered = false;
   let observer = false;
   const clock = new NetworkClock();
@@ -112,6 +114,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   let heldPoint: Observation | null = null;
   let rejectedPointFade: { started: number; scene: Observation } | null = null;
   function resetPresented() {
+    snowballMotion.reset();
     lastPresentedState = null;
     heldPoint = null;
     rejectedPointFade = null;
@@ -307,7 +310,13 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     const ownershipReset = (previousRevision === nextRevision && previous.controlledId !== authority.controlledId) ||
       (previousRevision !== nextRevision && !pendingOwnership);
     if (reset) resetPresented();
-    else if (ownershipReset) dodgeFlights.reset();
+    else if (ownershipReset) {
+      dodgeFlights.reset();
+      snowballMotion.reset();
+    }
+    if (isSnowballSport(sportId) && !observer && !suspended && !authorityCovered)
+      snowballMotion.ingest(authority, started, nextControllers, snapshot.snowStops);
+    else snowballMotion.reset();
     if (ownershipReset) {
       localHeld = {};
       neutralLatch = true;
@@ -432,6 +441,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   }
 
   function bind(next: Room, initialAppearance?: SnowballAppearance) {
+    snowballMotion.reset();
     room = next;
     joinedAt = performance.now();
     next.reconnection.minUptime = 0;
@@ -901,6 +911,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       if (launch.fade && state.phase === "play" && !state.possessionId && !state.volley?.serving)
         rejectedPointFade = { started: performance.now(), scene: state };
       state = dodgeFlights.draw(state, authority ?? undefined);
+      if (isSnowballSport(sportId) && status === "joined" && !observer && !suspended && !authorityCovered)
+        state = snowballMotion.draw(state, source, performance.now(), clock.rtt);
       if (lastPresentedState && state.tick < lastPresentedState.tick)
         state = { ...state, tick: lastPresentedState.tick };
       lastPresentedTick = Math.max(lastPresentedTick ?? renderTick, renderTick);
@@ -945,6 +957,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     get predictionRate() { return scheduler.predictionRate(clock.fractionalTick); },
     get simulationTick() { return session.getTick(); },
+    get inputNeutralPending() { return neutralLatch; },
     rawObserve(): Observation {
       return id ? participantObservation(id) : session.observe();
     },
@@ -1041,6 +1054,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       }
     },
     async leave() {
+      snowballMotion.reset();
       setStatus("left");
       scheduler.reset();
       recovery.reset();

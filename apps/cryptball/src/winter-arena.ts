@@ -3,12 +3,13 @@ import { SNOW_TEAM_BALL_LIMIT } from "../sim/modes/crypt-dodge/spec";
 import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
 import { VIEW, projectCourt, unprojectCourt } from "./projection";
 import { TilingSprite } from "pixi.js";
+import type { WinterContact } from "./snowball-visuals";
 import type { ViewportRect } from "./viewport";
 
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
 export const WINTER_SIDE_COLORS = [0x175875, 0x932f49] as const;
-export const WINTER_ATHLETE_SCALE = .78;
-const SNOWFLAKE_COUNT = 36;
+export const WINTER_ATHLETE_SCALE = .82;
+const SNOWFLAKE_COUNT = 72;
 
 type Foot = ReturnType<typeof project>;
 
@@ -41,7 +42,7 @@ export class WinterArena {
   private readonly hills: TilingSprite;
   private scenery = { x: 0, y: 0, width: 0, height: 0 };
   private readonly flakes = Array.from({ length: SNOWFLAKE_COUNT }, (_, index) => {
-    const near = index % 5 === 0;
+    const near = index % 6 === 0;
     const flake = new Sprite(Texture.WHITE);
     flake.width = flake.height = near ? 2 : 1;
     flake.tint = near ? 0xf5faff : 0xe2f0ff;
@@ -56,12 +57,22 @@ export class WinterArena {
       x: (column + offsetX) * (VIEW.width / SNOWFLAKE_COUNT),
       y: (index + offsetY) * (VIEW.height / SNOWFLAKE_COUNT),
       drift: 4 + (index % 4) * 2,
-      fall: near ? 39 : 24,
+      fall: (near ? 38 : 19) + index % 7,
+      near,
     };
   });
   private snowfallSeconds = 0;
   private snowfallActive = false;
-  private impacts: { x: number; y: number; lift: number; tick: number; depth: number }[] = [];
+  private readonly steam: Sprite[] = [];
+  private chimney!: Foot;
+  private readonly imprints = new Graphics();
+  private readonly prints: (Foot & { tick: number; angle: number; dive: boolean })[] = [];
+  private readonly steps = new Map<string, Foot & {
+    tick: number; plant: number; running: boolean; diving: boolean; facing: number;
+  }>();
+  private readonly sprays: (Foot & { tick: number; facing: number; size: number })[] = [];
+  private readonly spraySprites: Sprite[] = [];
+  private readonly impacts: (Foot & { lift: number; tick: number; depth: number; kind: WinterContact })[] = [];
   private snowSplats: Sprite[] = [];
 
   constructor(private atlas: AtlasLoader, actors: Container) {
@@ -149,6 +160,7 @@ export class WinterArena {
       this.add(this.backdrop, shrub ? "shrub" : "drift-1", point.x, point.y).scale.set(size);
     }
 
+    this.backdrop.addChild(this.imprints);
     for (const prop of SNOW_COVER) {
       const frontY = prop.y + prop.depth / 2;
       const left = prop.x - prop.width / 2, right = prop.x + prop.width / 2;
@@ -161,9 +173,18 @@ export class WinterArena {
       yard.ellipse(base.x, shadowY, width / 2, radius * .9)
         .fill({ color: 0x585c80, alpha: .19 });
       const sprite = this.add(actors, prop.kind, front.x, front.y);
+      if (prop === cabin) {
+        this.chimney = { x: front.x - sprite.pivot.x + 104, y: front.y - sprite.pivot.y + 5 };
+        for (let i = 0; i < 3; i++) this.steam.push(this.add(this.backdrop, "steam-1", 0, 0));
+      }
       sprite.label = prop.id;
       sprite.zIndex = front.y;
       this.coverSprites.push({ sprite, frame: this.yardFrame(prop.kind) });
+    }
+    for (let i = 0; i < 16; i++) {
+      const spray = this.add(actors, "spray-1", 0, 0);
+      spray.visible = false;
+      this.spraySprites.push(spray);
     }
     for (let i = 0; i < Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT) * 2; i++) {
       const splash = this.add(actors, "splat-1", 0, 0);
@@ -206,7 +227,7 @@ export class WinterArena {
     const x = foot.x - sprite.x + frame.pivot!.x;
     const y = foot.y - sprite.y + frame.pivot!.y;
     return frame.occlusion.some(([left, top, width, height]) =>
-      x + 9 > left && x - 9 < left + width && y > top && y - 44 * WINTER_ATHLETE_SCALE < top + height);
+      x + 11 * WINTER_ATHLETE_SCALE > left && x - 11 * WINTER_ATHLETE_SCALE < left + width && y > top && y - 44 * WINTER_ATHLETE_SCALE < top + height);
   }
 
   isCovered(foot: Foot) {
@@ -304,11 +325,19 @@ export class WinterArena {
     }
   }
 
+  private readonly currentFrames = new WeakMap<Sprite, string>();
+  private frame(sprite: Sprite, id: string) {
+    if (this.currentFrames.get(sprite) === id) return;
+    this.currentFrames.set(sprite, id);
+    const meta = this.atlas.manifest!.frames[id]!;
+    sprite.texture = this.atlas.texture(id);
+    sprite.pivot.set((meta.pivot?.x ?? 0) - (meta.trim?.x ?? 0), (meta.pivot?.y ?? 0) - (meta.trim?.y ?? 0));
+  }
+
   private add(parent: Container, name: string, x: number, y: number) {
     const id = `winter.${name}`;
-    const sprite = new Sprite(this.atlas.texture(id));
-    const meta = this.atlas.manifest!.frames[id]!;
-    sprite.pivot.set((meta.pivot?.x ?? 0) - (meta.trim?.x ?? 0), (meta.pivot?.y ?? 0) - (meta.trim?.y ?? 0));
+    const sprite = new Sprite();
+    this.frame(sprite, id);
     sprite.position.set(x, y);
     parent.addChild(sprite);
     return sprite;
@@ -326,8 +355,84 @@ export class WinterArena {
   }
 
   clearImpacts() {
+    this.clearTracks();
     this.impacts.length = 0;
     for (const sprite of this.snowSplats) sprite.visible = false;
+  }
+
+  private clearTracks() {
+    this.trackFrame = -1;
+    this.steps.clear();
+    this.prints.length = this.sprays.length = 0;
+    this.imprints.clear();
+    for (const sprite of this.spraySprites) sprite.visible = false;
+  }
+
+  step(id: string, foot: Foot, tick: number, stride: number, running: boolean, diving: boolean, visible: boolean) {
+    if (!visible) {
+      this.steps.delete(id);
+      return;
+    }
+    const previous = this.steps.get(id);
+    if (previous && tick === previous.tick) return;
+    const plant = Math.floor(stride * 2);
+    const dx = foot.x - (previous?.x ?? foot.x), dy = foot.y - (previous?.y ?? foot.y);
+    const facing = Math.abs(dx) > .1 ? Math.sign(dx) : previous?.facing ?? 1;
+    this.steps.set(id, { ...foot, plant, tick, running, diving, facing });
+    if (!previous || tick < previous.tick || tick - previous.tick > 4) return;
+    const travel = Math.hypot(dx, dy);
+    if (travel > (diving ? 9 : 3) * (tick - previous.tick)) return;
+    const landing = previous.diving && !diving;
+    if (landing || diving && !previous.diving || previous.running && !running && !diving) {
+      this.sprays.push({ ...foot, facing: previous.facing, tick, size: landing ? 1.15 : diving ? .9 : .62 });
+      if (this.sprays.length > this.spraySprites.length) this.sprays.shift();
+    }
+    if (travel < .35 || !(diving || running && previous.plant !== plant)) return;
+    const side = diving ? 0 : plant % 2 ? 2 : -2;
+    this.prints.push({ x: foot.x - dy * side / travel, y: foot.y + dx * side / travel,
+      angle: Math.atan2(dy, dx), tick, dive: diving });
+    if (this.prints.length > 96) this.prints.shift();
+  }
+
+  private trackFrame = -1;
+  private drawTracks(tick: number) {
+    // Fading marks only need 30 Hz, independent of the display refresh rate.
+    const frame = Math.floor(tick / 2);
+    if (frame !== this.trackFrame) {
+      this.trackFrame = frame;
+      this.drawPrints(tick);
+    }
+    this.drawSpray(tick);
+  }
+
+  private drawPrints(tick: number) {
+    const g = this.imprints.clear();
+    while (this.prints.length && tick - this.prints[0].tick > 90) this.prints.shift();
+    for (const mark of this.prints) {
+      const fade = Math.min(1, (90 - tick + mark.tick) / 45);
+      const length = mark.dive ? 4 : 1.7;
+      const dx = Math.cos(mark.angle) * length, dy = Math.sin(mark.angle) * length;
+      const width = mark.dive ? 6 : 2.5;
+      g.moveTo(mark.x - dx, mark.y - dy + 1).lineTo(mark.x + dx, mark.y + dy + 1)
+        .stroke({ width, cap: "round", color: 0xf9fdff, alpha: .45 * fade });
+      g.moveTo(mark.x - dx, mark.y - dy).lineTo(mark.x + dx, mark.y + dy)
+        .stroke({ width, cap: "round", color: 0x6d769a, alpha: (mark.dive ? .13 : .32) * fade });
+    }
+  }
+
+  private drawSpray(tick: number) {
+    while (this.sprays.length && tick - this.sprays[0].tick >= 14) this.sprays.shift();
+    for (const [i, sprite] of this.spraySprites.entries()) {
+      const spray = this.sprays[i];
+      sprite.visible = !!spray;
+      if (!spray) continue;
+      const t = Math.max(0, tick - spray.tick) / 14;
+      this.frame(sprite, `winter.spray-${1 + Math.floor(t * 4)}`);
+      sprite.position.set(spray.x - spray.facing * (7 + 4 * t) * spray.size, spray.y - 6 * spray.size);
+      sprite.scale.set(spray.size * spray.facing, spray.size);
+      sprite.zIndex = spray.y + .02;
+      sprite.alpha = 1 - t * .72;
+    }
   }
 
   suspendWeather() {
@@ -335,19 +440,24 @@ export class WinterArena {
   }
 
   private positionFlakes() {
-    for (const { flake, x, y, drift, fall } of this.flakes) {
+    const t = this.snowfallSeconds;
+    for (const { flake, x, y, drift, fall, near } of this.flakes) {
       const area = this.scenery;
+      const sway = (near ? 7 : 3) * Math.sin(t * 1.3 + y * .17);
       flake.position.set(
-        area.x + Math.floor((x * area.width / VIEW.width + this.snowfallSeconds * drift) % area.width),
+        area.x + Math.floor((x * area.width / VIEW.width + t * drift + sway + area.width) % area.width),
         area.y + Math.floor((y * area.height / VIEW.height + this.snowfallSeconds * fall) % area.height),
       );
+      // Keep the fighting lane quiet. Flakes stand out against the tree line.
+      const lane = flake.y > 125 && flake.y < 310 && flake.x > 60 && flake.x < 580;
+      flake.alpha = lane ? (near ? .52 : .36) : (near ? .91 : .72);
     }
   }
 
-  impact(x: number, y: number, lift: number, tick: number, coverId?: string) {
+  impact(x: number, y: number, lift: number, tick: number, coverId?: string, kind: WinterContact = "powder") {
     const point = project(x, y);
     const depth = winterImpactDepth(x, y, coverId);
-    this.impacts.push({ ...point, lift, tick, depth });
+    this.impacts.push({ ...point, lift, tick, depth, kind });
     if (this.impacts.length > this.snowSplats.length) this.impacts.shift();
   }
 
@@ -355,24 +465,36 @@ export class WinterArena {
     this.weather.visible = this.backdrop.visible && !reducedMotion;
     const active = this.weather.visible && weatherActive;
     if (active && this.snowfallActive && weatherDelta > 0) {
-      this.snowfallSeconds += weatherDelta / 1000;
+      this.snowfallSeconds += Math.min(weatherDelta, 50) / 1000;
       this.positionFlakes();
     }
     this.snowfallActive = active;
-    this.impacts = this.impacts.filter(impact => tick - impact.tick >= 0 && tick - impact.tick < 18);
+    for (const [i, puff] of this.steam.entries()) {
+      puff.visible = this.weather.visible;
+      if (!puff.visible) continue;
+      const t = (this.snowfallSeconds / 3.8 + i / this.steam.length) % 1;
+      this.frame(puff, `winter.steam-${1 + Math.floor(t * 4)}`);
+      puff.position.set(Math.round(this.chimney.x + t * t * 19), Math.round(this.chimney.y - 3 - t * 29));
+      puff.scale.set(.5 + .68 * t);
+      puff.alpha = .6 * Math.sin(t * Math.PI);
+    }
+    if (reducedMotion) this.clearTracks();
+    else this.drawTracks(tick);
+    while (this.impacts.length && tick - this.impacts[0].tick >= 18) this.impacts.shift();
     for (const [i, sprite] of this.snowSplats.entries()) {
       const impact = this.impacts[i];
       sprite.visible = !!impact;
       if (!impact) continue;
-      const age = tick - impact.tick;
+      const age = Math.max(0, tick - impact.tick);
       const frame = Math.min(4, Math.floor(age / 4) + 1);
-      const id = `winter.splat-${reducedMotion ? 2 : frame}`;
-      const meta = this.atlas.manifest!.frames[id]!;
-      sprite.texture = this.atlas.texture(id);
-      sprite.pivot.set(meta.width / 2, meta.height / 2);
+      const fx = impact.kind === "wood" ? "chip" : impact.kind === "powder" ? "splat" : "burst";
+      const id = `winter.${fx}-${reducedMotion ? 2 : frame}`;
+      sprite.scale.set(impact.kind === "out" ? 1.52 : impact.kind === "hit" ? 1.1 : impact.kind === "deflection" ? .78 : 1);
+      sprite.tint = impact.kind === "deflection" ? 0x52d6ff : impact.kind === "out" ? 0xffdf9a : 0xffffff;
+      this.frame(sprite, id);
       sprite.position.set(impact.x, impact.y - impact.lift);
       sprite.zIndex = impact.depth;
-      sprite.alpha = 1 - age / 18;
+      sprite.alpha = reducedMotion ? .84 : Math.min(1, (18 - age) / 10);
     }
   }
 }

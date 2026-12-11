@@ -14,7 +14,8 @@ it("samples movement, aim and action edges and requires a neutral controller aft
   buttons[0].pressed = false;
   expect(pad.sample()).toMatchObject({strikeReleased: true, duckHeld: true, slide: false});
   pad.reset();
-  expect(pad.sample()).toBeUndefined();
+  expect(pad.sample()).toMatchObject({ move: { x: 0, y: -.8 }, aim: { x: .6, y: 0 },
+    strikePressed: false, strikeReleased: false, duckHeld: false, slide: false, pack: false });
   for (const button of buttons) button.pressed = false;
   expect(pad.sample()).toMatchObject({strikeReleased: false, duckHeld: false, pack: false});
 });
@@ -29,8 +30,7 @@ it.each([0, 2, 4, 5])("disconnect with button %i cancels only an unfinished thro
   expect(pad.sample()?.cancel).toBe(false);
   controller.connected = false;
   const disconnected = pad.sample();
-  if (button === 0) expect(disconnected).toMatchObject({cancel: true, strikeReleased: false, strikeHeld: false});
-  else expect(disconnected).toBeUndefined();
+  expect(disconnected).toMatchObject({lost: true, cancel: button === 0, strikeReleased: false, strikeHeld: false});
   expect(pad.sample()).toBeUndefined();
 });
 
@@ -46,4 +46,56 @@ it("uses LB only for crouch and RB only for the dive edge", () => {
   expect(pad.sample()).toMatchObject({ duckHeld: false, slide: true });
   expect(pad.sample()).toMatchObject({ duckHeld: false, slide: false });
   vi.unstubAllGlobals();
+});
+
+it("uses RT analog hysteresis and emits one primary edge across overlapping A and RT", () => {
+  const buttons = Array.from({ length: 8 }, () => ({ pressed: false, value: 0 }));
+  vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, mapping: "standard", index: 0, axes: [], buttons }] });
+  const pad = new SnowballGamepad();
+  pad.sample();
+  buttons[7].value = 0.51;
+  expect(pad.sample()?.strikePressed).toBe(false);
+  buttons[7].value = 0.58;
+  expect(pad.sample()).toMatchObject({ strikePressed: true, strikeHeld: true });
+  buttons[0].pressed = true;
+  buttons[7].value = 0.42;
+  expect(pad.sample()).toMatchObject({ strikePressed: false, strikeReleased: false, strikeHeld: true });
+  buttons[0].pressed = false;
+  expect(pad.sample()).toMatchObject({ strikeReleased: false, strikeHeld: true });
+  buttons[7].value = 0.39;
+  expect(pad.sample()).toMatchObject({ strikeReleased: true, strikeHeld: false });
+  expect(pad.sample()?.strikeReleased).toBe(false);
+});
+
+it("cancels an RT hold on same-slot replacement and re-arms after the replacement goes neutral", () => {
+  const makePad = (id: string) => ({
+    id, index: 0, connected: true, mapping: "standard", axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 8 }, () => ({ pressed: false, value: 0 })),
+  });
+  let controller = makePad("first");
+  vi.stubGlobal("navigator", { getGamepads: () => [controller] });
+  const pad = new SnowballGamepad();
+  pad.sample();
+  controller.buttons[7].value = 0.9;
+  expect(pad.sample()?.strikePressed).toBe(true);
+  controller = makePad("replacement");
+  controller.buttons[7].value = 0.42;
+  expect(pad.sample()).toMatchObject({ lost: true, cancel: true, strikeReleased: false });
+  expect(pad.sample()).toMatchObject({ strikeHeld: false, strikePressed: false, strikeReleased: false });
+  controller.buttons[7].value = 0.2;
+  expect(pad.sample()).toMatchObject({ strikePressed: false, strikeReleased: false, strikeHeld: false });
+  controller.buttons[7].value = 0.9;
+  expect(pad.sample()?.strikePressed).toBe(true);
+  controller.connected = false;
+  expect(pad.sample()).toMatchObject({ lost: true, cancel: true, strikeReleased: false });
+});
+
+it("maps Y to a one-shot practice fake trigger", () => {
+  const buttons = Array.from({ length: 8 }, () => ({ pressed: false }));
+  vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, mapping: "standard", index: 0, axes: [], buttons }] });
+  const pad = new SnowballGamepad();
+  pad.sample();
+  buttons[3].pressed = true;
+  expect(pad.sample()).toMatchObject({ fake: true, strikePressed: false, slide: false });
+  expect(pad.sample()?.fake).toBe(false);
 });

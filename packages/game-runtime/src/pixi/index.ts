@@ -370,7 +370,15 @@ export class AtlasLoader {
     return manifest;
   }
   async load(manifest: AtlasManifest): Promise<void> {
+    if (this.disposed) return;
     this.manifest = manifest;
+    const framesByPage = new Map<string, [string, AtlasFrame][]>();
+    for (const entry of Object.entries(manifest.frames)) {
+      const id = entry[1].pageId;
+      const frames = framesByPage.get(id);
+      if (frames) frames.push(entry);
+      else framesByPage.set(id, [entry]);
+    }
     for (const [id, url] of Object.entries(manifest.pages)) {
       if (this.disposed) return;
       let page = AtlasLoader.pages.get(url);
@@ -383,15 +391,14 @@ export class AtlasLoader {
       const texture = await page.ready;
       if (this.disposed) return;
       texture.source.scaleMode = manifest.sampling ?? "linear";
-      for (const [name, f] of Object.entries(manifest.frames))
-        if (f.pageId === id)
-          this.frames.set(
-            name,
-            new Texture({
-              source: texture.source,
-              frame: new Rectangle(f.x, f.y, f.width, f.height),
-            }),
-          );
+      for (const [name, f] of framesByPage.get(id) ?? [])
+        this.frames.set(
+          name,
+          new Texture({
+            source: texture.source,
+            frame: new Rectangle(f.x, f.y, f.width, f.height),
+          }),
+        );
     }
   }
   /** Adopt an externally owned atlas page, including legacy CPU-packed art.

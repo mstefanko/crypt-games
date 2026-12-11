@@ -171,3 +171,19 @@ test("the whole-yard Snowball preference applies in a match and survives reload"
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(preference).toBeChecked();
 });
+
+test("Snowball 4v4 follow is opt-in and returns to the whole yard in landscape", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/games/cryptball/?sport=snowball");
+  await page.getByRole("button", { name: "Single player", exact: true }).click();
+  await page.getByRole("button", { name: "4v4", exact: true }).click();
+  await page.getByRole("button", { name: "Begin", exact: true }).click();
+  const canvas = page.locator("canvas");
+  await expect(canvas).toHaveAttribute("data-camera-mode", "overview", { timeout: 30000 });
+  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Follow my player in portrait Snowball 4v4" }).check();
+  await expect(canvas).toHaveAttribute("data-camera-mode", "follow");
+  await page.setViewportSize({ width: 700, height: 345 });
+  await expect(canvas).toHaveAttribute("data-camera-mode", "overview");
+});

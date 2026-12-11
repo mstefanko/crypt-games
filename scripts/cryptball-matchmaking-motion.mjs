@@ -800,7 +800,7 @@ async function collect() {
               "apps",
               "packages",
               "scripts",
-            ]),
+            ], { maxBuffer: 32 * 1024 * 1024 }), // Generated motion atlases exceed Node’s default 1 MiB.
           )
           .digest("hex"),
         serverSha256: createHash("sha256")

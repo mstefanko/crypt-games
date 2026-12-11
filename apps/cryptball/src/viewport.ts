@@ -46,7 +46,8 @@ export function cryptballViewport(
   const fit = Math.min(safeWidth / arena.width, safeHeight / arena.height);
   const croppedAtReadableScale = arena.width - safeWidth / SNOWBALL_READABLE_SCALE > MIN_CROP_FOR_FOLLOW ||
     arena.height - safeHeight / SNOWBALL_READABLE_SCALE > MIN_CROP_FOR_FOLLOW;
-  const mode = follow && sport === "snowball" && croppedAtReadableScale ? "follow" : "overview";
+  const canFollow = sport === "snowball" || (sport === "snowball-teams" && safeHeight > safeWidth);
+  const mode = follow && canFollow && croppedAtReadableScale ? "follow" : "overview";
   const scale = mode === "follow" ? SNOWBALL_READABLE_SCALE : fit;
   const size = { width: width / scale, height: height / scale };
   const backingScale = Math.min(1, 1280 / size.width, 960 / size.height);

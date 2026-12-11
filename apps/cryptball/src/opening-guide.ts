@@ -19,14 +19,14 @@ function keyboardHints(sport: SportId): Hint[] {
   return [move, [strike, "J", "Left click"], [pass, "K"], [slide, "Shift"]];
 }
 
-function snowballHints(sport: SportId, device: ControlDevice, leftHanded: boolean): Hint[] {
-  const throwing = sport === "snowball-teams" ? "Tap to throw. Hold and release for speed." : "Hold and release to throw";
+export function snowballHints(device: ControlDevice, leftHanded: boolean): Hint[] {
+  const throwing = "Tap to throw. Hold and release for speed.";
   if (device === "touch") {
     const move = leftHanded ? "Right half" : "Left half";
     const action = leftHanded ? "Left half" : "Right half";
     return [
       ["Drag to run", move], ["Drag to aim", action],
-      ["Stand still and tap to pack", action],
+      ["Tap as you stop to pack", action],
       [throwing, action],
       ["Hold to crouch behind low cover", "Duck"], ["Tap to dive", "Dive"],
     ];
@@ -35,8 +35,8 @@ function snowballHints(sport: SportId, device: ControlDevice, leftHanded: boolea
   return [
     pad ? ["Run", "Left stick"] : ["Run", "WASD", "Arrows"],
     ["Aim", pad ? "Right stick" : "Mouse"],
-    ["Stand still to pack", ...(pad ? ["A", "X"] : ["J", "Left click", "E"])],
-    [throwing, ...(pad ? ["A"] : ["J", "Left click"])],
+    ["Press as you stop to pack", ...(pad ? ["A", "RT", "X"] : ["J", "Left click", "E"])],
+    [throwing, ...(pad ? ["A", "RT"] : ["J", "Left click"])],
     ["Hold to crouch behind low cover", pad ? "LB" : "C"],
     ["Dive", ...(pad ? ["RB"] : ["Right click", "Space"])],
   ];
@@ -149,7 +149,7 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
       const { skin, uniform } = identity.portrait;
       image.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${SNOWBALL_UNIFORMS[uniform].assetPrefix}.png`;
     }
-    const rows = sport === "snowball" || sport === "snowball-teams" ? snowballHints(sport, device, leftHanded)
+    const rows = sport === "snowball" || sport === "snowball-teams" ? snowballHints(device, leftHanded)
       : device === "touch" ? touchHints(sport, leftHanded)
       : keyboardHints(sport);
     hints.replaceChildren(...rows.map(([action, ...keys]) => {

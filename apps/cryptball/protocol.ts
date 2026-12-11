@@ -14,8 +14,8 @@ import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster 
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v28 changes authoritative Snowball flight and charge timing in both modes.
-export const PROTOCOL = 29;
+// v30 adds optional presentation-only stops to active Snowball snapshots.
+export const PROTOCOL = 30;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -55,6 +55,7 @@ export const NETWORK_LIMITS = Object.freeze({
   arrivalMargin: 2,
   maxArrivalLead: 20,
   maxFutureTicks: 24,
+  snowStopHorizon: 12, // at most four snapshot intervals of presentation lookahead
   replayTicks: 32,
   pendingFrames: 32,
   historyFrames: 128,
@@ -295,6 +296,8 @@ export interface Snapshot {
   generation: number;
   participantId: string;
   remote: Record<string, CommandFrame>;
+  /** Remaining walking ticks before an accepted neutral input, by athlete. */
+  snowStops?: Record<string, number>;
   checkpoint: ReturnType<CryptballSession["capture"]>;
   events: CryptballEvent[];
 }
@@ -462,6 +465,14 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
         ))
       throw Error("Invalid Snowball team roster or remote input");
   }
+  if (s.snowStops !== undefined && (
+    !isSnowballSport(s.sportId) || s.observer || s.phase !== "playing" ||
+    !s.snowStops || typeof s.snowStops !== "object" || Array.isArray(s.snowStops) ||
+    Object.keys(s.snowStops).length > sportPlayerCount(s.sportId) ||
+    Object.entries(s.snowStops).some(([player, ticks]) => !isSnowballId(player) ||
+      !Number.isSafeInteger(ticks) || ticks < 0 || ticks >= NETWORK_LIMITS.snowStopHorizon ||
+      !s.checkpoint.state.controllers.some(c => c?.active && c.playerId === player && c.id !== s.participantId))
+  )) delete s.snowStops; // Cosmetic hints cannot invalidate a valid checkpoint.
   return s;
 }
 const FLAGS = [

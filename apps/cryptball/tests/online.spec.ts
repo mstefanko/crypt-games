@@ -367,8 +367,8 @@ for (const [sportId, label] of [
           const guide = opening.locator("#opening-controls");
           await expect(guide).toHaveAttribute("data-device", index === 1 ? "touch" : "keyboard");
           await expect(guide).toBeVisible();
-          await expect(guide).toContainText(index === 1 ? "Stand still and tap to pack" : "Right click");
-          if (sportId === "snowball-teams") await expect(guide).toContainText("Tap to throw");
+          await expect(guide).toContainText(index === 1 ? "Tap as you stop to pack" : "Right click");
+          await expect(guide).toContainText("Tap to throw");
           await expect(opening.locator("#opening-you")).toBeVisible();
           await page.screenshot({ path: info.outputPath(`opening-court-${index}.png`) });
           await expect(opening).toHaveCount(0);

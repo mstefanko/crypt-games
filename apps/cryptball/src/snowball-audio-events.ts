@@ -1,0 +1,43 @@
+import type { CryptballEvent, SportId } from "./contract";
+
+/** Put the two simulation vocabularies on the same effects path. */
+export function snowballAudioEvent(event: CryptballEvent, sport: SportId): CryptballEvent | null {
+  switch (event.type) {
+    case "slide":
+    case "snowball-gather":
+    case "snowball-ready":
+      return event;
+    case "snowball-throw":
+    case "snowball-splat":
+    case "snowball-hit":
+    case "snowball-eliminated":
+      return sport === "snowball" ? event : null;
+  }
+  if (sport !== "snowball-teams") return null;
+  switch (event.type) {
+    case "dodge-throw":
+      return { ...event, type: "snowball-throw", ownerId: event.playerId };
+    case "dodge-ding":
+      return { ...event, type: "snowball-hit" };
+    case "dodge-out":
+      return { ...event, type: "snowball-eliminated" };
+    case "snow-splat":
+      return { ...event, type: "snowball-splat" };
+    default:
+      return null;
+  }
+}
+
+export function snowballSplatMaterial(event: CryptballEvent) {
+  // This contact is confirmed, but Teams omits the target for both friendly
+  // and immune interceptions. Use the same muted deflection for both.
+  if (event.contact === "body") return event.playerId ? "body" : "deflection";
+  switch (event.coverId) {
+    case "yard-cabin":
+    case "yard-crib":
+    case "yard-birch":
+    case "yard-spruce":
+      return "wood";
+  }
+  return event.contact === "wall" ? "wood" : "powder";
+}

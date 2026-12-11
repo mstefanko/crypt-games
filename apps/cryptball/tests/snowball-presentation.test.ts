@@ -31,7 +31,7 @@ it("starts with pixel-aligned flakes across the yard and falls equally at differ
   const slow = snowfallFixture();
   const fast = snowfallFixture();
   const start = slow.positions();
-  expect(start).toHaveLength(36);
+  expect(start).toHaveLength(72);
   for (const [x, y] of start) {
     expect(Number.isInteger(x) && x >= 0 && x < VIEW.width).toBe(true);
     expect(Number.isInteger(y) && y >= 0 && y < VIEW.height).toBe(true);

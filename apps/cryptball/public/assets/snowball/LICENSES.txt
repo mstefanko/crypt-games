@@ -19,3 +19,5 @@ The cowboy-poses, pilot-poses, gentleman-poses, witch-poses and captain-poses sh
 The Snow Pilot redraw uses the Lantern Keeper as its proportion reference. The other four costume sheets use the redrawn Pilot for body proportions and action layout. All five sheets were cropped by pose and centered in transparent grids before packing.
 
 The dive sprites were generated for Crypt Games with OpenAI ImageGen using the corresponding Snowball athletes as references. scripts/game-assets/import-snowball.py extracts the takeoff, extension, belly landing and kneeling poses in five facings, reflects the remaining three directions and applies the winter palettes.
+
+The jogging, coil, crouched release, and powder sprites were generated for Crypt Games with OpenAI ImageGen. The athlete sheets use the corresponding Snowball characters as references. The importer combines the jogging frames with the earlier strides, mirrors the remaining directions and recolors the winter coats. The powder sheet provides four frames each of burst, spray, chips and steam.

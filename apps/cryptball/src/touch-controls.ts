@@ -63,6 +63,7 @@ export class CourtTouchControls {
     private readonly resolveAction: (
       intent: "contextual" | "commit" | "primary",
     ) => CommandFrame,
+    private readonly onPrimary?: (held: boolean) => void,
   ) {}
   private emit(intent: "contextual" | "commit") {
     Object.assign(this.edges, this.resolveAction(intent));
@@ -130,6 +131,7 @@ export class CourtTouchControls {
       this.aim = undefined;
       if (primary) {
         Object.assign(this.edges, this.action.contextual);
+        if (this.action.contextual.strikePressed) this.onPrimary?.(true);
       } else if (!target && this.context.catch) {
         this.action.phase = "catch";
         this.edges.strikePressed = true;
@@ -245,6 +247,7 @@ export class CourtTouchControls {
             this.edgeAim = { x: a.x - a.start.x, y: a.y - a.start.y };
         }
       } else if (a.phase === "primary") {
+        if (a.contextual.strikePressed) this.onPrimary?.(false);
         this.edges.strikeReleased = true;
         this.edgeAim = this.aim;
       } else if (a.phase === "shoot") {

@@ -1,11 +1,13 @@
 import type { CryptballEvent, Observation } from "./contract";
 import type { SnowballEffectPerspective } from "./audio-effects";
-import { FIXED } from "../sim/rules";
+import { FIXED, headingVector } from "../sim/rules";
 import { SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_SHOT_RADIUS } from "../sim/modes/snowball/spec";
+import { snowballSplatMaterial } from "./snowball-audio-events";
 
 type Point = { x: number; y: number };
 
 export interface SnowballEffectEvent {
+  /** Event already mapped by snowballAudioEvent. */
   event: CryptballEvent;
   key: string;
 }
@@ -16,19 +18,21 @@ export interface MixedSnowballEffect extends SnowballEffectEvent {
   panX: number;
 }
 
-const priorities: Readonly<Record<string, number | undefined>> = {
-  "snowball-eliminated": 6,
-  "snowball-hit": 5,
-  "snowball-throw": 4,
-  "snowball-ready": 3,
-  "snowball-gather": 2,
-  "snowball-splat": 1,
+const priorities: Readonly<Record<string, number>> = {
+  "snowball-eliminated": 8,
+  "snowball-hit": 7,
+  "snowball-throw": 5,
+  "snowball-ready": 2,
+  "snowball-gather": 1,
   slide: 0,
 };
 const remoteGapTicks = 10;
+const teamLaunchLimit = 128;
 
-export function isSnowballEffect(event: CryptballEvent) {
-  return event.type.startsWith("snowball-") || event.type === "slide";
+function priority(event: CryptballEvent) {
+  if (event.type !== "snowball-splat") return priorities[event.type]!;
+  const material = snowballSplatMaterial(event);
+  return material === "deflection" ? 6 : material === "wood" ? 4 : 3;
 }
 
 function position(event: CryptballEvent): Point | undefined {
@@ -37,76 +41,120 @@ function position(event: CryptballEvent): Point | undefined {
   if (event.x !== undefined && event.y !== undefined) return { x: event.x, y: event.y };
 }
 
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+function throwKey(event: CryptballEvent) {
+  if (typeof event.ballId === "string" && typeof event.throwId === "number")
+    return `${event.epoch}:${event.ballId}:${event.throwId}`;
+  if (typeof event.ownerId === "string" && typeof event.sequence === "number")
+    return `${event.epoch}:${event.ownerId}:${event.sequence}`;
+}
 
-function redundantContacts(events: readonly SnowballEffectEvent[]) {
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const sameTick = (a: CryptballEvent, b: CryptballEvent) => a.tick === b.tick && a.epoch === b.epoch;
+const isDamage = (event: CryptballEvent) => event.type === "snowball-hit" || event.type === "snowball-eliminated";
+
+function collapseContacts(events: readonly SnowballEffectEvent[]) {
   const splats = events.filter(({ event }) => event.type === "snowball-splat");
   const outs = events.filter(({ event }) => event.type === "snowball-eliminated");
-  const throws = events.filter(({ event }) => event.type === "snowball-throw");
   const suppressed = new Set<CryptballEvent>();
-  for (const { event: splat } of splats) {
-    if (splat.sequence !== undefined && throws.some(({ event }) =>
-      event.tick === splat.tick && event.ownerId === splat.ownerId && event.sequence === splat.sequence))
-      suppressed.add(splat);
-  }
-  for (const { event: hit } of events) {
-    if (hit.type !== "snowball-hit") continue;
-    if (outs.some(({ event }) => event.tick === hit.tick && event.playerId === hit.playerId && event.ownerId === hit.ownerId))
-      suppressed.add(hit);
-
-    // Splats precede damage events. Hits carry owner and target position, while
-    // splats carry the shot sequence and contact position. Match one uncovered,
-    // nearby contact from this owner, leaving any unrelated shot available.
-    const target = position(hit);
-    if (!target) continue;
-    let closest: CryptballEvent | undefined;
-    // Allow for a target that moved between its swept contact and end of tick.
-    let bestDistance = SNOW_BODY_RADIUS + SNOW_SHOT_RADIUS + 5 * FIXED;
-    for (const { event: splat } of splats) {
-      if (splat.tick !== hit.tick || splat.ownerId !== hit.ownerId || splat.coverId || suppressed.has(splat)) continue;
-      const contact = position(splat);
-      if (!contact) continue;
-      const gap = distance(contact, target);
-      if (gap >= bestDistance) continue;
-      closest = splat;
-      bestDistance = gap;
+  const muzzleContacts = new Set<CryptballEvent>();
+  for (const { event: launch } of events) {
+    if (launch.type !== "snowball-throw") continue;
+    const id = throwKey(launch);
+    // A release blocked at the muzzle emits its terminal contact immediately.
+    // Play the obstacle or powder cue when no flight left the hand.
+    const blocked = id === undefined ? undefined : splats.find(({ event }) =>
+      sameTick(launch, event) && throwKey(event) === id);
+    if (blocked) {
+      suppressed.add(launch);
+      muzzleContacts.add(blocked.event);
     }
-    if (closest) suppressed.add(closest);
   }
-  return suppressed;
+
+  return events.map(entry => {
+    const { event: hit } = entry;
+    if (hit.type !== "snowball-hit") return entry;
+    const id = throwKey(hit);
+    const target = position(hit);
+    const contacts = splats.filter(({ event: splat }) => {
+      if (!sameTick(hit, splat) || suppressed.has(splat) || muzzleContacts.has(splat) || splat.coverId) return false;
+      if (id !== undefined) return id === throwKey(splat) && splat.contact === "body" && splat.playerId === hit.playerId;
+
+      // Battle Royale damage has an owner and a target position, but no shot
+      // sequence. Suppress only an unambiguous nearby splat from that owner.
+      const contact = position(splat);
+      return typeof hit.ownerId === "string" && splat.ownerId === hit.ownerId && target && contact &&
+        distance(contact, target) < SNOW_BODY_RADIUS + SNOW_SHOT_RADIUS + 5 * FIXED;
+    });
+    if (contacts.length === 1) suppressed.add(contacts[0]!.event);
+
+    const out = outs.find(({ event }) => sameTick(hit, event) && event.playerId === hit.playerId &&
+      (id === undefined ? event.ownerId === hit.ownerId : event.ballId === hit.ballId));
+    if (!out) return entry;
+    suppressed.add(out.event);
+    // Teams moves the eliminated athlete to the bench before emitting the out.
+    return { key: out.key, event: { ...hit, type: "snowball-eliminated", counter: out.event.counter } };
+  }).filter(({ event }) => !suppressed.has(event));
 }
 
 /** Select cues from one intake batch before claiming voices on the audio device. */
 export class SnowballEffectMix {
   private lastRemoteTick = -Infinity;
-
+  private lastRemoteHit = -Infinity;
   private lastRemoteKnockout = -Infinity;
+  private teamLaunchOwners = new Map<string, string>();
 
   reset() {
-    this.lastRemoteTick = this.lastRemoteKnockout = -Infinity;
+    this.resetTimeline();
+    this.teamLaunchOwners.clear();
+  }
+
+  resetTimeline() {
+    this.lastRemoteTick = this.lastRemoteHit = this.lastRemoteKnockout = -Infinity;
   }
 
   select(state: Observation, events: readonly SnowballEffectEvent[], listenerId: string | null): MixedSnowballEffect[] {
     if (!events.length) return [];
+    if (state.sportId === "snowball-teams") {
+      // Slot IDs are reusable. A launch serial identifies the flight even when
+      // a newer ball already occupies its slot in the displayed observation.
+      for (const { event } of events) {
+        const id = throwKey(event);
+        if (event.type === "snowball-throw" && id !== undefined && event.playerId)
+          this.teamLaunchOwners.set(id, event.playerId);
+      }
+      events = events.map(entry => {
+        const id = throwKey(entry.event);
+        const ownerId = id === undefined ? undefined : this.teamLaunchOwners.get(id);
+        return ownerId === undefined ? entry : { ...entry, event: { ...entry.event, ownerId } };
+      });
+      while (this.teamLaunchOwners.size > teamLaunchLimit)
+        this.teamLaunchOwners.delete(this.teamLaunchOwners.keys().next().value!);
+    }
     const listener = state.players.find(player => player.id === listenerId);
     const ear = listener ?? { x: 0, y: 0 };
-    const suppressed = redundantContacts(events);
     const local: MixedSnowballEffect[] = [];
     const remote: MixedSnowballEffect[] = [];
-    const sorted = events.filter(({ event }) => priorities[event.type] !== undefined && !suppressed.has(event));
-    sorted.sort((a, b) => priorities[b.event.type]! - priorities[a.event.type]! || b.event.tick - a.event.tick);
+    const sorted = collapseContacts(events);
+    sorted.sort((a, b) => priority(b.event) - priority(a.event) || b.event.tick - a.event.tick);
     for (const entry of sorted) {
       const { event } = entry;
-      const contact = event.type === "snowball-hit" || event.type === "snowball-eliminated";
+      const contact = isDamage(event);
+      const splat = event.type === "snowball-splat";
+      if (splat && snowballSplatMaterial(event) === "body") continue;
       const source = position(event) ?? state.players.find(player => player.id === event.playerId) ?? ear;
       const self = listener && event.playerId === listener.id;
       const owner = listener && event.ownerId === listener.id;
       if (self || owner) {
         const perspective = contact ? (self ? "target" : "thrower") : "local";
-        if (local.length < 2 && !local.some(cue => cue.event.type === event.type && cue.perspective === perspective))
-          local.push({ ...entry, perspective, gain: 1, panX: contact && !self || event.type === "snowball-splat" ? source.x - ear.x : 0 });
-      } else if (contact || event.type === "snowball-throw" || event.type === "snowball-splat") {
-        const lastTick = event.type === "snowball-eliminated" ? this.lastRemoteKnockout : this.lastRemoteTick;
+        if (local.length >= 2 || local.some(cue => cue.event.type === event.type && cue.perspective === perspective)) continue;
+        const heading = event.type === "snowball-throw" && typeof event.heading === "number" ? event.heading : undefined;
+        const panX = heading === undefined
+          ? ((contact && !self) || splat ? source.x - ear.x : 0)
+          : headingVector(heading).x / 65536 * 60 * FIXED;
+        local.push({ ...entry, perspective, gain: 1, panX });
+      } else if (contact || event.type === "snowball-throw" || splat) {
+        const lastTick = event.type === "snowball-eliminated" ? this.lastRemoteKnockout
+          : contact ? this.lastRemoteHit : this.lastRemoteTick;
         if (event.tick < this.lastRemoteTick || event.tick - lastTick < remoteGapTicks) continue;
         const proximity = 1 - Math.min(1, distance(source, ear) / (SNOW_HALF_LENGTH * FIXED));
         remote.push({ ...entry, perspective: "remote", gain: .2 + .19 * proximity, panX: source.x - ear.x });
@@ -118,9 +166,10 @@ export class SnowballEffectMix {
     // Keep the local throw or hit in front. A remote knockout can share the
     // second slot with a quiet local action such as packing or readiness.
     const foreground = local[0];
-    if (foreground && (!knockout || priorities[foreground.event.type]! >= priorities["snowball-throw"]!)) return local;
+    if (foreground && (!knockout || priority(foreground.event) >= priorities["snowball-throw"]!)) return local;
     this.lastRemoteTick = background.event.tick;
     if (knockout) this.lastRemoteKnockout = background.event.tick;
+    else if (isDamage(background.event)) this.lastRemoteHit = background.event.tick;
     return foreground ? [foreground, background] : [background];
   }
 }

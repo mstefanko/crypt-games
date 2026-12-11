@@ -5,7 +5,11 @@ import { cryptballScore, cryptScore, cryptSting, type CryptScoreId, type CryptSt
 import { compileScore } from "@onepage/music-core/runtime";
 import { musicObservation, transitionSting, continuousMusic, type MusicObservation, type MusicStamp } from "./audio-music-policy";
 import { eventCue, specialCue, snowballEffectCue, EFFECT_MIX_GAIN, type AudioCue, type CueVoice } from "./audio-effects";
-import { isSnowballEffect, SnowballEffectMix, type SnowballEffectEvent } from "./snowball-effect-mix";
+import { SnowballEffectMix, type SnowballEffectEvent } from "./snowball-effect-mix";
+import { SnowballClosePass } from "./snowball-close-pass";
+import { snowballAudioEvent } from "./snowball-audio-events";
+import { aimHeading } from "../sim/rules";
+import { isSnowballSport } from "../sim/sports-spec";
 import garageMittensUrl from "./assets/garage-mittens.wav?url";
 
 /** The app owns its eight effect voices, the Garage Mittens loop and music gain automation. The synth
@@ -248,6 +252,9 @@ export class CryptballAudio {
   private musicPrevious: MusicObservation | null = null;
   private lastBoard = -99;
   private seen = new Set<string>();
+  private localPackEnd?: number;
+  private lastReady?: number;
+  private readonly closePass = new SnowballClosePass();
   private readonly snowballEffects = new SnowballEffectMix();
   private previous: Pick<Observation, "tick" | "specials"> | null = null;
   private readonly base = cryptballScore();
@@ -256,7 +263,9 @@ export class CryptballAudio {
   }
   resetMatch() {
     this.lastBoard = -99; this.seen.clear(); this.previous = null;
+    this.localPackEnd = this.lastReady = undefined;
     this.snowballEffects.reset();
+    this.closePass.reset();
     this.musicPrevious = null; this.mixer.selectScene('cryptball'); this.mixer.setPressure(0, true);
     this.engine.reset();
   }
@@ -298,26 +307,61 @@ export class CryptballAudio {
     const stats = this.engine.stats();
     if (cue.duck && stats.acceptedSounds > acceptedBefore) this.mixer.duck();
   }
+  confirmedFlights(state: Observation, generation: number) {
+    const pass = this.closePass.sample(state, generation);
+    if (pass) {
+      const cue = snowballEffectCue({ type: "snowball-close-pass", tick: state.tick }, "local")!;
+      this.emit(cue, `pass:${state.tick}:${pass.key}`, state.tick, pass.pan);
+    }
+  }
   tick(state: Observation, events: readonly CryptballEvent[], authoritative = false, snowballListenerId: string | null = state.controlledId) {
     const previous = this.previous;
     const restored = previous !== null && state.tick < previous.tick;
-    if (restored && (state.snowball || state.sportId === "snowball-teams")) this.snowballEffects.reset();
+    const winter = isSnowballSport(state.sportId);
+    if (restored && winter) this.snowballEffects.resetTimeline();
     const snowballEvents: SnowballEffectEvent[] = [];
-    for (const [index,event] of events.entries()) {
+    // Battle Royale draws the local inventory and flight from prediction.
+    // Mirror only the visible transitions here. Teams confirms both on receipt.
+    const local = authoritative && snowballListenerId === state.controlledId
+      ? state.snowball?.athletes[state.controlledId] : undefined;
+    const onsets: CryptballEvent[] = [];
+    if (local && previous && !restored && state.tick - previous.tick <= 4) {
+      for (const shot of state.snowball!.shots) {
+        if (shot.ownerId !== snowballListenerId || shot.spawnTick <= previous.tick) continue;
+        onsets.push({ ...shot, type: "snowball-throw", tick: shot.spawnTick,
+          playerId: shot.ownerId, heading: aimHeading(shot.vx, shot.vy) });
+      }
+      if (local.phase === "ready" && this.localPackEnd !== undefined &&
+          Math.abs(state.tick - this.localPackEnd) <= 4)
+        onsets.push({ type: "snowball-ready", tick: state.tick, playerId: state.controlledId });
+    }
+    this.localPackEnd = local?.phase === "gather" ? local.actionEnd : undefined;
+    for (const [index,event] of (onsets.length ? [...events, ...onsets] : events).entries()) {
       // Online intake already excludes reconnect history. Predicted display ticks
       // may run ahead of newly delivered authority, so they cannot age events.
       if (!authoritative && (restored || (!previous && event.tick < state.tick) || (previous && event.tick < previous.tick))) continue;
       const origin = event.origin;
-      const key = event.predicted && origin
+      const snow = winter ? snowballAudioEvent(event, state.sportId) : null;
+      const onset = snow?.type === "slide" || snow?.type === "snowball-gather";
+      if (snow && event.predicted && (!onset || !origin || snow.playerId !== snowballListenerId)) continue;
+      const self = local && snow?.playerId === snowballListenerId;
+      // A receipt may follow the observed completion by several ticks. Another
+      // legal pack takes 30 ticks, so a short correction cannot be a new one.
+      if (self && snow?.type === "snowball-ready") {
+        if (this.lastReady !== undefined && Math.abs(event.tick - this.lastReady) < 15) continue;
+        this.lastReady = event.tick;
+      }
+      const key = self && snow?.type === "snowball-throw" && typeof snow.sequence === "number"
+        ? `flight:${snow.playerId}:${snow.sequence}`
+        : origin && (event.predicted || onset)
         ? `prediction:${origin.epoch}:${origin.generation}:${origin.participantId}:${origin.seq}:${origin.eventKind}:${origin.ordinal}`
         : Number.isSafeInteger(event.epoch) && Number.isSafeInteger(event.counter)
         ? `${event.epoch}:${event.counter}` : `${event.tick}:${index}:${JSON.stringify(event)}`;
       if (this.seen.has(key)) continue;
       this.seen.add(key);
       if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value!);
-      if ((state.snowball || state.sportId === "snowball-teams" &&
-        (event.type === "snowball-gather" || event.type === "snowball-ready" || event.type === "slide")) && isSnowballEffect(event)) {
-        snowballEvents.push({ event, key });
+      if (snow) {
+        snowballEvents.push({ event: snow, key });
         continue;
       }
       const cue = eventCue(event, state.sportId);

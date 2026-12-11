@@ -26,6 +26,8 @@ assets = []
 wardrobe_assets = []
 additional_uniforms = []
 dive_assets = []
+motion_assets = []
+effect_assets = []
 clips = {}
 anchors = {}
 scenery = (
@@ -51,6 +53,28 @@ def sheet_cells(filename, columns, rows):
     return [pose for pose, _, _ in sprites.extract_grid(clean, columns, rows)]
 
 
+def powder_frames():
+    with Image.open(SRC / "powder-fx.png") as source:
+        sheet = source.convert("RGBA")
+    for row, (name, size) in enumerate((("burst", 32), ("spray", 32), ("chip", 32), ("steam", 20))):
+        cells = []
+        for col in range(4):
+            cell = sheet.crop((col * sheet.width // 4, row * sheet.height // 4,
+                               (col + 1) * sheet.width // 4, (row + 1) * sheet.height // 4))
+            cell.putalpha(cell.getchannel("A").point(lambda a: a if a >= 80 else 0))
+            cells.append(cell.crop(cell.getbbox()))
+        # Preserve the relative size of the expanding and dispersing particles.
+        scale = (size - 2) / max(max(cell.size) for cell in cells)
+        for index, cell in enumerate(cells, 1):
+            pixels = cell.resize(tuple(round(length * scale) for length in cell.size), Image.Resampling.BOX)
+            pixels.putalpha(pixels.getchannel("A").point(lambda a: a if a >= 48 else 0))
+            frame = Image.new("RGBA", (size, size))
+            frame.paste(pixels, ((size - pixels.width) // 2, (size - pixels.height) // 2))
+            yield (f"winter.{name}-{index}", frame, (size // 2, size // 2), 1 / 12)
+
+
+effect_assets.extend(powder_frames())
+
 # The dive sheets render some coats in darker or warmer teal. Keep the
 # alternate masks below the Pilot's lenses and outside the Captain's trim.
 dive_material_ranges = {
@@ -62,10 +86,10 @@ dive_material_ranges = {
 }
 
 
-def dive_material_mask(skin):
-    if skin not in dive_material_ranges:
+def material_mask(ranges, skin):
+    if skin not in ranges:
         return materials.material_pixel
-    hue_low, hue_high, saturation_min, value_low, value_high = dive_material_ranges[skin]
+    hue_low, hue_high, saturation_min, value_low, value_high = ranges[skin]
 
     def mask(r, g, b, a):
         h, s, v = rgb_to_hsv(r / 255, g / 255, b / 255)
@@ -75,12 +99,50 @@ def dive_material_mask(skin):
 
 
 north_cells = sheet_cells("north-actions.png", 3, 8)
+run_rows = [1, 12, 13, 2, 14, 15]
 action_clips = {
-    "idle": [0], "run": [1, 2], "carry": [11],
-    "carry-run": [1, 2], "duck": [4, 8], "gather": [0, 3, 3, 4],
+    "idle": [0], "run": run_rows, "carry": [11],
+    "carry-run": run_rows, "duck": [4, 8], "gather": [4, 3, 3, 4],
+    "throw-coil": [16], "low-release": [17], "low-follow": [8, 4],
     "throw-windup": [5], "throw-release": [6], "throw-follow": [10, 0],
-    "hit-recoil": [9], "knockdown-fall": [9, 7], "knockdown": [7], "get-up": [7, 4],
+    "charged-release": [6], "charged-follow": [10, 4, 0],
+    "hit-recoil": [9, 4], "knockdown-fall": [9, 7], "knockdown": [7], "get-up": [7, 4],
 }
+motion_heights = (41, 42, 41, 42, 43, 32)
+# The new sheets have shaded, low-saturation coat fabric. Keep the warm
+# leather and skin outside these ranges, and leave the Pilot's lenses alone.
+motion_material_ranges = {
+    "captain": (.31, .48, .13, .13, .40),
+    "cowboy": (.42, .54, .12, .12, .42),
+    "gentleman": (.43, .58, .15, .14, .50),
+    "groundskeeper": (.44, .57, .16, .12, .43),
+    "keeper": (.46, .59, .15, .12, .46),
+    "knight": (.45, .61, .23, .14, .58),
+    "pilot": (.35, .53, .09, .14, .40),
+    "witch": (.48, .62, .11, .14, .46),
+}
+# Leading mitten in the four jogs, retracted mitten in the coil, and
+# the extended mitten in the low throw. Values refer to the trimmed pose.
+motion_sockets = (
+    ((.77, .50), (.76, .50), (.72, .52), (.78, .51), (.77, .54)),
+    ((.86, .46), (.81, .48), (.70, .50), (.79, .49), (.77, .53)),
+    ((.76, .48), (.78, .50), (.74, .51), (.77, .50), (.77, .54)),
+    ((.85, .43), (.80, .47), (.70, .50), (.79, .48), (.77, .54)),
+    ((.20, .43), (.17, .41), (.14, .39), (.86, .35), (.86, .34)),
+    ((.93, .51), (.92, .54), (.82, .61), (.91, .54), (.91, .44)),
+)
+stride_sockets = ((.85, .53), (.82, .53), (.76, .53), (.82, .53), (.76, .55))
+
+
+def run_pivot(pixels):
+    # Register the torso over the ground position. Using the lowest boot
+    # pulls the entire sprite back when the rear leg is the only planted leg.
+    alpha = pixels.getchannel("A")
+    band = alpha.crop((0, round(pixels.height * .35), pixels.width, round(pixels.height * .62)))
+    xs = sorted(x for y in range(band.height) for x in range(band.width) if band.getpixel((x, y)))
+    return round((xs[(len(xs) - 1) // 2] + xs[len(xs) // 2] + 1) / 2)
+
+
 legacy_heights = [44, 42, 42, 30, 39, 46, 43, 29, 30, 43, 42, 44]
 # Measured from the unmirrored key poses, from the upper left. Facing
 # columns are E, SE, S, NE, N. Sockets position the held snowball on the
@@ -121,10 +183,12 @@ dive_sockets = (
 )
 for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
     dives = sheet_cells(f"{skin}-dive.png", 5, len(dive_clips))
+    motion = sheet_cells(f"{skin}-motion.png", 5, len(motion_heights))
     # Fit the tallest launch to the crouched takeoff height; all twenty cells
     # share that scale so the athlete keeps the same build through the dive.
     dive_scale = 37 / max(pose.height for pose in dives[:5])
-    dive_mask = dive_material_mask(skin)
+    dive_mask = material_mask(dive_material_ranges, skin)
+    motion_mask = material_mask(motion_material_ranges, skin)
     if skin in wardrobe_skins:
         skin_assets = wardrobe_assets
         poses = sheet_cells(f"{skin}-poses.png", 5, 12)
@@ -139,8 +203,14 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
     for direction, col in zip(directions, (0, 1, 2, 1, 0, 3, None, 3)):
         flipped = direction in ("SW", "W", "NW")
         source_col = 4 if col is None else col
-        for row, height in enumerate(heights):
-            if skin in wardrobe_skins:
+        for row, height in enumerate((*heights, *motion_heights)):
+            motion_row = row - len(heights)
+            if motion_row >= 0:
+                pose = motion[motion_row * 5 + source_col]
+                if motion_row == 5 and source_col == 3:
+                    # The rear three-quarter sidearm was drawn toward the left.
+                    pose = pose.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            elif skin in wardrobe_skins:
                 pose = poses[row * 5 + source_col]
             elif row >= 8:
                 pose = defense[(row - 8) * 5 + source_col]
@@ -148,25 +218,39 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
                 pose = north_cells[row * 3 + skin_index]
             else:
                 pose = cells[row * 4 + col]
-            pixels = pose.resize((round(height * pose.width / pose.height), height), Image.Resampling.NEAREST)
+            width_scale = 1.07 if 0 <= motion_row < 4 else 1
+            pixels = pose.resize((round(height * pose.width / pose.height * width_scale), height), Image.Resampling.NEAREST)
+            width = pixels.width
+            if motion_row >= 0:
+                hand_x, hand_y = motion_sockets[motion_row][source_col]
+            elif row in run_rows:
+                hand_x, hand_y = stride_sockets[source_col]
+            else:
+                hand_x = (.28 if row == 5 else .85) if col in (0, 1, 3) else .53
+                hand_y = (.64, .60, .60, .84, .52, .13, .46, .74, .43, .52, .67, .60)[row]
+                if row in (8, 11):
+                    hand_x = (.68, .56, .32, .78, .77)[source_col]
+                if row in sockets:
+                    hand_x, hand_y = sockets[row][source_col]
+            hand_x = round(width * hand_x)
+            pivot_x = (run_pivot(pixels) if row in run_rows else
+                       round(sprites.foot_anchor(pixels)[0] + (.5 if motion_row >= 0 else 0)))
             if flipped:
                 pixels = pixels.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-            width = pixels.width
-            pivot = sprites.foot_anchor(pixels)
-            hand_x = (.28 if row == 5 else .85) if col in (0, 1, 3) else .53
-            hand_y = (.64, .60, .60, .84, .52, .13, .46, .74, .43, .52, .67, .60)[row]
-            if row in (8, 11):
-                hand_x = (.68, .56, .32, .78, .77)[4 if col is None else col]
-            if row in sockets:
-                hand_x, hand_y = sockets[row][source_col]
-            if flipped:
-                hand_x = 1 - hand_x
-            socket = {"x": round(width * hand_x), "y": round(height * hand_y)}
+                hand_x = width - hand_x
+                pivot_x = (width - pivot_x if row in run_rows or motion_row >= 0 else
+                           round(sprites.foot_anchor(pixels)[0]))
+            socket = {"x": hand_x, "y": round(height * hand_y)}
             for palette in winter_palettes:
                 prefix = f"winter.{skin}.{palette}"
                 key = f"{prefix}.pose{row}.{direction}"
-                sheet = skin_assets if palette in materials.PALETTES else additional_uniforms
-                sheet.append((key, materials.team_variant(pixels, palette, winter_palettes), (round(pivot[0]), height), 1 / 12))
+                if motion_row >= 0:
+                    sheet, mask = motion_assets, motion_mask
+                else:
+                    sheet = skin_assets if palette in materials.PALETTES else additional_uniforms
+                    mask = materials.material_pixel
+                sheet.append((key, materials.team_variant(pixels, palette, winter_palettes, material_mask=mask),
+                              (pivot_x, height), 1 / 12))
                 anchors[key] = {"hand": socket, "heldProjectile": {**socket, "y": max(0, socket["y"] - 2)}}
         for palette in winter_palettes:
             prefix = f"winter.{skin}.{palette}"
@@ -249,10 +333,12 @@ for name, root_x in (("scots-pine", 34), ("birch", 25), ("balsam-fir", 45)):
 wardrobe_assets.sort(key=lambda entry: -entry[1].height)
 additional_uniforms.sort(key=lambda entry: -entry[1].height)
 dive_assets.sort(key=lambda entry: -entry[1].height)
-frames, pages = sprites.pack_atlas(assets + wardrobe_assets + additional_uniforms + dive_assets, OUT, trim_last_page=True)
+motion_assets.sort(key=lambda entry: -entry[1].height)
+frames, pages = sprites.pack_atlas(assets + wardrobe_assets + additional_uniforms + dive_assets + motion_assets + effect_assets,
+                                 OUT, trim_last_page=True)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets
 for name, rects in yard_occlusion.items():
     frames[f"winter.yard-{name}"]["occlusion"] = rects
-(OUT / "manifest.json").write_text(json.dumps(dict(version=2, recipeId="snowball-v3",
+(OUT / "manifest.json").write_text(json.dumps(dict(version=2, recipeId="snowball-v4",
     sampling="nearest", pages=pages, frames=frames, clips=clips), separators=(",", ":")) + "\n")

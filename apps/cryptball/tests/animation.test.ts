@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { athleteAnimation, spriteHeading } from "../src/animation";
+import { athleteAnimation, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "../src/animation";
 import { createCryptballSession } from "../sim/session";
+import { snowballLaunch } from "../sim/modes/snowball/flight";
+import { SNOWBALL_DUCK_HEIGHT, SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
+import { RULES } from "../sim/rules";
 describe("athlete presentation clips", () => {
   it("selects dedicated pass, power and slide poses without changing authority", () => {
     const observation = createCryptballSession().observe();
@@ -53,5 +56,93 @@ describe("athlete presentation clips", () => {
         Array.from({ length: 256 }, (_, heading) => spriteHeading(heading)),
       ).size,
     ).toBe(8);
+  });
+});
+
+describe.each(["snowball", "snowball-teams"] as const)("%s animation", sportId => {
+  function fixture() {
+    const s = createCryptballSession({ sportId, mode: "practice" }).observe();
+    s.tick = 100;
+    const p = s.players.find(player => player.id === s.controlledId)!;
+    const ffa = s.snowball?.athletes[p.id];
+    const teams = s.dodge?.athletes[p.id];
+    const balls = s.dodge?.balls ?? [];
+    const setHeld = (held: boolean) => {
+      if (ffa) ffa.phase = held ? "ready" : "empty";
+      for (const ball of balls) if (ball.mode.holderId === p.id) ball.mode.holderId = null;
+      if (held && balls[0]) balls[0].mode.holderId = p.id;
+    };
+    return { s, p, ffa, teams, setHeld };
+  }
+
+  it("keeps the six run phases synchronized when switching possession", () => {
+    const { s, p, setHeld } = fixture();
+    p.vx = 1024;
+    for (let step = 0; step < 6; step++) {
+      p.distance = SNOWBALL_RUN_CYCLE_DISTANCE * (1 + step / 6);
+      setHeld(false);
+      const run = athleteAnimation(p, s);
+      expect(run.clip).toBe("run");
+      expect(run.phase).toBeCloseTo(step / 6);
+      setHeld(true);
+      expect(athleteAnimation(p, s)).toMatchObject({ clip: "carry-run", phase: run.phase });
+    }
+    p.vx = 0;
+    expect(athleteAnimation(p, s).clip).toBe("carry");
+  });
+
+  it("holds a coil or duck until release and starts the receipt at its presentation tick", () => {
+    const { s, p, ffa, teams, setHeld } = fixture();
+    const tick = 95;
+    const type = ffa ? "snowball-throw" : "dodge-throw";
+    const receipt = { type, tick, playerId: p.id, presentationTick: s.tick };
+    const { x: vx, y: vy } = snowballLaunch(73, 30, RULES.hz).velocity;
+    const charged = { ...receipt, ...(ffa ? { vx, vy } : { charge: 30 }) };
+    const low = { ...charged, ...(ffa ? { z: SNOWBALL_DUCK_HEIGHT } : { low: true }) };
+    setHeld(true);
+    if (ffa) {
+      Object.assign(ffa, { phase: "throw", actionStart: tick - 6, actionEnd: tick, charge: 30,
+        releaseHeight: SNOWBALL_STANDING_HEIGHT });
+    } else if (teams) {
+      teams.pendingThrow = { releaseTick: tick, heading: 73, charge: 30, height: SNOWBALL_STANDING_HEIGHT };
+    }
+    expect(athleteAnimation(p, s).clip).toBe("throw-coil");
+    expect(athleteAnimation(p, s, { ...charged, playerId: "another-athlete" }).clip).toBe("throw-coil");
+    expect(athleteAnimation(p, s, charged).clip).toBe("charged-release");
+    if (ffa) ffa.releaseHeight = SNOWBALL_DUCK_HEIGHT;
+    if (teams?.pendingThrow) teams.pendingThrow.height = SNOWBALL_DUCK_HEIGHT;
+    expect(athleteAnimation(p, s).clip).toBe("duck");
+    expect(athleteAnimation(p, s, low).clip).toBe("low-release");
+    if (ffa) ffa.actionEnd += 10;
+    if (teams?.pendingThrow) teams.pendingThrow.releaseTick += 10;
+    expect(athleteAnimation(p, s, low).clip).toBe("duck");
+
+    setHeld(false);
+    if (teams) teams.pendingThrow = null;
+    expect(athleteAnimation(p, s, receipt).clip).toBe("throw-release");
+    s.tick += 3;
+    expect(athleteAnimation(p, s, receipt).clip).toBe("throw-follow");
+    expect(athleteAnimation(p, s, charged).clip).toBe("charged-release");
+    expect(athleteAnimation(p, s, low).clip).toBe("low-follow");
+    s.tick += 4;
+    expect(athleteAnimation(p, s, receipt).clip).toBe("idle");
+    expect(athleteAnimation(p, s, charged).clip).toBe("charged-follow");
+    expect(athleteAnimation(p, s, low).clip).toBe("idle");
+  });
+
+  it("samples gather progress, hit recovery and the knockout fall", () => {
+    const { s, p, ffa, teams, setHeld } = fixture();
+    setHeld(false);
+    if (ffa) Object.assign(ffa, { phase: "gather", actionStart: 85, actionEnd: 115 });
+    if (teams) teams.packUntil = 115;
+    expect(athleteAnimation(p, s)).toMatchObject({ clip: "gather", phase: .5 });
+    p.staggerTicks = SNOWBALL_RECOVERY_TICKS;
+    expect(athleteAnimation(p, s)).toMatchObject({ clip: "hit-recoil", phase: 0 });
+    if (ffa) ffa.eliminatedTick = s.tick;
+    if (teams) teams.lives = 0;
+    expect(athleteAnimation(p, s)).toMatchObject({ clip: "knockdown-fall", phase: 0 });
+    s.tick += 6;
+    p.staggerTicks -= 6;
+    expect(athleteAnimation(p, s).clip).toBe("knockdown");
   });
 });

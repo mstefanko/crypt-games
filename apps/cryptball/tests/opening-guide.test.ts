@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openingPlacement } from "../src/opening-guide";
+import { openingPlacement, snowballHints } from "../src/opening-guide";
 
 describe("multiplayer opening guide placement", () => {
   it("chooses the farther edge even when the player overlaps both card positions", () => {
@@ -19,4 +19,13 @@ describe("multiplayer opening guide placement", () => {
     const wider = { ...countdown, left: 229, right: 271 };
     expect(openingPlacement(point, { center: 250, countdown: wider, guide, preferredSide: "right" }).countdown).toBe("center");
   });
+});
+
+it("teaches tap and charge, controller trigger and the swapped touch halves", () => {
+  expect(snowballHints("gamepad", false)).toContainEqual(["Tap to throw. Hold and release for speed.", "A", "RT"]);
+  expect(snowballHints("gamepad", false)).toContainEqual(["Press as you stop to pack", "A", "RT", "X"]);
+  expect(snowballHints("touch", true)).toContainEqual(["Drag to run", "Right half"]);
+  expect(snowballHints("touch", true)).toContainEqual(["Tap to throw. Hold and release for speed.", "Left half"]);
+  expect(snowballHints("touch", true)).toContainEqual(["Hold to crouch behind low cover", "Duck"]);
+  expect(snowballHints("touch", true)).toContainEqual(["Tap to dive", "Dive"]);
 });

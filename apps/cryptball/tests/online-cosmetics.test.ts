@@ -23,6 +23,15 @@ it("predicts each local onset once and confirms against exact successful action 
   expect(l.predict(event(1, "p0", "dash"), "p0", 0)).toBe(true);
   expect(l.predict(event(1, "p0", "swing", 1), "p0", 0)).toBe(true);
 });
+it("admits one local packing onset without predicting a ready ball or contact", () => {
+  const ledger = new CosmeticLedger();
+  const pack = event(1, "p0", "snowball-gather");
+  expect(ledger.predict(pack, "p0", 1, true)).toBe(true);
+  expect(ledger.authority({ ...pack, tick: 13 }, 114)).toBe(false);
+  expect(ledger.predict(event(2, "other", pack.type), "p0", 2, true)).toBe(false);
+  expect(ledger.predict(event(3, "p0", "snowball-ready"), "p0", 3, true)).toBe(false);
+  expect(ledger.predict(event(4, "p0", "snowball-hit"), "p0", 4, true)).toBe(false);
+});
 it("keeps contact and opponents authoritative, expires bounded unconfirmed predictions", () => {
   const l = new CosmeticLedger();
   expect(l.predict(event(1, "p1"), "p0", 0)).toBe(false);

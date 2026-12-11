@@ -1,7 +1,7 @@
 import { isSnowballSport } from "../sim/sports-spec";
 import { SNOWBALL_UNIFORMS, snowballSeatColor, type SnowballColor } from "../sim/snowball-colors";
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
-import { SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_HEALTH } from "../sim/modes/snowball/spec";
+import { SNOWBALL_CHARGE_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_HEALTH } from "../sim/modes/snowball/spec";
 import { headingVector, RULES } from "../sim/rules";
 import {
   AtlasLoader,
@@ -21,7 +21,7 @@ import { snowballHeightAt, teamSnowballFlight, type SnowballFlight } from "../si
 import { snowballPoseId } from "./online/poses";
 import type { ViewportInsets, ViewportRect } from "./viewport";
 import { athleteClipId } from "./sport-presentation";
-import { athleteAnimation, athleteHeading, SNOWBALL_DIVE_LAND_TICK, snowballDiveElapsed, spriteHeading } from "./animation";
+import { athleteAnimation, athleteHeading, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "./animation";
 import { specialPose, renderSpecialEffects } from "./special-presentation";
 import { CryptballEffects } from "./effects";
 import { COURT } from "../sim/spec";
@@ -37,6 +37,7 @@ import { passReceiver, type DodgeBall } from "../sim/modes/crypt-dodge";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS } from "../sim/team-identities";
 import { WinterArena, WINTER_ATHLETE_SCALE, WINTER_SIDE_COLORS } from "./winter-arena";
+import { footprintAim, WinterReleases, winterContacts, type SnowballBody } from "./snowball-visuals";
 const atlasRevision = import.meta.env.VITE_CRYPTBALL_REVISION;
 const assetPrefixes = TEAM_IDS.map((id) => TEAMS[id].assetPrefix);
 /** Detached observations drive every pose; no gameplay is changed by rendering. */
@@ -50,6 +51,27 @@ export class CryptballPresenter {
   private winterAtlas = new AtlasLoader();
   private winterReady?: Promise<void>;
   private winter?: WinterArena;
+  private readonly winterReleases = new WinterReleases();
+  private readonly winterBodies: SnowballBody[] = [];
+  private winterRound = "";
+  private fake?: { id: string; tick: number };
+
+  snowballAimPoint(point: { x: number; y: number }) {
+    return footprintAim(point, this.winterBodies);
+  }
+
+  snowballFake(id: string, tick: number) {
+    this.fake = { id, tick };
+  }
+
+  private clearWinter() {
+    this.winter?.clearImpacts();
+    this.winterBodies.length = 0;
+    this.winterReleases.clear();
+    this.duckTransitions.clear();
+    this.fake = undefined;
+  }
+
   private avatarSkins: ReadonlyMap<string, SnowballSkin> = new Map();
   private avatarColors: ReadonlyMap<string, SnowballColor> = new Map();
   private duckTransitions = new Map<string, { ducking: boolean; tick: number }>();
@@ -545,7 +567,7 @@ export class CryptballPresenter {
       scene.ball.lastTouch = scene.players.find((p) => p.team === team)?.id ?? null;
       for (const [i, p] of scene.players.entries()) {
         p.charging = i === 0;
-        p.chargeTicks = 24;
+        p.chargeTicks = isSnowballSport(scene.sportId) ? SNOWBALL_CHARGE_TICKS : 24;
         p.staggerTicks = i === 1 ? 5 : 0;
         p.dashTicks = i === 2 && !isSnowballSport(scene.sportId) ? 5 : 0;
         if (isSnowballSport(scene.sportId) && i === 2) p.slideTicks = 5;
@@ -600,9 +622,8 @@ export class CryptballPresenter {
     this.defeatElapsed = 0;
     this.guardianHitUntil = -1;
     this.guardianImpact = null;
-    this.winter?.clearImpacts();
+    this.clearWinter();
     this.suspendWeather();
-    this.duckTransitions.clear();
   }
   suspendWeather() {
     this.winter?.suspendWeather();
@@ -665,10 +686,17 @@ export class CryptballPresenter {
       this.goalUntil = 0;
       this.postFlashUntil = 0;
       this.fx.clear();
-      this.winter?.clearImpacts();
-      this.duckTransitions.clear();
+      this.clearWinter();
       for (const e of this.spriteEffects) e.player.sprite.destroy();
       this.spriteEffects = [];
+    }
+    if (winter) {
+      const round = `${s.dodge?.round}:${s.dodge?.drawnRounds}`;
+      if (round !== this.winterRound) {
+        this.winterRound = round;
+        this.clearWinter();
+        this.contacts.clear();
+      }
     }
     const colors = winter ? WINTER_SIDE_COLORS : (s.teamIds ?? DEFAULT_TEAM_IDS).map((id) => Number.parseInt(TEAMS[id].color.slice(1), 16));
     const advanced = s.tick !== this.lastTick;
@@ -682,6 +710,18 @@ export class CryptballPresenter {
       return true;
     });
     while (this.seenEvents.size > 512) this.seenEvents.delete(this.seenEvents.values().next().value!);
+    if (winter) {
+      for (const [id, release] of this.winterReleases.sample(s, events)) {
+        const previous = this.contacts.get(id);
+        if (!previous || release.tick > previous.tick || previous.type === release.type && release.tick === previous.tick)
+          this.contacts.set(id, release);
+      }
+      if (events.length) for (const [e, kind] of winterContacts(events)) {
+        if (typeof e.x !== "number" || typeof e.y !== "number") continue;
+        this.winter?.impact(e.x / 256, e.y / 256, Number(e.z ?? 0) / 256, presentationTick,
+          typeof e.coverId === "string" ? e.coverId : undefined, kind);
+      }
+    }
     if (advanced || events.length) {
       for (const event of events) {
         if (event.type === "goal" || event.type === "rally-point") {
@@ -697,9 +737,10 @@ export class CryptballPresenter {
           event.tick === this.ballContact.tick && Number(event.counter ?? 0) >= Number(this.ballContact.counter ?? 0)))
         this.ballContact = event;
       for (const event of events)
-        if (event.playerId && (event.type === "volley-contact" || event.type === "trap" || event.type === "puck-contact" || event.type === "ice-stop" || event.type === "skate-push" || event.type === "check" || event.type.startsWith("dodge-") || event.type.startsWith("guardian-") || event.type === "snowball-throw")) {
+        if (event.playerId && !(winter && (event.type === "snowball-throw" || event.type === "dodge-throw")) &&
+          (event.type === "volley-contact" || event.type === "trap" || event.type === "puck-contact" || event.type === "ice-stop" || event.type === "skate-push" || event.type === "check" || event.type.startsWith("dodge-") || event.type.startsWith("guardian-") || event.type === "snowball-eliminated")) {
           const previous=this.contacts.get(event.playerId);
-          if (!previous || event.tick >= previous.tick) this.contacts.set(event.playerId, (event.type.startsWith("dodge-") || event.type.startsWith("guardian-") || event.type === "snowball-throw") ? {...event,presentationTick:s.tick} : event);
+          if (!previous || event.tick >= previous.tick) this.contacts.set(event.playerId, (event.type.startsWith("dodge-") || event.type.startsWith("guardian-") || event.type === "snowball-eliminated") ? {...event,presentationTick:s.tick} : event);
         }
       for (const e of events) if(e.type === "guardian-hit" && typeof e.x === "number" && typeof e.y === "number") {
         this.guardianImpact = {x:e.x,y:e.y,until:s.tick+10,blocked:Number(e.damage)===0};
@@ -709,14 +750,9 @@ export class CryptballPresenter {
         this.postFlashUntil = s.tick + 5;
       if (events.some((e) => e.type === "goal" || e.type === "rally-point")) this.goalUntil = s.tick + 54;
       const effectEvents = s.sportId === "cryptcheck" ? events.filter(e => !["strike", "pass", "slide", "dash"].includes(e.type)) : events;
-      this.fx.emit(effectEvents, reducedMotion, colors, s.sportId);
+      if (!winter) this.fx.emit(effectEvents, reducedMotion, colors, s.sportId);
       for (const e of events) {
-        const snowImpact = e.type === "snowball-splat" || e.type === "snow-splat";
-        if (winter && snowImpact && typeof e.x === "number" && typeof e.y === "number") {
-          const lift = typeof e.z === "number" ? e.z : 0;
-          this.winter?.impact(e.x / 256, e.y / 256, lift / 256, presentationTick,
-            typeof e.coverId === "string" ? e.coverId : undefined);
-        }
+        if (winter) continue;
         const kinds: Record<string, string> = {
           strike: "swoosh",
           pass: "pass",
@@ -783,6 +819,7 @@ export class CryptballPresenter {
       )
         sprite.visible = false;
     // In a full winter room, a label above one athlete can cover another athlete's face.
+    this.winterBodies.length = 0;
     const winterFeet = winter
       ? s.players.map(p => this.project(p.x / 256, p.y / 256)) : [];
     const placedNames: {x: number; y: number; width: number}[] = [];
@@ -798,7 +835,7 @@ export class CryptballPresenter {
         team = uniform.assetPrefix,
         contact = this.contacts.get(p.id),
         anim = specialPose(p, s, athleteAnimation(p, s, contact)),
-        heading = spriteHeading(isNewMode(s.sportId) && ["throw-release", "throw-follow", "pass-release"].includes(anim.clip) && typeof contact?.heading === "number" ? contact.heading : athleteHeading(p, s), s.sportId);
+        heading = spriteHeading(isNewMode(s.sportId) && ["throw-release", "throw-follow", "pass-release", "low-release", "low-follow", "charged-release", "charged-follow"].includes(anim.clip) && typeof contact?.heading === "number" ? contact.heading : athleteHeading(p, s), s.sportId);
       const shadow = this.image(
         `shadow.${p.id}`,
         "shadow",
@@ -826,21 +863,6 @@ export class CryptballPresenter {
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: accent, width: 2 });
         if (p.immunityTicks > 0)
           this.marks.ellipse(foot.x, foot.y, 17, 8).stroke({ color: 0x26799a, width: 2 });
-        if (anim.clip === "dive-land" && !reducedMotion) {
-          const direction = headingVector(p.slideHeading);
-          const ahead = this.project(p.x / 256 + direction.x / 65536, p.y / 256 + direction.y / 65536);
-          const length = Math.hypot(ahead.x - foot.x, ahead.y - foot.y);
-          const x = (ahead.x - foot.x) / length;
-          const y = (ahead.y - foot.y) / length;
-          const age = snowballDiveElapsed(p) - SNOWBALL_DIVE_LAND_TICK;
-          for (let j = -2; j <= 2; j++) {
-            const spread = j * (2.1 + age * .55);
-            const trail = 6 + age * (1.4 + Math.abs(j) * .3);
-            const radius = 1 + ((j + 2) % 3) * .35;
-            this.marks.circle(foot.x - x * trail - y * spread, foot.y - y * trail + x * spread - age * .3, radius)
-              .fill({ color: 0xf5fcff, alpha: .7 * (1 - age / 8) });
-          }
-        }
       }
       let cp = this.clips.get(p.id);
       if (!cp) {
@@ -852,7 +874,16 @@ export class CryptballPresenter {
       const ducking = anim.clip === "duck";
       let clip = anim.clip, phase = ducking ? 1 : anim.phase;
       let instance = anim.instance;
-      if (s.snowball && !reducedMotion) {
+      if (winter && this.fake?.id === p.id) {
+        const age = s.tick - this.fake.tick;
+        if (age < 0 || age >= 9 || !["carry", "carry-run"].includes(clip)) this.fake = undefined;
+        else if (!reducedMotion) {
+          clip = age < 3 ? "throw-windup" : "throw-coil";
+          phase = 0;
+          instance = `snowball:fake:${this.fake.tick}`;
+        }
+      }
+      if (winter && !reducedMotion) {
         let transition = this.duckTransitions.get(p.id);
         if (transition?.ducking !== ducking) {
           transition = { ducking, tick: transition ? presentationTick : presentationTick - 5 };
@@ -870,6 +901,15 @@ export class CryptballPresenter {
       cp.sprite.scale.set(scale);
       cp.sprite.visible = true;
       cp.sprite.position.set(Math.round(foot.x), Math.round(foot.y - (anim.lift ?? 0)));
+      if (winter) {
+        const alive = !!(winterAthlete?.health || s.dodge?.athletes[p.id]?.lives);
+        const clear = alive && !this.winter!.isCovered(foot);
+        this.winterBodies.push({ ...foot, height: Math.min(cp.sampledPivot.y * scale, 44 * scale),
+          eligible: clear && p.id !== s.controlledId && !p.slideTicks && !p.slideRecovery });
+        this.winter!.step(p.id, foot, s.tick, p.distance / SNOWBALL_RUN_CYCLE_DISTANCE,
+          clip === "run" || clip === "carry-run", !!p.slideTicks,
+          clear && !reducedMotion && s.phase === "play");
+      }
       const cheer = this.cheers.get(p.id);
       if (cheer !== undefined) {
         const elapsed = renderTime-cheer;
@@ -879,7 +919,7 @@ export class CryptballPresenter {
       if ((playerNames[p.id] || winter) && !(openingPlayerMarker && p.id === s.controlledId)) {
         const key = winter ? `player-name.winter.${p.id}` : `player-name.${p.id}`;
         const newLabel = !this.labels.has(key);
-        const y = cp.sprite.y - (winter ? 49 : 65);
+        const y = cp.sprite.y - (winter ? 54 : 65);
         const label = this.text(key, playerNames[p.id] ?? (p.id === s.controlledId ? "You" : `P${Number(p.id.slice(7)) + 1}`),
           foot.x, y, winter ? 9 : 10, 0xffffff);
         if (newLabel) {
@@ -889,11 +929,13 @@ export class CryptballPresenter {
         const half = label.width / 2 + 2;
         const view = this.safeView;
         const x = Math.round(Math.max(view.x + half, Math.min(view.x + view.width - half, foot.x)));
-        const candidates = [y, foot.y + 16, y - 12, foot.y + 28, y - 24, foot.y + 40];
+        const candidates = winter && p.id === s.controlledId
+          ? [y, y - 12, y - 24, foot.y + 44]
+          : [y, foot.y + 16, y - 12, foot.y + 28, y - 24, foot.y + 40];
         const available = candidates.find(candidate =>
           this.labelIsClear(x, candidate, half) &&
           (!winter || !winterFeet.some((other, j) => j !== i && Math.abs(x - other.x) < half + 14 &&
-              candidate + 5 > other.y - 36 && candidate - 5 < other.y + 7)) &&
+              candidate + 5 > other.y - 43 && candidate - 5 < other.y + 7)) &&
           !placedNames.some(name => Math.abs(x - name.x) < half + name.width / 2 + 2 && Math.abs(candidate - name.y) < 12)
         );
         label.visible = available !== undefined && foot.x >= view.x && foot.x <= view.x + view.width &&
@@ -917,7 +959,7 @@ export class CryptballPresenter {
         const blade = this.project(anchor.x/256, anchor.y/256);
         this.polish.circle(blade.x,blade.y,2).stroke({color:0x96ffb4,width:1,alpha:.9});
       }
-      if (s.sportId !== "snowball-teams" && p.charging && p.chargeTicks >= 24) {
+      if (p.charging && p.chargeTicks >= (winter ? SNOWBALL_CHARGE_TICKS : 24)) {
         // A small silhouette halo stays attached to the actual pose and is
         // visible to both teams from replicated charge state. No extra events.
         const pulse = reducedMotion ? 0.4 : 0.32 + 0.12 * Math.sin(presentationTick * 0.12);
@@ -987,6 +1029,25 @@ export class CryptballPresenter {
             alpha: segment === 0 ? 1 : 0.7,
           });
         }
+        if (winter && s.phase === "play" && !p.slideTicks && !p.slideRecovery && !p.staggerTicks &&
+            (winterAthlete ? ["ready", "charge", "throw"].includes(winterAthlete.phase)
+              : s.dodge?.balls.some(b => !b.retired && b.mode.holderId === p.id))) {
+          const vector = headingVector(athleteHeading(p, s));
+          const tip = this.project(p.x / 256 + vector.x / 2048, p.y / 256 + vector.y / 2048);
+          const length = Math.hypot(tip.x - foot.x, tip.y - foot.y);
+          const dx = (tip.x - foot.x) / length, dy = (tip.y - foot.y) / length;
+          const radius = 24 + Math.min(12, p.chargeTicks * .4);
+          const x = foot.x + radius * dx, y = foot.y + radius * dy;
+          const color = p.chargeTicks >= SNOWBALL_CHARGE_TICKS ? 0xffda69 : 0xf6fdff;
+          for (const width of [4, 1.7]) {
+            // Keep the tip visible even when the player faces away or into cover.
+            const start = dy < -.75 ? radius - 6 : 16;
+            this.polish.moveTo(foot.x + start * dx, foot.y + start * dy).lineTo(x, y)
+              .moveTo(x - 5 * dx - 4 * dy, y - 5 * dy + 4 * dx).lineTo(x, y)
+              .lineTo(x - 5 * dx + 4 * dy, y - 5 * dy - 4 * dx)
+              .stroke({ width, color: width === 4 ? 0x203858 : color, join: "round", cap: "round" });
+          }
+        }
         if (winter && !openingPlayerMarker) {
           const y = cp.sprite.y - cp.sampledPivot.y * scale - 5;
           this.polish.poly([foot.x - 6, y - 5, foot.x + 6, y - 5, foot.x, y + 1])
@@ -1016,21 +1077,22 @@ export class CryptballPresenter {
             .stroke({ width: winter ? 2 : 1, color: winter ? 0xc4f0ff : colors[p.team], alpha: 0.8 });
         }
         if (p.charging) {
+          const bar = foot.y + (winter ? 10 : 7);
           this.polish
-            .rect(foot.x - 10, foot.y + 7, 20, 3)
+            .rect(foot.x - 10, bar, 20, 3)
             .fill(0x132c39)
             .rect(
               foot.x - 9,
-              foot.y + 8,
-              Math.round(18 * Math.min(1, p.chargeTicks / (winter ? 30 : 24))),
+              bar + 1,
+              Math.round(18 * Math.min(1, p.chargeTicks / (winter ? SNOWBALL_CHARGE_TICKS : 24))),
               1,
             )
-            .fill(p.chargeTicks >= 20 ? 0xffe49b : colors[p.team]);
+            .fill(p.chargeTicks >= (winter ? SNOWBALL_CHARGE_TICKS : 20) ? 0xffe49b : colors[p.team]);
         }
       }
       if (p.staggerTicks > 0)
         for (let j = 0; j < 3; j++) {
-          const angle = presentationTick * 0.25 + (j * Math.PI * 2) / 3;
+          const angle = (winter && reducedMotion ? 0 : presentationTick * 0.25) + (j * Math.PI * 2) / 3;
           this.polish
             .rect(
               foot.x + Math.cos(angle) * 6,
@@ -1040,7 +1102,7 @@ export class CryptballPresenter {
             )
             .fill(0xffe3a0);
         }
-      if (s.sportId !== "snowball-teams" && p.charging && p.chargeTicks >= 18) {
+      if (!winter && p.charging && p.chargeTicks >= 18) {
         const h = (p.heading * Math.PI) / 128,
           tip = this.project(
             p.x / 256 + Math.cos(h) * 13,
@@ -1398,7 +1460,10 @@ export class CryptballPresenter {
       const color = s.guardian ? 0xa8eee1 : p.team === 0 ? 0xa8eee1 : 0xffb28e;
       for(let n=0;n<total;n++) {
         const x = foot.x + (n - (total - 1) / 2) * 7;
-        diamond(x, foot.y - (s.sportId === "snowball-teams" ? 40 : 49), count > n, color);
+        if (s.sportId === "snowball-teams") {
+          this.polish.circle(x, foot.y + 6, 2.2).fill(count > n ? WINTER_SIDE_COLORS[p.team] : 0xd5e3ed)
+            .stroke({ color: 0xf6fbff, width: 1 });
+        } else diamond(x, foot.y - 49, count > n, color);
       }
 
       if ((d && !d.lives && s.sportId !== "snowball-teams") || a && a.status !== 'active') {
@@ -1409,8 +1474,8 @@ export class CryptballPresenter {
       const packUntil = d?.packUntil ?? 0;
       if (s.sportId === "snowball-teams" && d?.lives && packUntil > 0 && s.phase === "play") {
         const progress = teamPackProgress(packUntil, s.tick);
-        this.polish.roundRect(foot.x - 6, foot.y + 8, 12, 4, 2).fill({ color: 0x24344d, alpha: .85 });
-        if (progress > 0) this.polish.roundRect(foot.x - 5, foot.y + 9, 10 * progress, 2, 1).fill(0xf5faff);
+        this.polish.roundRect(foot.x - 6, foot.y + 10, 12, 4, 2).fill({ color: 0x24344d, alpha: .85 });
+        if (progress > 0) this.polish.roundRect(foot.x - 5, foot.y + 11, 10 * progress, 2, 1).fill(0xf5faff);
       }
       if (s.sportId !== "snowball-teams" && d?.catchKind && s.tick-d.catchStart<14) this.polish.ellipse(foot.x,foot.y-17,13,8).stroke({color:0xd5f7f0,width:2,alpha:.8});
     }

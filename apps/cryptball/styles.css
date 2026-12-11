@@ -817,12 +817,13 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 .settings summary { cursor: pointer; }
 .settings details p { padding-top: 6px; }
 
-#snow-duck, #snow-dive {
+#snow-duck, #snow-dive, #snow-fake {
   position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px;
   z-index: 3; min-width: 70px; min-height: 44px; touch-action: none;
   color: #eff9ff; background: #23334a; border: 2px solid #b7d4df;
 }
 #snow-dive { bottom: 62px; min-width: 80px; }
+#snow-fake { bottom: 112px; }
 #snow-dive:disabled { opacity: .55; }
 #snow-duck[aria-pressed=true] { background: #466781; }
 .mode-roster[hidden] { display: none; }
@@ -1398,6 +1399,18 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   margin-inline: auto;
 }
 #game[data-surface="match"] #mode-hud[data-mode="snowball-teams"] .mode-roster { position: static; }
+#game[data-surface="match"][data-input="touch"]:has(#snow-duck:not([hidden])) #mode-hud[data-mode="snowball-teams"] {
+  right: calc(var(--play-right) + 86px);
+}
+#game[data-surface="match"][data-input="touch"][data-left-handed="true"]:has(#snow-duck:not([hidden])) #mode-hud[data-mode="snowball-teams"] {
+  left: calc(var(--play-left) + 86px);
+  right: var(--play-right);
+}
+@media (orientation: portrait) and (min-height: 600px) {
+  #game[data-surface="match"][data-input="touch"][data-left-handed]:has(#snow-duck:not([hidden])) #mode-hud[data-mode="snowball-teams"] {
+    inset: auto var(--play-right) calc(var(--play-bottom) + 154px) var(--play-left);
+  }
+}
 #game[data-surface="match"] #mode-hud[data-mode="snowball"] {
   width: fit-content;
   max-width: calc(100% - var(--play-left) - var(--play-right));
@@ -1408,12 +1421,20 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 #game[data-surface="match"] #special-hud {
   inset: auto var(--play-right) calc(var(--play-bottom) + 6px) var(--play-left);
 }
-#game[data-surface="match"] :is(#snow-duck, #snow-dive) {
+#game[data-surface="match"] :is(#snow-duck, #snow-dive, #snow-fake) {
   bottom: var(--play-bottom);
   right: var(--play-right);
 }
 #game[data-surface="match"] #snow-dive { bottom: calc(var(--play-bottom) + 50px); }
-#game[data-surface="match"][data-left-handed="true"] :is(#snow-duck, #snow-dive) {
+#game[data-surface="match"] #snow-fake { bottom: calc(var(--play-bottom) + 128px); }
+@media (orientation: portrait) {
+  /* Reserve a third action slot. The upper HUD already explains release. */
+  #game[data-surface="match"] #snow-fake { bottom: calc(var(--play-bottom) + 100px); }
+  #game[data-menu="play"][data-input="touch"]:has(#snow-fake:not([hidden])) .snow-action-label:not(:empty) {
+    display: none;
+  }
+}
+#game[data-surface="match"][data-left-handed="true"] :is(#snow-duck, #snow-dive, #snow-fake) {
   left: var(--play-left);
   right: auto;
 }
@@ -1437,6 +1458,20 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 .pause-roster summary { cursor: pointer; }
 .pause-roster ul { text-align: left; overflow-wrap: anywhere; }
 
+.snow-local-status {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  transform: translate(-50%, 5px);
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: #fff0d3;
+  background: #151b28e5;
+  font-size: 11px;
+  font-weight: bold;
+  line-height: 1.2;
+  white-space: nowrap;
+}
 .snow-action-label { display: none; }
 #game[data-menu="play"][data-input="touch"] .snow-action-label:not(:empty) {
   display: block;

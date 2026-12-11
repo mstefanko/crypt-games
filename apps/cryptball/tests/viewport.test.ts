@@ -33,6 +33,12 @@ describe("match viewport", () => {
     expect(nearFit.limits.y.min).toBe(nearFit.limits.y.max);
   });
 
+  it("allows 4v4 follow only on request in portrait", () => {
+    expect(cryptballViewport(390, 844, "snowball-teams", true).mode).toBe("follow");
+    expect(cryptballViewport(390, 844, "snowball-teams", false).mode).toBe("overview");
+    expect(cryptballViewport(640, 320, "snowball-teams", true).mode).toBe("overview");
+  });
+
   it("follows only outside the dead zone and clamps axes independently", () => {
     const layout = cryptballViewport(390, 844, "snowball", true);
     const first = followCryptballOrigin(layout, { x: 320, y: 212 });

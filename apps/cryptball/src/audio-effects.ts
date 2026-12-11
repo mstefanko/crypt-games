@@ -3,6 +3,10 @@ import { isSnowballSport, usesDodgeRules } from "../sim/sports-spec";
 import type { CryptballEvent, SportId } from "./contract";
 import type { TeamId } from "../sim/team-identities";
 import { cryptPatch } from "./audio-score";
+import { snowballChargeFromSpeed } from "../sim/modes/snowball/flight";
+import { SNOWBALL_CHARGE_TICKS } from "../sim/modes/snowball/spec";
+import { RULES } from "../sim/rules";
+import { snowballAudioEvent, snowballSplatMaterial } from "./snowball-audio-events";
 
 export const EFFECT_MIX_GAIN = 1.1;
 const patches = {
@@ -34,9 +38,13 @@ const voice = (patch: Patch, pitch: number, duration: number, delay = 0, gain = 
 const snow = {
   pack: cryptPatch("snow-pack", "noise", .12, .055, .045, .016),
   ready: cryptPatch("snow-ready", "sine", .11, .06, .047, .01),
-  throw: cryptPatch("snow-whoosh", "noise", .26, .052, .048, .023),
-  powder: cryptPatch("snow-powder", "noise", .17, .033, .055, .006),
-  thump: cryptPatch("snow-thump", "sine", .06, .048, .058, .009),
+  throw: cryptPatch("snow-whoosh", "noise", .4, .047, .045, .012),
+  charged: cryptPatch("snow-charged-whoosh", "noise", .55, .072, .052, .022),
+  powder: cryptPatch("snow-powder", "noise", .15, .035, .05, .007),
+  thump: cryptPatch("snow-thump", "triangle", .12, .058, .052, .004),
+  out: cryptPatch("snow-out", "sine", .2, .096, .055, .006),
+  wood: cryptPatch("snow-wood", "triangle", .25, .028, .027, .002),
+  deflect: cryptPatch("snow-deflect", "sine", .24, .045, .041, .003),
   step: cryptPatch("snow-step", "noise", .09, .041, .044, .015),
 };
 
@@ -47,20 +55,35 @@ export function snowballEffectCue(event: CryptballEvent, perspective: SnowballEf
   const remote = perspective === "remote";
   const variant = Math.abs(typeof event.counter === "number" ? event.counter : event.tick) % 3 - 1;
   switch (event.type) {
+    case "snowball-close-pass": return { voices: [voice(snow.throw, 67, .067, 0, .34)] };
     case "snowball-gather": return { voices: [voice(snow.pack, 53, .12, 0, .59)] };
     case "snowball-ready": return { voices: [voice(snow.ready, 60 + variant, .083, 0, .33)] };
-    case "snowball-throw": return { voices: [voice(snow.throw, 53, .105, 0, .75)], priority: !remote };
-    case "snowball-splat": return { voices: [voice(snow.powder, 53, .064, 0, .47)] };
+    case "snowball-throw": {
+      const charge = typeof event.charge === "number" ? event.charge
+        : typeof event.vx === "number" && typeof event.vy === "number"
+          ? snowballChargeFromSpeed(event.vx, event.vy, RULES.hz) : 0;
+      const charged = charge >= SNOWBALL_CHARGE_TICKS / 2;
+      return { voices: [voice(charged ? snow.charged : snow.throw, 53, charged ? .125 : .08, 0, charged ? .87 : .75)], priority: !remote };
+    }
+    case "snowball-splat":
+      switch (snowballSplatMaterial(event)) {
+        case "wood": return { voices: [voice(snow.wood, 46 + variant, .065, 0, .65)] };
+        case "deflection": return { voices: [voice(snow.deflect, 67 + variant, .075, 0, .42)] };
+        case "powder": return { voices: [voice(snow.powder, 53, .064, 0, .32)] };
+        case "body": return null; // The confirmed damage or knockout cue represents the contact.
+      }
+      break;
     case "snowball-hit":
     case "snowball-eliminated": {
       const out = event.type === "snowball-eliminated";
-      const voices = [voice(snow.powder, 53, .078, 0, target ? .8 : .64)];
-      if (!remote) voices.push(voice(snow.thump, (target ? (out ? 33 : 39) : (out ? 45 : 49)) + variant, out ? .16 : .09, 0, target ? .62 : .38));
+      const voices = [voice(snow.thump, (target ? 39 : 47) + variant, .085, 0, target ? .84 : .69)];
+      if (out) voices.push(voice(snow.out, (target ? 33 : 40) + variant, .15, .035, .56));
       return { voices, priority: !remote };
     }
     case "slide": return { voices: [voice(snow.step, 53, .088, 0, .37)] };
     default: return null;
   }
+  return null;
 }
 
 /** Stages deliberately have different timbres; only authoritative contact calls success. */
@@ -85,9 +108,10 @@ export function specialCue(kind: TeamId, stage: "tell" | "active" | "second" | "
 export function eventCue(event: CryptballEvent, sport: SportId): AudioCue | null {
   const type = event.type, hockey = sport === "cryptcheck";
   if (type === "match-end" && (sport === "snowball" || usesDodgeRules(sport) || sport === "crypt-guardian")) return null;
-  if (isSnowballSport(sport) && (type.startsWith("snowball-") || type === "slide")) return snowballEffectCue(event, "local");
-  if (sport === "snowball-teams" && type === "snow-splat" && !event.playerId)
-    return { voices: [voice(snow.powder, 53, .064, 0, .25)] };
+  if (isSnowballSport(sport)) {
+    const snow = snowballAudioEvent(event, sport);
+    if (snow) return snowballEffectCue(snow, "local");
+  }
   if (["special", "special-burst", "special-success", "special-release"].includes(type)) {
     if (!["rams", "foxes", "owls", "gators", "bats", "hornets"].includes(String(event.kind))) return null;
     return specialCue(event.kind as TeamId, type === "special" ? "tell" : type === "special-burst" ? "second" : type === "special-success" ? "success" : "release");

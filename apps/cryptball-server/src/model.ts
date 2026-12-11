@@ -44,6 +44,7 @@ import {
   type Seat,
   type Snapshot,
 } from "@onepage/cryptball/protocol";
+import { SNOWBALL_DEAD_ZONE } from "../../cryptball/sim/modes/snowball/spec";
 import type { CourtIntent } from "../../cryptball/friends-protocol";
 
 interface WaitingObserver extends Observer {
@@ -1106,7 +1107,27 @@ export class MatchAuthority {
     serverDebt = 0,
   ): Snapshot {
     const p = this.peers.get(id)!;
+    // A queued neutral input can arrive several ticks before execution. Only
+    // give active peers a bound on continued running, never a queued command.
+    let snowStops: Snapshot["snowStops"];
+    if (isSnowballSport(this.sportId) && this.phase === "playing" && p.active) {
+      for (const runner of this.peers.values()) {
+        if (runner === p || !runner.active || runner.safetyCancel ||
+            !(runner.effective.moveX || runner.effective.moveY)) continue;
+        for (const input of runner.queue) {
+          if (input.generation !== runner.generation || input.epoch !== this.epoch ||
+              input.revision !== this.session.getControllerRevision(runner.id) || input.command.cancel) break;
+          const { moveX = 0, moveY = 0 } = input.command;
+          if (moveX ** 2 + moveY ** 2 > SNOWBALL_DEAD_ZONE ** 2) continue;
+          const remaining = input.executionTick - checkpoint.state.tick - 1;
+          if (remaining >= 0 && remaining < NETWORK_LIMITS.snowStopHorizon)
+            (snowStops ??= {})[runner.playerId] = remaining;
+          break;
+        }
+      }
+    }
     return {
+      ...(snowStops && { snowStops }),
       snapshotSeq: ++this.snapshotSeq,
       serverTime,
       serverDebt,
