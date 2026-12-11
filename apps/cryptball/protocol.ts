@@ -15,7 +15,7 @@ import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
 // v28 changes authoritative Snowball flight and charge timing in both modes.
-export const PROTOCOL = 28;
+export const PROTOCOL = 29;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -190,6 +190,8 @@ export interface Lobby {
   lineup?: MatchResultEntry[];
   fillBots?: boolean;
   botFillOwner?: string;
+  /** Friends courts: the connected seated participant who may start the match. */
+  host?: string;
   returning?: string[];
   resultsTicksRemaining?: number;
   friends?: boolean;

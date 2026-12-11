@@ -375,9 +375,11 @@ test("a failed court connection keeps the original seat, then a successful switc
     await switchButton.click();
     await expect(jeff.locator(".lobby-roster")).toContainText("Mike");
     await expect(mike).toHaveURL(jeff.url());
-    await expect(mike.locator(".lobby-roster")).toContainText("Jeff");
+    await expect(mike.locator(".lobby-roster")).toContainText("Jeff (host)");
+    await expect(mike.getByRole("heading", { name: "Waiting for Jeff to start" })).toBeVisible();
+    await expect(mike.getByRole("button", { name: "Start match", exact: true })).toHaveCount(0);
     await expect(
-      mike.getByRole("button", { name: "Start match", exact: true }),
+      jeff.getByRole("button", { name: "Start match", exact: true }),
     ).toBeVisible();
   } finally {
     await Promise.all([mike.close(), jeff.close()]);
@@ -410,9 +412,13 @@ test("Snowball friends keep their appearance and get independent player and spec
     await host.getByRole("button", { name: "Copy court link", exact: true }).click();
     const courtLink = await host.evaluate(() => navigator.clipboard.readText());
     expect(new URL(courtLink).searchParams.get("court")).toBeTruthy();
+    expect(new URL(courtLink).searchParams.get("sport")).toBe("snowball");
     expect(courtLink).toBe(host.url());
     await guest.goto(courtLink);
     await expect(guest.getByRole("button", { name: "Join court", exact: true })).toBeVisible();
+    // The invite shows the winter yard and character choice, not the default arena.
+    await expect(guest.locator("#overlay")).toHaveClass(/snowball-invite/);
+    await expect(editor(guest)).toBeVisible();
     await identify(guest, "Aspen");
     await expect(editor(guest)).toBeVisible();
     await expect(host.locator(".lobby-roster")).toContainText("Aspen");
@@ -433,6 +439,8 @@ test("Snowball friends keep their appearance and get independent player and spec
 
     for (const player of [host, guest])
       await player.getByRole("button", { name: "Ready", exact: true }).click();
+    await expect(guest.getByRole("heading", { name: "Waiting for Cedar to start" })).toBeVisible();
+    await expect(guest.getByRole("button", { name: "Start match", exact: true })).toHaveCount(0);
     await host.getByRole("button", { name: "Start match", exact: true }).click();
     for (const page of [host, guest, viewer]) {
       await expect(page.locator("#game")).toHaveAttribute("data-sport", "snowball");

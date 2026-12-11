@@ -722,6 +722,11 @@ export async function mountCryptball() {
     playerNameForm(courtId ? "Join court" : groupKey ? "Join group" : "Continue", isSnowballSport(sportId), () => {
       void enterFriends(groupKey, courtId);
     });
+    if (isSnowballSport(sportId)) {
+      // Match the court lobby's winter backdrop instead of whichever arena loaded behind the menu.
+      overlay.classList.add("snowball-invite");
+      overlay.style.setProperty("--snowball-lobby-art", `url("${import.meta.env.BASE_URL}assets/crypt-menu-v2/snowball.webp")`);
+    }
   }
   function playerNameForm(label: string, chooseCharacter: boolean, submitName: () => void) {
     const form = document.createElement("form");
@@ -1024,23 +1029,27 @@ export async function mountCryptball() {
     overlay.append(contents);
     restoreFocus(overlay, focus);
   }
-  function friendsAddress(url: URL, courtId?: string) {
+  type CourtAddress = Pick<Lobby, "roomId" | "sportId">;
+  // Court links name their sport so an invited friend sees that arena while entering a name.
+  function friendsAddress(url: URL, court?: CourtAddress) {
     url.searchParams.delete("room");
     url.searchParams.delete("sport");
     if (directory) url.searchParams.set("group", directory.groupKey);
-    if (courtId) url.searchParams.set("court", courtId);
-    else url.searchParams.delete("court");
+    if (court) {
+      url.searchParams.set("court", court.roomId);
+      url.searchParams.set("sport", court.sportId);
+    } else url.searchParams.delete("court");
     return url;
   }
-  function setFriendsAddress(courtId?: string) {
-    const url = friendsAddress(new URL(location.href), courtId);
+  function setFriendsAddress(court?: CourtAddress) {
+    const url = friendsAddress(new URL(location.href), court);
     if (url.href !== location.href) history.replaceState(null, "", url);
   }
-  async function copyFriendsInvite(courtId?: string) {
-    const url = friendsAddress(new URL(location.pathname, location.origin), courtId);
+  async function copyFriendsInvite(court?: CourtAddress) {
+    const url = friendsAddress(new URL(location.pathname, location.origin), court);
     try {
       await navigator.clipboard.writeText(url.href);
-      notice.textContent = courtId ? "Court link copied" : "Group invite copied";
+      notice.textContent = court ? "Court link copied" : "Group invite copied";
     } catch {
       notice.textContent = url.href;
     }
@@ -1071,7 +1080,7 @@ export async function mountCryptball() {
       },
       { signal },
     );
-    if (lobby) details.append(button("Copy court link", () => void copyFriendsInvite(lobby.roomId)));
+    if (lobby) details.append(button("Copy court link", () => void copyFriendsInvite(lobby)));
     details.append(button("Leave court", leaveFriendsCourt));
     if (online.spectator && !winter) {
       const watching = document.createElement("p");
@@ -1143,7 +1152,7 @@ export async function mountCryptball() {
   }
   function rememberCourt(lobby?: Lobby) {
     if (!directory) return;
-    if (lobby) setFriendsAddress(lobby.roomId);
+    if (lobby) setFriendsAddress(lobby);
     const key = rememberedCourtKey(directory.groupKey);
     try {
       if (!lobby) sessionStorage.removeItem(key);
@@ -1604,19 +1613,25 @@ export async function mountCryptball() {
     const retainedLineup = wasLobby && appearance && existingCard?.dataset.skin === appearance.skin &&
       existingCard.dataset.color === appearance.color ? existingLineup! : undefined;
     const teamStart = snowballTeams ? snowballTeamsStartStatus(lobby.seats) : undefined;
-    const canStart = lobby.phase === "waiting" && (snowballTeams
-      ? !!seat?.connected && teamStart === "start"
-      : (!friendsSession || !!seat) &&
-        lobby.seats.length >= (sportId === "crypt-guardian" ? 1 : 2) &&
-        (friendsSession && !winter ? lobby.seats.filter(s => s.connected).length >= 2 : lobby.seats.every(s => s.ready && s.connected)));
+    const connectedSeats = lobby.seats.filter(s => s.connected).length;
+    const courtReady = snowballTeams ? teamStart === "start"
+      : lobby.seats.length >= (sportId === "crypt-guardian" ? 1 : 2) &&
+        (friendsSession && !winter ? connectedSeats >= 2 : lobby.seats.every(s => s.ready && s.connected));
+    // Friends courts have a single host; everyone else waits for them to start.
+    const hostId = friendsSession ? lobby.host : undefined;
+    const hostName = lobby.seats.find(s => s.id === hostId)?.name ?? "the host";
+    const isHost = hostId === undefined || hostId === online.participantId;
+    const canStart = lobby.phase === "waiting" && courtReady && isHost &&
+      (snowballTeams ? !!seat?.connected : !friendsSession || !!seat);
+    const waitingForHost = `Waiting for ${hostName} to start`;
     const matchup = battleRoyale ? "Battle Royale · 2–8 players"
       : snowballTeams ? "2v2, 3v3 or 4v4 · First to two rounds"
       : sportId === "crypt-guardian" ? "2 allies versus the guardian" : "2 versus 2";
     menu(
       winterFriends && online.sittingOut ? "Sitting out this match" : lobby.phase === "countdown"
         ? "Starting match"
-        : winter ? canStart || teamStart === "start" ? "Ready to start" : "Waiting for players"
-        : friendsSession ? lobby.seats.filter(seat => seat.connected).length < 2 ? "Needs 1 more player" : "Ready to start" : "The next match",
+        : winter ? courtReady ? canStart || !friendsSession ? "Ready to start" : waitingForHost : "Waiting for players"
+        : friendsSession ? connectedSeats < 2 ? "Needs 1 more player" : canStart ? "Ready to start" : waitingForHost : "The next match",
       friendsSession
         ? `${courtLabel} · ${matchup}`
         : lobby.private
@@ -1630,7 +1645,7 @@ export async function mountCryptball() {
         ...(canStart
           ? [[friendsSession || snowballTeams || battleRoyale && !lobby.fillBots ? "Start match" : "Start with bots", () => online?.start()] as [string, () => void]]
           : []),
-        ...(friendsSession ? [["Copy court link", () => void copyFriendsInvite(lobby.roomId)] as [string, () => void]] : []),
+        ...(friendsSession ? [["Copy court link", () => void copyFriendsInvite(lobby)] as [string, () => void]] : []),
         ["Leave", friendsSession ? leaveFriendsCourt : title],
       ],
       `ONLINE · ${courtLabel.toUpperCase()}`,
@@ -1674,7 +1689,7 @@ export async function mountCryptball() {
           row.classList.add("snow-roster-seat");
         }
         row.textContent = seat
-          ? `${seat.name}${seat.connected ? (friendsSession && !winter ? "" : seat.ready ? " · Ready" : " · Not ready") : " · Reconnecting"}`
+          ? `${seat.name}${seat.id === hostId ? " (host)" : ""}${seat.connected ? (friendsSession && !winter ? "" : seat.ready ? " · Ready" : " · Not ready") : " · Reconnecting"}`
           : battleRoyale ? lobby.fillBots ? "Computer at kickoff" : "Open spot" : "Computer teammate";
         column.append(row);
       }
@@ -1687,7 +1702,7 @@ export async function mountCryptball() {
       rules.textContent = battleRoyale
         ? "At time, health decides, then hits, then kickoff order."
         : lobby.phase === "countdown" ? "Three lives per player."
-        : teamStart === "start" ? seat ? "Start now or wait for more players." : "Waiting for the players to start."
+        : teamStart === "start" ? seat && isHost ? "Start now or wait for more players." : `${waitingForHost}.`
         : lobby.seats.some(s => !s.connected) ? "Waiting for seated players to reconnect."
         : teamStart === "ready" ? "Each player needs to choose Ready."
         : lobby.seats.length < 4 ? "Invite more players. Each side needs at least two."
@@ -2920,6 +2935,8 @@ export async function mountCryptball() {
       let membership = false;
       try { membership = !!sessionStorage.getItem(`cryptball-friends:${BUILD}:${PROTOCOL}:${group}`); } catch {}
       const courtId = new URL(location.href).searchParams.get("court") ?? undefined;
+      // title() folds Teams into the Snowball menu entry; an invite keeps the court's exact sport.
+      if (courtId && isSportId(requestedSport)) sportId = requestedSport;
       if (playerName && membership) { restoringGroupCourt = true; void enterFriends(group, courtId); } else friends(group, courtId);
     }
     const invite = new URL(location.href).searchParams.get("room");

@@ -258,7 +258,7 @@ it("uses preferred sides, seats a queued viewer, and starts balanced four-player
   const last = await join(teamOne, { sportId, courtId: court.roomId, preferredSide: 1 });
   for (const member of [court, watcher, extra, last]) member.send("ready");
   await until(() => lobby?.seats.length === 4 && lobby.seats.every(seat => seat.ready));
-  watcher.send("start");
+  court.send("start");
   watcher.send("side", { side: 0 });
   await until(() => lobby?.seats.find(seat => seat.id === watcher.sessionId)?.team === 0);
   expect(lobby!.phase).toBe("waiting");
@@ -266,7 +266,8 @@ it("uses preferred sides, seats a queued viewer, and starts balanced four-player
   watcher.send("ready");
   await until(() => lobby?.seats.every(seat => seat.ready) === true);
   expect(lobby!.phase).toBe("waiting");
-  watcher.send("start");
+  expect(lobby!.host).toBe(court.sessionId);
+  court.send("start");
   await until(() => lobby?.phase === "playing");
   const lineup = lobby!.lineup;
   expect(lineup?.map(entry => entry.participantId).sort()).toEqual([court, watcher, extra, last].map(member => member.sessionId).sort());

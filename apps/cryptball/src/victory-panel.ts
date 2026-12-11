@@ -46,9 +46,10 @@ function liveCourt(lobby: Lobby, participantId: string | null, textSlot: (text: 
       <span class="victory-live-state" data-ready="${ready}">${status}</span>
     </li>`;
   const players = lobby.seats.map((seat) => {
-    const optedIn = lobby.phase === "results" ? lobby.returning?.includes(seat.id) : seat.ready;
+    const voting = lobby.phase === "results";
+    const optedIn = voting ? lobby.returning?.includes(seat.id) : seat.ready;
     return liveRow(seat.id, seat.name, "Player", seat.connected
-      ? optedIn ? "Ready" : "Here"
+      ? optedIn ? voting ? "In" : "Ready" : voting ? "Deciding" : "Here"
       : "Reconnecting", seat.connected && !!optedIn);
   });
   const viewers = courtWatchers(lobby, !!winterFriends).map(viewer => {
@@ -74,7 +75,10 @@ function nextMatch({ lobby, participantId, locked, reconnecting, sittingOut }: V
     : Math.max(0, Math.ceil(lobby.resultsTicksRemaining / 60));
   const open = lobby.phase === "results" && (seconds === null || seconds > 0);
   const label = viewer ? viewer.queued ? winterViewer ? "Leave queue" : "Queued" : "Play next"
-    : returning ? "Ready to play" : "Play again";
+    : returning ? "You’re in ✓" : "Play again";
+  const present = lobby.seats.filter(({ connected }) => connected);
+  const undecided = present.filter(({ id }) => !lobby.returning?.includes(id)).length;
+  const votes = `${present.length - undecided} of ${present.length} players in`;
   let status: string;
   if (reconnecting) status = "Reconnecting to the court…";
   else if (winterViewer && locked) status = "Confirming your request…";
@@ -86,12 +90,15 @@ function nextMatch({ lobby, participantId, locked, reconnecting, sittingOut }: V
   else if (lobby.phase === "countdown") status = "The next match is starting.";
   else if (locked && !returning && !viewer?.queued) status = "Confirming your request…";
   else if (viewer?.queued) status = "You’re queued for the next match. Seats open in queue order.";
+  else if (returning && lobby.phase === "results") status = undecided
+    ? `You’re in · ${votes}. The next match starts once everyone’s in or time runs out.`
+    : `You’re in · ${votes}. Waiting for more players before time runs out.`;
   else if (returning) status = lobby.friends
     ? "You’re ready for the next match. Queued spectators get seat priority."
     : "You’re ready. If more players are needed when time runs out, you’ll wait in the lobby.";
   else if (!open) status = "The rematch window has closed.";
   else if (viewer) status = "Join the queue for the next match.";
-  else if (lobby.friends) status = "Opt in to play again, or return to the friends lobby when time runs out.";
+  else if (lobby.friends) status = `Opt in to play again · ${votes}. Anyone not in when time runs out returns to the friends lobby.`;
   else if (lobby.sportId === "snowball-teams") status = "Opt in to keep your seat. The next match needs equal teams of two to four.";
   else status = "Opt in before time runs out to keep your seat. The match can start early if everyone is ready.";
   const unavailable = winterViewer

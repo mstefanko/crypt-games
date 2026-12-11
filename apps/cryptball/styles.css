@@ -982,6 +982,9 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   .snow-character-setup .menu-actions { gap: 6px; }
 }
 
+#overlay.snow-character-setup.snowball-invite {
+  background: linear-gradient(#171622d9, #191a27ee), var(--snowball-lobby-art) center / cover;
+}
 #overlay.snowball-lobby {
   inset: 0;
   background: linear-gradient(#171622d9, #191a27ee), var(--snowball-lobby-art) center / cover;

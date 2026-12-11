@@ -97,6 +97,27 @@ describe("online victory presentation", () => {
     expect(labels).toContain("1 throw · 0 passes");
     expect(labels.join(" ")).not.toContain("2 goals");
     expect(markup).toContain("The next match is starting.");
-    expect(markup).toContain('aria-disabled="true">Ready to play');
+    expect(markup).toContain('aria-disabled="true">You’re in ✓');
+  });
+  it("counts friends who have opted into the next match", () => {
+    const snapshot = createCryptballSession({ sportId: "snowball" }).observe();
+    const seat = (id: string, playerId: string) => ({ id, playerId, name: id, team: 0 as const, role: "field" as const,
+      connected: true, active: true, ready: false, generation: 1 });
+    const lobby: Lobby = {
+      teamIds: snapshot.teamIds, sportId: "snowball", protocol: 1, build: "test", roomId: "room", private: false,
+      capacity: 8, phase: "results", epoch: 1, countdown: 0, friends: true, resultsTicksRemaining: 600,
+      seats: [seat("mike", "player-0"), seat("ted", "player-1")], returning: ["mike"],
+      result: { epoch: 1, sportId: "snowball", teamIds: snapshot.teamIds, roster: [] },
+    };
+    const mine = victoryContent({ lobby, snapshot, participantId: "mike", locked: false, reconnecting: false }).markup;
+    expect(mine).toContain('aria-disabled="true">You’re in ✓');
+    expect(mine).toContain("You’re in · 1 of 2 players in.");
+    expect(mine).toContain(">Deciding<");
+    const theirs = victoryContent({ lobby, snapshot, participantId: "ted", locked: false, reconnecting: false }).markup;
+    expect(theirs).toContain('aria-disabled="false">Play again');
+    expect(theirs).toContain("Opt in to play again · 1 of 2 players in.");
+    const alone = victoryContent({ lobby: { ...lobby, seats: [lobby.seats[0]!] }, snapshot, participantId: "mike",
+      locked: false, reconnecting: false }).markup;
+    expect(alone).toContain("You’re in · 1 of 1 players in. Waiting for more players");
   });
 });

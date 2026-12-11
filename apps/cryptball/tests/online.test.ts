@@ -747,7 +747,8 @@ describe("Snowball teams", () => {
     advanceToPlay(match);
     expect(match.phase).toBe("waiting");
     match.ready("watcher");
-    expect(match.start("watcher")).toBe(true);
+    expect(match.start("watcher")).toBe(false);
+    expect(match.start("a")).toBe(true);
   });
 
   it("keeps crouch held across team snapshots and treats dive as a single press", () => {

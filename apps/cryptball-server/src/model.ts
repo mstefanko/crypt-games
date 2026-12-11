@@ -153,12 +153,28 @@ export class MatchAuthority {
     return true;
   }
   fillBots = false;
-  get botFillOwner() {
-    return [...this.peers.values()].find(peer => peer.connected)?.id;
+  /** The participant who opened the court; ownership passes on only when they leave. */
+  private hostId?: string;
+  /**
+   * The seated participant who controls the waiting court. A disconnected or
+   * sitting-out host lends control to the longest-seated connected player.
+   */
+  get host() {
+    const host = this.hostId === undefined ? undefined : this.peers.get(this.hostId);
+    return host?.connected ? host.id : [...this.peers.values()].find(peer => peer.connected)?.id;
+  }
+  private claimHost(id: string) {
+    this.hostId ??= id;
+  }
+  private reassignHost() {
+    if (this.hostId === undefined || this.peers.has(this.hostId) || this.observers.has(this.hostId)) return;
+    // A reconnecting seat still outranks anyone who joins later.
+    const members = [...this.peers.values(), ...this.observers.values()];
+    this.hostId = (members.find(member => member.connected) ?? members[0])?.id;
   }
   setBotFill(id: string, fill: unknown): boolean {
     if (this.sportId !== "snowball" || this.phase !== "waiting" ||
-        id !== this.botFillOwner || typeof fill !== "boolean") return false;
+        id !== this.host || typeof fill !== "boolean") return false;
     if (fill !== this.fillBots) {
       this.fillBots = fill;
       this.lobbyRevision++;
@@ -245,6 +261,7 @@ export class MatchAuthority {
     if (!this.friends) return this.join(id, name, preferredTeamId, skin, preferredSide);
     if (!this.canJoin(intent)) throw Error("Court is full");
     if (!this.admitsAsObserver(intent)) return this.join(id, name, preferredTeamId, skin, preferredSide);
+    this.claimHost(id);
     const observer: WaitingObserver = {
       matchesPlayed: 0,
       skin: isSnowballSport(this.sportId) && isSnowballSkin(skin) ? skin : undefined,
@@ -307,6 +324,7 @@ export class MatchAuthority {
       effective: {},
     };
     this.peers.set(id, peer);
+    this.claimHost(id);
     this.assign();
     if (isSnowballSport(this.sportId)) return peer;
     if (isTeamId(preferredTeamId) && !this.claimedSides.has(peer.team)) {
@@ -372,6 +390,8 @@ export class MatchAuthority {
   }
   start(id?: string) {
     if (id !== undefined && !this.peers.get(id)?.connected) return false;
+    // Friends courts have one host so two players cannot race to start.
+    if (this.friends && id !== undefined && id !== this.host) return false;
     if (this.friends && !isSnowballSport(this.sportId)) {
       if (this.phase !== "waiting" || id === undefined ||
           [...this.peers.values()].filter(p => p.connected).length < 2)
@@ -432,6 +452,7 @@ export class MatchAuthority {
     const wasPlayer = this.peers.delete(id);
     this.observers.delete(id);
     this.queue = this.queue.filter((key) => key !== id);
+    this.reassignHost();
     if (wasPlayer) {
       this.reconcileCountdown();
       if (this.phase === "waiting") {
@@ -817,6 +838,7 @@ export class MatchAuthority {
       peer.active = false;
     }
     this.assign();
+    this.reassignHost();
     this.lobbyRevision++;
     this.replayCountdown = chosen.length > 0;
     this.resumeReplayCountdown();
@@ -1160,7 +1182,8 @@ export class MatchAuthority {
   }
   lobby(): Lobby {
     return {
-      ...(this.sportId === "snowball" && { fillBots: this.fillBots, botFillOwner: this.botFillOwner }),
+      ...(this.sportId === "snowball" && { fillBots: this.fillBots, botFillOwner: this.host }),
+      ...(this.friends && { host: this.host }),
       returning: [...this.peers.values()].filter(p => p.connected && p.rematch).map(p => p.id),
       resultsTicksRemaining: this.resultsTicksRemaining,
       ...(this.phase === "results" && { result: this.result }),

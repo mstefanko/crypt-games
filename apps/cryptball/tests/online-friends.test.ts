@@ -28,6 +28,49 @@ describe("friends match lifecycle", () => {
     m.drop("p3");
     expect(m.phase).toBe("waiting");
   });
+  it("lets only the court host start and hands hosting on when they leave", () => {
+    const m = court();
+    m.admit("a", "A");
+    m.admit("b", "B");
+    m.admit("c", "C");
+    expect(m.lobby().host).toBe("a");
+    expect(m.start("b")).toBe(false);
+    expect(m.phase).toBe("waiting");
+    m.drop("a");
+    // A disconnected host lends control without losing the court.
+    expect(m.lobby().host).toBe("b");
+    m.reconnect("a");
+    expect(m.lobby().host).toBe("a");
+    m.remove("a");
+    expect(m.lobby().host).toBe("b");
+    m.admit("a", "A");
+    expect(m.lobby().host).toBe("b");
+    expect(m.start("c")).toBe(false);
+    expect(m.start("b")).toBe(true);
+  });
+  it("keeps hosting with a disconnected seat when the host leaves", () => {
+    const m = court();
+    m.admit("a", "A");
+    m.admit("b", "B");
+    m.drop("b");
+    m.remove("a");
+    m.reconnect("b");
+    m.admit("c", "C");
+    expect(m.lobby().host).toBe("b");
+    expect(m.start("c")).toBe(false);
+    expect(m.start("b")).toBe(true);
+  });
+  it("keeps the snowball court host for starting and bot fill", () => {
+    const m = new MatchAuthority("snow", true, "snowball", false, true);
+    m.admit("a", "A");
+    m.admit("b", "B");
+    m.ready("a");
+    m.ready("b");
+    expect(m.lobby()).toMatchObject({ host: "a", botFillOwner: "a" });
+    expect(m.setBotFill("b", true)).toBe(false);
+    expect(m.start("b")).toBe(false);
+    expect(m.start("a")).toBe(true);
+  });
   it("admits bounded read-only spectators and preserves reconnect identity", () => {
     const m = court();
     m.admit("a", "A");
