@@ -72,3 +72,60 @@ describe("browser device boundaries", () => {
     input.dispose();
   });
 });
+
+it("cancels a lost pad once while preserving keyboard holds", () => {
+  const axes = [0];
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, touched: false, value: 0 }));
+  const pad = { connected: true, id: "legacy", index: 0, mapping: "", axes, buttons } as unknown as Gamepad;
+  const getGamepads = vi.fn(() => [pad]);
+  const { input, key } = setup(getGamepads);
+  input.poll();
+  buttons[2].pressed = true;
+  input.poll();
+  key("keydown", "KeyC");
+  input.queue.consume();
+
+  axes[0] = Infinity;
+  expect(() => input.poll()).toThrow("Invalid controller axis");
+  expect(input.queue.consume().slots[0]).toMatchObject({
+    held: { attack: false, heavy: true },
+    edges: [{ action: "attack", kind: "cancel" }],
+  });
+  input.poll();
+  expect(getGamepads).toHaveBeenCalledTimes(3);
+  expect(input.queue.consume().slots[0].edges).toEqual([]);
+  input.dispose();
+});
+
+it("cancels lost pointer capture once and releases remaining capture on idempotent disposal", () => {
+  class TouchButton extends EventTarget {
+    dataset = { action: "attack" };
+    captured = new Set<number>();
+    hasPointerCapture(id: number) { return this.captured.has(id); }
+    setPointerCapture(id: number) { this.captured.add(id); }
+    releasePointerCapture = vi.fn((id: number) => {
+      this.captured.delete(id);
+      this.dispatchEvent(Object.assign(new Event("lostpointercapture"), { pointerId: id }));
+    });
+  }
+  vi.stubGlobal("window", new EventTarget());
+  const button = new TouchButton();
+  const input = new BrowserInput({ querySelectorAll: () => [button] } as unknown as HTMLElement, () => {});
+  const pointer = (type: string, pointerId: number) =>
+    button.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId }));
+
+  pointer("pointerdown", 1);
+  input.queue.consume();
+  button.releasePointerCapture(1);
+  pointer("pointerup", 1);
+  expect(input.queue.consume().slots[0].edges).toEqual([{ action: "attack", kind: "cancel" }]);
+
+  pointer("pointerdown", 2);
+  input.queue.consume();
+  input.dispose();
+  input.dispose();
+  expect(button.releasePointerCapture.mock.calls).toEqual([[1], [2]]);
+  expect(input.queue.consume().slots[0].edges.filter(({ action }) => action === "attack")).toEqual([
+    { action: "attack", kind: "cancel" },
+  ]);
+});

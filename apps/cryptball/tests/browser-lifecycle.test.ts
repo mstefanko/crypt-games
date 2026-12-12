@@ -1,14 +1,27 @@
 import { expect, it, vi } from "vitest";
 import { BrowserLifecycle } from "../../../packages/game-runtime/src/session/browser-lifecycle";
+import { SnowballGamepad } from "../src/snowball-gamepad";
 
 function fixture(releaseWhileVisible = false, hidden = false) {
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), { hidden });
-  const cancelInput = vi.fn(), onInputSuspension = vi.fn(), onPause = vi.fn();
-  const lifecycle = new BrowserLifecycle({
-    tick() {}, frame() {}, cancelInput, onPause, onDebt() {}, onPageExit() {},
-    interruptionPolicy: "suspend-input", releaseInputWhileVisible: () => releaseWhileVisible, onInputSuspension,
-  }, { window, document, requestFrame: () => 1, cancelFrame() {} });
+  const cancelInput = vi.fn(),
+    onInputSuspension = vi.fn(),
+    onPause = vi.fn();
+  const lifecycle = new BrowserLifecycle(
+    {
+      tick() {},
+      frame() {},
+      cancelInput,
+      onPause,
+      onDebt() {},
+      onPageExit() {},
+      interruptionPolicy: "suspend-input",
+      releaseInputWhileVisible: () => releaseWhileVisible,
+      onInputSuspension,
+    },
+    { window, document, requestFrame: () => 1, cancelFrame() {} },
+  );
   lifecycle.resume();
   return { window, document, lifecycle, cancelInput, onInputSuspension };
 }
@@ -66,3 +79,114 @@ it("reports a visible return when mounted in an already hidden document", () => 
   expect(f.onInputSuspension).toHaveBeenCalledWith(false, undefined);
   f.lifecycle.dispose();
 });
+
+it("keeps advancing simulation frames when Snowball controller access is denied", () => {
+  const pad = new SnowballGamepad(() => {
+    throw new DOMException("Denied", "SecurityError");
+  });
+  const callbacks = new Map<number, FrameRequestCallback>();
+  let handle = 0;
+  const tick = vi.fn(() => {
+    pad.sample();
+  });
+  const onFrameError = vi.fn();
+  const lifecycle = new BrowserLifecycle(
+    {
+      tick,
+      frame(time) {
+        lifecycle.advance(time);
+        lifecycle.schedule();
+      },
+      cancelInput() {},
+      onPause() {},
+      onDebt() {},
+      onPageExit() {},
+      onFrameError,
+    },
+    {
+      window: new EventTarget(),
+      document: Object.assign(new EventTarget(), { hidden: false }),
+      requestFrame(callback) {
+        callbacks.set(++handle, callback);
+        return handle;
+      },
+      cancelFrame(id) {
+        callbacks.delete(id);
+      },
+    },
+  );
+  lifecycle.resume();
+  lifecycle.schedule();
+  for (const time of [0, 17, 34, 51]) {
+    const callback = callbacks.get(handle)!;
+    callbacks.delete(handle);
+    callback(time);
+  }
+  expect(tick).toHaveBeenCalledTimes(3);
+  expect(onFrameError).not.toHaveBeenCalled();
+  expect(callbacks.size).toBe(1);
+  lifecycle.dispose();
+  expect(callbacks.size).toBe(0);
+});
+
+it.each(["tick", "render"])(
+  "terminates after an unexpected %s exception",
+  (phase) => {
+    const error = new Error("partially executed frame");
+    const window = new EventTarget();
+    const cancelInput = vi.fn();
+    const onFrameError = vi.fn();
+    const tick = vi.fn(() => {
+      if (phase === "tick") throw error;
+    });
+    let callback!: FrameRequestCallback;
+    const requestFrame = vi.fn((next: FrameRequestCallback) => {
+      callback = next;
+      return 1;
+    });
+    const cancelFrame = vi.fn();
+    const lifecycle = new BrowserLifecycle(
+      {
+        tick,
+        cancelInput,
+        onFrameError,
+        frame(time) {
+          lifecycle.schedule();
+          lifecycle.advance(time);
+          if (phase === "render" && time > 0) throw error;
+        },
+        onPause() {},
+        onDebt() {},
+        onPageExit() {},
+      },
+      {
+        window,
+        document: Object.assign(new EventTarget(), { hidden: false }),
+        requestFrame,
+        cancelFrame,
+      },
+    );
+    lifecycle.resume();
+    lifecycle.schedule();
+    callback(0);
+    callback(50);
+    const stale = callback;
+    expect(lifecycle.paused).toBe(true);
+    expect(lifecycle.rafOwned).toBe(0);
+    expect(cancelFrame).toHaveBeenCalledOnce();
+    expect(cancelInput).toHaveBeenCalledExactlyOnceWith("frame-error");
+    expect(onFrameError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(tick).toHaveBeenCalledTimes(phase === "tick" ? 1 : 3);
+    window.dispatchEvent(new Event("blur"));
+    lifecycle.resume();
+    lifecycle.schedule();
+    stale(60);
+    lifecycle.dispose();
+    lifecycle.dispose();
+    expect(lifecycle.paused).toBe(true);
+    expect(requestFrame).toHaveBeenCalledTimes(3);
+    expect(cancelFrame).toHaveBeenCalledOnce();
+    expect(cancelInput).toHaveBeenCalledOnce();
+    expect(onFrameError).toHaveBeenCalledOnce();
+  },
+);

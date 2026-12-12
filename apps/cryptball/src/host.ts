@@ -239,8 +239,10 @@ export async function mountCryptball() {
   game.append(duckButton, diveButton, fakeButton, localSnowStatus);
   let duckPointer: number | undefined;
   function releaseDuck() {
+    const id = duckPointer;
     duckPointer = undefined;
     duckButton.setAttribute("aria-pressed", "false");
+    if (id !== undefined && duckButton.hasPointerCapture(id)) duckButton.releasePointerCapture(id);
   }
   duckButton.addEventListener("pointerdown", event => {
     if (duckPointer !== undefined || screen !== "play") return;
@@ -324,13 +326,14 @@ export async function mountCryptball() {
     touchFacing = undefined; middleHeld = false;
     for (const id of capturedTouches) releaseTouch(id);
     keys.clear();
-    releaseDuck(); pad.reset();
+    releaseDuck(); pad.suspend();
     secondaryHeld = false; secondaryAction = undefined;
     pointerHeld = false;
     pointerAim = undefined;
     edges = {};
   };
   const cancel = () => {
+    if (screen === "frame-error") return;
     resetInputs();
     if (online) online.releaseInput();
     else if (!isSnowballSport(sportId) || !snowballInputState(session.observe()).committed)
@@ -528,7 +531,27 @@ export async function mountCryptball() {
       previousFrameTime = time;
       lifecycle.schedule();
     },
-    cancelInput: cancel,
+    cancelInput(reason) {
+      if (reason === "frame-error") {
+        resetInputs();
+        online?.releaseInput();
+      } else cancel();
+    },
+    onFrameError(error) {
+      screen = "frame-error";
+      onlineJoinGeneration++;
+      pendingEvents = [];
+      orientationGate.hidden = true;
+      friendsPanel.hidden = true;
+      game.inert = false;
+      notice.textContent = "";
+      prompt.textContent = "";
+      menu("Game stopped", "Reload the game to continue.", [["Reload game", refreshGame]]);
+      online?.disconnectForReload();
+      online = null;
+      audio.engine.pause();
+      console.error("Crypt Games frame failed", error);
+    },
     onPause() {
       if (screen === "play") pause();
     },
@@ -571,7 +594,7 @@ export async function mountCryptball() {
     overlay.className = "";
     game.dataset.menu = ["title", "online-lobby", "online-choice", "friends", "friends-directory", "snow-character-setup", "online-name"].includes(screen) ? "setup" : "other";
     scoreboard.hidden = !["play", "pause"].includes(screen);
-    if (screen !== "loading") resize();
+    if (screen !== "loading" && screen !== "frame-error") resize();
     overlay.hidden = false;
     diveButton.hidden = duckButton.hidden = true;
     touchCues.hidden = true;
@@ -2006,6 +2029,7 @@ export async function mountCryptball() {
   }
   let matchSnowballSkin = prefs.skin;
   async function start(mode: "match" | "practice", newGuardian = false) {
+    pad.reset();
     snowballGuide.reset();
     requestLandscape();
     onlineJoinGeneration++;
@@ -2085,6 +2109,7 @@ export async function mountCryptball() {
   function resume() {
     requestLandscape();
     if (touchPhone && phonePortrait.matches && !portraitAccepted) { syncOrientation(); return; }
+    pad.reset();
     online?.resume();
     screen = "play";
     overlay.hidden = true;
@@ -3183,7 +3208,7 @@ export async function mountCryptball() {
     game.dataset.frameHeight = String(layout.size.height);
   }
   function resize() {
-    if (!stage.app.renderer) return;
+    if (!stage.app.renderer || screen === "frame-error") return;
     const inset = getComputedStyle(document.body);
     viewportInsets = {
       left: parseFloat(inset.paddingLeft), right: parseFloat(inset.paddingRight),

@@ -1,4 +1,5 @@
 import { ActionMap } from "./action-map";
+import { StandardGamepadReader, type GamepadSource } from "./gamepad.ts";
 export const actions = [
   "left",
   "right",
@@ -196,12 +197,17 @@ const keyboardMap = new ActionMap(
 export class BrowserInput {
   readonly queue: InputQueue;
   private abort = new AbortController();
-  private suppressedPads = new Set<number>();
+  private readonly pads: StandardGamepadReader;
   private pointerButtons = new Map<number, HTMLButtonElement>();
   private active = true;
-  private padsUnavailable = false;
 
-  constructor(root: HTMLElement, diagnostic: (message: string) => void) {
+  constructor(root: HTMLElement, diagnostic: (message: string) => void, source?: GamepadSource) {
+    this.pads = new StandardGamepadReader({
+      source,
+      slots: 2,
+      standardOnly: false,
+      neutralAxis: 16 / 127,
+    });
     this.queue = new InputQueue(diagnostic);
     const signal = this.abort.signal;
     window.addEventListener(
@@ -300,6 +306,8 @@ export class BrowserInput {
         { signal },
       );
       const finish = (event: PointerEvent) => {
+        if (this.pointerButtons.get(event.pointerId) !== button) return;
+        this.pointerButtons.delete(event.pointerId);
         this.queue.set(
           `pointer:${event.pointerId}`,
           Number(button.dataset.slot ?? 0),
@@ -307,7 +315,6 @@ export class BrowserInput {
           false,
           event.type !== "pointerup",
         );
-        this.pointerButtons.delete(event.pointerId);
       };
       button.addEventListener(
         "keydown",
@@ -367,39 +374,19 @@ export class BrowserInput {
 
   /** A denied/malformed controller pauses once, then keyboard and touch remain usable. */
   poll(): void {
-    if (this.padsUnavailable) return;
-    try {
-      this.pollPads();
-    } catch (error) {
-      this.padsUnavailable = true;
-      this.queue.cancelSource("pad:");
+    if (!this.active) return;
+    const { frames, lost, failure } = this.pads.poll();
+    for (const { slot } of lost) this.queue.cancelSource(`pad:${slot}:`);
+    if (failure) {
+      const { error } = failure;
       throw new Error(
         `Gamepad input unavailable: ${error instanceof Error ? error.message : String(error)}. Resume with keyboard or touch.`,
+        { cause: error },
       );
     }
-  }
-
-  /** Called once, before all fixed updates in a RAF. */
-  private pollPads(): void {
-    const pads = navigator.getGamepads?.() ?? [];
-    for (let slot = 0; slot < 2; slot += 1) {
-      const pad = pads[slot];
+    for (const { slot, axes, held } of frames) {
       const prefix = `pad:${slot}:`;
-      if (!pad?.connected) {
-        this.queue.cancelSource(prefix);
-        continue;
-      }
-      if (pad.axes.some((value) => !Number.isFinite(value)))
-        throw new Error("Invalid controller axis");
-      const neutralPad =
-        pad.buttons.every((b) => !b.pressed) &&
-        pad.axes.every((a) => Math.abs(a) < 16 / 127);
-      if (this.suppressedPads.has(slot)) {
-        if (neutralPad) this.suppressedPads.delete(slot);
-        continue;
-      }
-      if (!this.active) continue;
-      const value = Math.round((pad.axes[0] ?? 0) * 127);
+      const value = Math.round((axes[0] ?? 0) * 127);
       this.queue.axis(`${prefix}axis`, slot, Math.abs(value) <= 16 ? 0 : value);
       const buttons: [number, Action][] = [
         [14, "left"],
@@ -414,7 +401,7 @@ export class BrowserInput {
           `${prefix}${index}`,
           slot,
           action,
-          pad.buttons[index]?.pressed ?? false,
+          held.has(index),
         );
     }
   }
@@ -429,14 +416,14 @@ export class BrowserInput {
       }
     }
     this.pointerButtons.clear();
-    this.suppressedPads.add(0);
-    this.suppressedPads.add(1);
+    this.pads.suspend();
   }
   setActive(active: boolean): void {
     this.active = active;
     if (!active) this.cancel();
   }
   dispose(): void {
+    if (this.abort.signal.aborted) return;
     this.setActive(false);
     this.abort.abort();
   }
