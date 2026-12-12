@@ -824,3 +824,36 @@ test("a returning player recruits from the waiting room and sees the new countdo
     if (opponent.connection.isOpen) await opponent.leave();
   }
 });
+
+test("online Snowball retries controller reads after a local denial", async ({ page, browser }) => {
+  const peer = await browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "getGamepads", { configurable: true, value() {
+        document.documentElement.dataset.padDenied = "true";
+        throw new DOMException("Controller blocked", "SecurityError");
+      } });
+    });
+    await page.goto("/games/cryptball/?sport=snowball");
+    await page.getByRole("button", { name: "Single player", exact: true }).click();
+    await page.getByRole("button", { name: "Begin", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-pad-denied", "true", { timeout: 15000 });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Title", exact: true }).click();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "getGamepads", { value() {
+        document.documentElement.dataset.padRecovered = "true";
+        return [];
+      } });
+    });
+    await chooseOnline(page, "Find a match", "Maple");
+    await peer.goto("/games/cryptball/?sport=snowball");
+    await chooseOnline(peer, "Find a match", "Cedar");
+    await expect(page.locator(".lobby-roster")).toContainText("Cedar");
+    await page.getByRole("button", { name: "Start match", exact: true }).click();
+    await enterOnlineCourt(page, "snowball", "Snowball Fight");
+    await expect(page.locator("html")).toHaveAttribute("data-pad-recovered", "true");
+  } finally {
+    await peer.close();
+  }
+});

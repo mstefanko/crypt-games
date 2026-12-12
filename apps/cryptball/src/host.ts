@@ -1892,6 +1892,7 @@ export async function mountCryptball() {
       await prewarmOnlineSport(lobby.sportId);
       if (generation !== onlineJoinGeneration || disposed || online !== current ||
           current.lobby?.epoch !== lobby.epoch || current.lobby.phase !== "playing" || screen !== "online-starting") return;
+      pad.reset();
       observation = online.observe();
       screen = "play";
       announcePauseShortcut();
@@ -2089,6 +2090,7 @@ export async function mountCryptball() {
     catch (error) { if (!disposed && screen === "starting") { screen = "load-error"; menu("Artwork could not load", String(error), [["Try again", () => start(mode)], ["Title", title]]); } return; }
     if (disposed || screen !== "starting") return;
     await audio.engine.unlock();
+    if (disposed || screen !== "starting") return;
     await audio.engine.resume();
     if (disposed || screen !== "starting") return;
     // Let first-use audio and GPU compilation settle before starting the clock.

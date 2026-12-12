@@ -169,10 +169,11 @@ export class BrowserLifecycle {
         this.stopClock();
         try {
           this.options.cancelInput("frame-error");
-        } finally {
-          if (this.options.onFrameError) this.options.onFrameError(error);
-          else throw error;
+        } catch (cleanupError) {
+          console.error("Input cleanup failed after frame error", cleanupError);
         }
+        if (this.options.onFrameError) this.options.onFrameError(error);
+        else throw error;
       }
     });
   }

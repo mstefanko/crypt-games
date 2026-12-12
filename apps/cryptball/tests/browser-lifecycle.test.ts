@@ -169,7 +169,15 @@ it.each(["tick", "render"])(
     lifecycle.resume();
     lifecycle.schedule();
     callback(0);
-    callback(50);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cleanupError = new Error("input unavailable");
+    if (phase === "render") cancelInput.mockImplementationOnce(() => { throw cleanupError; });
+    try {
+      callback(50);
+      if (phase === "render") expect(log).toHaveBeenCalledWith(expect.any(String), cleanupError);
+    } finally {
+      log.mockRestore();
+    }
     const stale = callback;
     expect(lifecycle.paused).toBe(true);
     expect(lifecycle.rafOwned).toBe(0);

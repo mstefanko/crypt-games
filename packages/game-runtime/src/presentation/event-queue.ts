@@ -7,6 +7,7 @@ export interface PresentationEvent {
   payload?: Readonly<Record<string, unknown>>;
   lane?: string;
   epoch?: number;
+  /** Times must be finite so snapshots round-trip through JSON. */
   delay?: number;
   duration?: number;
   blocking?: boolean;
