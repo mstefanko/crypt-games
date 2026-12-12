@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { cpus, totalmem, platform, arch } from "node:os";
 import { test, expect } from "@playwright/test";
@@ -9,10 +10,24 @@ import {
   runSportsDeterminism,
   runSportsReplayProfile,
 } from "./determinism/sports";
+// Baseline from 729ba2a. Update only after reviewing an intentional rules
+// change. Browser-to-Node parity alone misses regressions shared by both.
+const fixtureDigests = {
+  runDeterminism: "b0743f32a05c40060d55a3c206d839437ce3524e8e43d793400973b493a0a15d",
+  runSnowballCombos: "0d30969d950630450306cae011915806a2d99d2f748f9ae71221ca8400beb770",
+  runSnowballCrossings: "31b84aa3a90cc05165ae3ac2661626ca79939f913b457fcd22ad7feca009c32d",
+  runSportsDeterminism: "2691395afc07a850f740d177b230e4945f3475c93d022b203e6df277b10dba3e",
+};
+function checkFixture(name: keyof typeof fixtureDigests, result: unknown) {
+  expect(createHash("sha256").update(JSON.stringify(result)).digest("hex"), name)
+    .toBe(fixtureDigests[name]);
+}
+
 const canonical = runDeterminism();
 test("full match checkpoint hashes agree with Node at every tick", async ({
   page,
 }, info) => {
+  checkFixture("runDeterminism", canonical);
   await page.goto("/games/cryptball/tests/determinism/");
   await page.waitForFunction(
     () => typeof (window as any).runDeterminism === "function",
@@ -88,13 +103,17 @@ test("full match checkpoint hashes agree with Node at every tick", async ({
 test("Snowball combos agree with Node through every moving throw tick", async ({ page }) => {
   await page.goto("/games/cryptball/tests/determinism/");
   const actual = await page.evaluate(() => (window as any).runSnowballCombos());
-  expect(actual).toEqual(runSnowballCombos());
+  const expected = runSnowballCombos();
+  checkFixture("runSnowballCombos", expected);
+  expect(actual).toEqual(expected);
 });
 
 test("Snowball vaults and climbs agree through midair restores", async ({ page }) => {
   await page.goto("/games/cryptball/tests/determinism/");
   const actual = await page.evaluate(() => (window as any).runSnowballCrossings());
-  expect(actual).toEqual(runSnowballCrossings());
+  const expected = runSnowballCrossings();
+  checkFixture("runSnowballCrossings", expected);
+  expect(actual).toEqual(expected);
 });
 
 test("new sports preserve complete match and takeover hashes across runtimes", async ({
@@ -102,6 +121,7 @@ test("new sports preserve complete match and takeover hashes across runtimes", a
 }, info) => {
   test.setTimeout(180000);
   const expected = runSportsDeterminism();
+  checkFixture("runSportsDeterminism", expected);
   await page.goto("/games/cryptball/tests/determinism/");
   await page.waitForFunction(
     () => typeof (window as any).runSportsDeterminism === "function",
