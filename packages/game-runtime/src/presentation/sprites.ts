@@ -4,7 +4,7 @@ export interface PresentationDepth {
   layer: number;
   depth: number;
 }
-export const PRESENTATION_LAYERS = Object.freeze({
+export const PRESENTATION_LAYERS = /* @__PURE__ */ Object.freeze({
   terrain: 0,
   props: 10,
   actors: 20,

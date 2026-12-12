@@ -37,7 +37,7 @@ export function occluderAlpha(
 }
 
 /** Shared actor/room bake projection: elevation is asin(tileHeight/tileWidth). */
-export const UNDERWORLD_PROJECTION = {
+export const UNDERWORLD_PROJECTION = /* @__PURE__ */ (() => ({
   id: "underworld-owned-v2",
   tileWidth: 50,
   tileHeight: 30,
@@ -45,7 +45,7 @@ export const UNDERWORLD_PROJECTION = {
   pixelsPerWorldUnit: 50 / Math.SQRT2,
   cameraElevationDegrees: (Math.asin(30 / 50) * 180) / Math.PI,
   orthographicScale: 4.2,
-} as const;
+}) as const)();
 export function projectWithRecipe(
   x: number,
   y: number,
