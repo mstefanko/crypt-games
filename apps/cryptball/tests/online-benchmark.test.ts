@@ -18,6 +18,15 @@ const warmups = 20;
 const samples = 100;
 const replayBudgetMs = 4;
 
+function nearestRankP95(ordered: readonly number[]): number {
+  return ordered[Math.ceil(ordered.length * 0.95) - 1]!;
+}
+
+it("selects the 95th ordered sample for a 100-sample p95", () => {
+  expect(nearestRankP95(Array.from({ length: 100 }, (_, i) => i + 1))).toBe(95);
+  expect(nearestRankP95([1, 2, 3])).toBe(3);
+});
+
 function evolvingSnowballCheckpoints(
   sport: SportId,
   seed: number,
@@ -174,7 +183,7 @@ function benchmarkEvolvingSnowball() {
         const ordered = measured
           .map((sample) => sample.ms)
           .sort((a, b) => a - b);
-        const p95Ms = ordered[Math.ceil(ordered.length * 0.95) - 1]!;
+        const p95Ms = nearestRankP95(ordered);
         results.push({
           sport,
           horizon,
@@ -267,7 +276,7 @@ it("measures simulation decode/restore/replay/event intake at bounded horizons w
         sport,
         horizon,
         samples: timings.length,
-        p95Ms: timings[Math.floor(timings.length * 0.95)]!,
+        p95Ms: nearestRankP95(timings),
         maxMs: timings.at(-1)!,
         bytes: bytes.byteLength,
       });
