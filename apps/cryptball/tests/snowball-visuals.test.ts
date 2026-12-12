@@ -3,13 +3,70 @@ import { createCryptballSession } from "../sim/session";
 import { FIXED, headingVector } from "../sim/rules";
 import { projectCourt } from "../src/projection";
 import { snowballPointerHeading } from "../src/snowball-input";
-import { footprintAim, winterContacts, WinterFakes, WinterReleases } from "../src/snowball-visuals";
+import { footprintAim, snowballComboGuide, winterContacts, WinterFakes, WinterReleases } from "../src/snowball-visuals";
 import { snowballFakePose } from "../src/animation";
 import { TICK_MS } from "../protocol";
-import { SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
+import { SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_FAKE_RESET_TICKS, SNOWBALL_JUMP_HEIGHT, SNOWBALL_THROW_TICKS } from "../sim/modes/snowball/spec";
 import { cryptballViewport, followCryptballOrigin } from "../src/viewport";
 
 for (const mode of ["snowball", "snowball-teams"] as const) describe(mode, () => {
+  it("starts the moving guide at the eventual launch position and points against travel", () => {
+    const sim = createCryptballSession({ sportId: mode, mode: "practice" });
+    const id = sim.observe().controlledId;
+    sim.setParticipants(sim.observe().players.map(p => ({ id: p.id, playerId: p.id, team: p.team })));
+    while (sim.getPhase() === "ready") sim.stepParticipants();
+    const saved = sim.capture();
+    const p = saved.state.players.find(p => p.id === id)!;
+    Object.assign(p, { x: -183 * FIXED, y: -66 * FIXED });
+    sim.restore(saved);
+    const step = (command = {}) => sim.stepParticipants({ [id]: command });
+    step({ skid: true, moveX: 1, aim: 128 });
+    const current = sim.observe().players.find(p => p.id === id)!;
+    const guide = snowballComboGuide(current, mode === "snowball-teams")!;
+    expect(guide.start.x).toBeGreaterThan(current.x);
+    expect(guide.points.at(-1)!.x).toBeLessThan(guide.start.x);
+    expect(guide.blocked).toBe(false);
+    step({ strikePressed: true, strikeReleased: true });
+    for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) step();
+    const launch = sim.drainEvents().find(e => e.playerId === id && ["snowball-throw", "dodge-throw"].includes(e.type))!;
+    expect(guide.start).toEqual({ x: launch.launchX ?? launch.x, y: launch.launchY ?? launch.y });
+    const view = sim.observe();
+    const releases = new WinterReleases();
+    expect(releases.sample(view, []).get(id)).toMatchObject({ tick: launch.tick, z: launch.z, heading: 128 });
+    view.tick++;
+    expect(releases.sample(view, [launch]).get(id)).toMatchObject({ presentationTick: view.tick - 1 });
+  });
+
+  it("clips the guide to static cover and the fence while showing the cap and jump window", () => {
+    const p = createCryptballSession({ sportId: mode }).observe().players[0];
+    const teams = mode === "snowball-teams";
+    Object.assign(p, { x: -168 * FIXED, y: 39 * FIXED, snowMove: "slide", slideTicks: 20,
+      slideHeading: 0, heading: 0, charging: true, chargeTicks: 30, rx: 0, ry: 0 });
+    const low = snowballComboGuide(p, teams)!;
+    expect(low).toMatchObject({ charge: SNOWBALL_COMBO_CAP, blocked: true, apex: false });
+    expect(low.start.x).toBeGreaterThan(p.x);
+    expect(low.start.x).toBeLessThan(-158 * FIXED);
+    expect(low.points.at(-1)!.x).toBeLessThan(-150 * FIXED);
+    Object.assign(p, { x: -159 * FIXED, snowMove: "hop", slideTicks: 21 });
+    const apex = snowballComboGuide(p, teams)!;
+    expect(apex).toMatchObject({ apex: true, blocked: false });
+    expect(apex.points[0].z).toBe(SNOWBALL_APEX_HEIGHT);
+    for (const [remaining, isApex] of [[22, false], [21, true], [16, true], [15, false]] as const) {
+      const sample = snowballComboGuide({ ...p, slideTicks: remaining }, teams)!;
+      expect(sample.apex).toBe(isApex);
+      expect(sample.points[0].z).toBe(isApex ? SNOWBALL_APEX_HEIGHT : SNOWBALL_JUMP_HEIGHT);
+    }
+    Object.assign(p, { x: 230 * FIXED, y: 60 * FIXED, snowMove: "jump", slideTicks: 7 });
+    const fence = snowballComboGuide(p, teams)!;
+    expect(fence.start.x).toBe(233 * FIXED);
+    expect(fence.blocked).toBe(true);
+    expect(fence.points.at(-1)!.x).toBe((teams ? 237 : 240) * FIXED);
+    expect(fence.window).toBeCloseTo(1 / 17);
+    expect(snowballComboGuide({ ...p, slideTicks: 23 }, teams)?.window).toBe(1);
+    expect(snowballComboGuide({ ...p, snowMove: undefined, slideTicks: 17 }, teams)?.window).toBe(1);
+    expect(snowballComboGuide({ ...p, slideTicks: 6 }, teams)).toBeUndefined();
+  });
+
   it("aims through the same footprint from the torso and boots in both cameras", () => {
     const player = { x: -65 * FIXED, y: 12 * FIXED };
     for (const follow of [true, false]) {

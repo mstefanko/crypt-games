@@ -592,16 +592,20 @@ describe("4v4 Snowball authority", () => {
     expect(session.observe().players[4]).toMatchObject({ immunityTicks: SNOWBALL_IMMUNITY_TICKS, charging: false });
   });
 
-  it("cancels windup on dive and retains the ball", () => {
+  it("completes a committed standing windup when a dive is pressed", () => {
     const session = fixture();
     const id = "player-0";
     session.stepParticipants({ [id]: { aim: 128, strikePressed: true, strikeHeld: true } });
     session.stepParticipants({ [id]: { strikeReleased: true } });
     expect(session.observe().dodge!.athletes[id].pendingThrow).not.toBeNull();
     session.stepParticipants({ [id]: { slide: true, aim: 0 } });
-    expect(session.observe().players[0]).toMatchObject({ slideHeading: 0, charging: false });
-    expect(session.observe().dodge!.athletes[id].pendingThrow).toBeNull();
-    expect(heldBy(session)).toContain(id);
+    expect(session.observe().players[0]).toMatchObject({ slideTicks: 0, charging: false });
+    expect(session.observe().dodge!.athletes[id].pendingThrow).toMatchObject({
+      heading: 128, height: SNOWBALL_STANDING_HEIGHT,
+    });
+    advance(session, DODGE.throwTell - 1);
+    expect(heldBy(session)).not.toContain(id);
+    expect(session.drainEvents().filter(e => e.type === "dodge-throw" && e.playerId === id)).toHaveLength(1);
   });
 
   it.each([

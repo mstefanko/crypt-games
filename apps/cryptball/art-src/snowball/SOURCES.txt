@@ -23,3 +23,5 @@ The eight motion sheets use the corresponding Snowball athletes as OpenAI ImageG
 The transparent powder-fx.png sheet was generated for Crypt Games with OpenAI ImageGen. The four rows are burst, directional spray, wood and snow chips, and steam. The importer removes faint alpha fringe and packs four centered frames per effect, with a common scale and logical size for each row.
 
 The low woodshed and its turquoise-wrapped ladder were generated for Snowball with OpenAI ImageGen. extract-snowball-yard.py trims yard-shed-source.png and samples the transparent sprite at 34×32. import-snowball.py places the shed on the final atlas shelf with its own ground anchors and occlusion rectangles.
+
+The eight transparent *-combos.png sheets were generated for Crypt Games with OpenAI ImageGen using the matching dive sheets and the Captain motion sheet as references. Each has five facings of a feet-first slide, sliding release, diving release, jump coil and jumping release. scripts/game-assets/import-snowball.py extracts each silhouette, mirrors three facings and applies the winter uniforms and hand anchors.

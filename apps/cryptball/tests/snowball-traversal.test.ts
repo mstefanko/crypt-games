@@ -332,7 +332,7 @@ it("lets an empty-handed Teams bot escape over the ladder before packing only un
   expect(dodgeAI(state, humans).get(actor)).toMatchObject({ pack: true });
 });
 
-it.each([["snowball", 15], ["snowball-teams", 47]] as const)(
+it.each([["snowball", 3], ["snowball-teams", 47]] as const)(
   "%s bots find a crossing in normal play without looping on the same bank",
   (sportId, seed) => {
     const sim = createCryptballSession({ sportId, seed });

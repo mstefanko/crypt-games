@@ -1,6 +1,8 @@
-import { SNOWBALL_CHARGE_TICKS } from "../sim/modes/snowball/spec";
+import { snowballComboHeight, snowballComboOpen } from "../sim/modes/snowball/movement";
+import { SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_COMBO_CAP } from "../sim/modes/snowball/spec";
 import type { Graphics } from "@onepage/game-runtime/pixi";
-import type { Observation } from "./contract";
+import type { Observation, Player } from "./contract";
+import { snowballComboHand, snowballInputState } from "./snowball-input";
 import { inSnowballSnapBand, snowballChargeOnRelease, SNAP_CHARGE_FIRST, SNAP_CHARGE_LAST } from "./snowball-visuals";
 import type { ViewportPoint, ViewportRect } from "./viewport";
 
@@ -12,6 +14,27 @@ const BADGE_HEIGHT = 23;
 const BADGE_LIFTS = [0, 10, 20];
 const BRACKET_SIDES = [-1, 1];
 const BRACKET_WIDTHS = [5, 2];
+
+export function snowballTravelAction(player: Pick<Player, "snowMove">) {
+  return player.snowMove === "slide" ? "slide" : player.snowMove ? "jump" : "dodge";
+}
+
+export function snowballTravelHint(raw: Observation, confirmed: Observation, tap: string, rearm: boolean) {
+  const input = snowballInputState(raw);
+  const { player } = input;
+  if (!player || !player.slideTicks || player.traverse) return;
+  const action = snowballTravelAction(player);
+  const label = action === "dodge" ? "DIVE" : action.toUpperCase();
+  if (input.committed) return `${label} · THROWING`;
+  if (!input.held) return label;
+  if (!snowballComboOpen(player)) return `${label} · WINDOW CLOSED`;
+  if (!snowballComboHand(raw, confirmed, input)) return label;
+  if (rearm) return `${label} · LET GO`;
+  const prompt = input.charging ? "RELEASE" : tap;
+  if (snowballComboHeight(player) === SNOWBALL_APEX_HEIGHT) return `APEX · ${prompt} NOW`;
+  const capped = input.charging && snowballChargeOnRelease(player.chargeTicks) >= SNOWBALL_COMBO_CAP;
+  return `${label} · ${prompt}${capped ? " · MAX" : ""}`;
+}
 
 export function winterLocalId(s: Observation, show: boolean) {
   if (!show || !s.players.some(p => p.id === s.controlledId)) return;

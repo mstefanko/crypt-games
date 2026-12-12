@@ -60,10 +60,9 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   const snow = s.snowball!;
   const a = snow.athletes[p.id];
   const rank = snow.tieOrder.indexOf(p.id);
-  if (snowballDodgePhase(p) || p.staggerTicks > 1) return {};
+  if (a.phase === "throw" || snowballDodgePhase(p) || p.staggerTicks > 1) return {};
   const dodge = evadeShot(s, p, rank);
   if (dodge) return dodge;
-  if (a.phase === "throw") return {};
   let target = s.players.find((q) => q.id === a.targetId && snow.athletes[q.id].health);
   if (!target || s.tick >= a.retargetTick || snow.athletes[target.id].invulnerableUntil > s.tick) {
     const candidates = s.players.filter((q) => q !== p && snow.athletes[q.id].health);

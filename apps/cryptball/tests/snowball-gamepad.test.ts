@@ -99,3 +99,28 @@ it("maps Y to a one-shot practice fake trigger", () => {
   expect(pad.sample()).toMatchObject({ fake: true, strikePressed: false, slide: false });
   expect(pad.sample()?.fake).toBe(false);
 });
+
+it("maps LT to Slide with hysteresis and rearms both LT and B from neutral", () => {
+  const buttons = Array.from({ length: 8 }, () => ({ pressed: false, value: 0 }));
+  vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, mapping: "standard", index: 0, axes: [], buttons }] });
+  const pad = new SnowballGamepad();
+  buttons[6].value = 0.5;
+  expect(pad.sample()?.skid).toBe(false);
+  buttons[6].value = 0.7;
+  buttons[1].pressed = true;
+  expect(pad.sample()).toMatchObject({ skid: false, jump: false });
+  buttons[1].pressed = false;
+  buttons[6].value = 0.39;
+  pad.sample();
+  buttons[6].value = 0.56;
+  buttons[1].pressed = true;
+  expect(pad.sample()).toMatchObject({ skid: true, jump: true, strikePressed: false });
+  buttons[6].value = 0.42;
+  expect(pad.sample()).toMatchObject({ skid: false, jump: false });
+  buttons[6].value = 0.56;
+  expect(pad.sample()?.skid).toBe(false);
+  buttons[6].value = 0.39;
+  pad.sample();
+  buttons[6].value = 0.56;
+  expect(pad.sample()?.skid).toBe(true);
+});

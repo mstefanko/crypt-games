@@ -77,6 +77,8 @@ export class CourtTouchControls {
   private move: Point = { x: 0, y: 0 };
   private aim?: Point;
 
+  get movementVector(): Readonly<Point> { return this.move; }
+
   down(
     id: number,
     x: number,

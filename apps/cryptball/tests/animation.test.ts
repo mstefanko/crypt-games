@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { athleteAnimation, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "../src/animation";
+import { athleteAnimation, athleteHeading, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "../src/animation";
 import { createCryptballSession } from "../sim/session";
 import { snowballLaunch } from "../sim/modes/snowball/flight";
-import { SNOWBALL_DUCK_HEIGHT, SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
+import { SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_JUMP_HEIGHT, SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
+import { snowballMoveDuration, snowballMoveRecovery } from "../sim/modes/snowball/movement";
 import { RULES } from "../sim/rules";
 describe("athlete presentation clips", () => {
   it("selects dedicated pass, power and slide poses without changing authority", () => {
@@ -89,6 +90,55 @@ describe.each(["snowball", "snowball-teams"] as const)("%s animation", sportId =
     }
     p.vx = 0;
     expect(athleteAnimation(p, s).clip).toBe("carry");
+  });
+
+  it.each([
+    { kind: undefined, windup: "dive-extend", release: "dive-release", height: SNOWBALL_DUCK_HEIGHT },
+    { kind: "slide", windup: "slide-glide", release: "slide-release", height: SNOWBALL_DUCK_HEIGHT },
+    { kind: "jump", windup: "jump-coil", release: "jump-release", height: SNOWBALL_JUMP_HEIGHT },
+    { kind: "hop", windup: "jump-coil", release: "jump-release", height: SNOWBALL_JUMP_HEIGHT },
+  ] as const)("stays in the $kind pose through tell, aimed release and recovery", ({ kind, windup, release, height }) => {
+    const { s, p, ffa, teams, setHeld } = fixture();
+    p.snowMove = kind;
+    const duration = snowballMoveDuration(p);
+    p.slideReady = s.tick + SNOWBALL_DIVE_REUSE_TICKS;
+    p.slideHeading = 0;
+    p.heading = 128;
+    setHeld(true);
+    const launch = s.tick + duration - 1;
+    s.tick = launch - 6;
+    p.slideTicks = 6;
+    if (ffa) Object.assign(ffa, { phase: "throw", actionEnd: launch, heading: 128, releaseHeight: height });
+    if (teams) teams.pendingThrow = { releaseTick: launch, heading: 128, charge: 14, height };
+    expect(athleteAnimation(p, s).clip).toBe(windup);
+    expect(athleteHeading(p, s)).toBe(128);
+    expect(p.slideHeading).toBe(0);
+    if (height === SNOWBALL_JUMP_HEIGHT) {
+      const normal = athleteAnimation(p, s).lift!;
+      const reduced = athleteAnimation(p, s, undefined, true).lift!;
+      expect(normal).toBeGreaterThan(reduced);
+      expect(reduced).toBeGreaterThan(0);
+    }
+
+    const receipt = { type: ffa ? "snowball-throw" : "dodge-throw", tick: launch, heading: 128, z: height };
+    s.tick = launch;
+    p.slideTicks = 0;
+    p.slideRecovery = snowballMoveRecovery(p);
+    if (teams) teams.pendingThrow = null;
+    setHeld(false);
+    expect(athleteAnimation(p, s, receipt).clip).toBe(release);
+    expect(athleteHeading(p, s, receipt)).toBe(128);
+    s.tick += 3;
+    p.slideRecovery -= 3;
+    expect(athleteAnimation(p, s, receipt).clip).not.toBe(release);
+    expect(athleteHeading(p, s, receipt)).toBe(0);
+    p.staggerTicks = 1;
+    expect(athleteAnimation(p, s, receipt).clip).toBe("hit-recoil");
+
+    s.tick += p.slideRecovery;
+    p.slideRecovery = p.staggerTicks = 0;
+    delete p.snowMove;
+    expect(athleteAnimation(p, s, { ...receipt, presentationTick: s.tick }).clip).toBe("idle");
   });
 
   it("holds a coil or duck until release and starts the receipt at its presentation tick", () => {

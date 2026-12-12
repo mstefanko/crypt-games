@@ -89,6 +89,8 @@ export interface CommandFrame {
   switchTarget?: string;
   cancel?: boolean;
   slide?: boolean;
+  skid?: boolean;
+  jump?: boolean;
   duckHeld?: boolean;
   guard?: boolean; // Legacy input alias.
   check?: boolean;
@@ -101,6 +103,7 @@ export interface Swing extends ActionInstance {
 }
 export interface Player {
   traverse?: { id: "yard-mound" | "yard-crib" | "yard-shed"; startY: number };
+  snowMove?: "slide" | "jump" | "hop";
   motionOrigin?: CommandOrigin;
   chargeOrigin?: CommandOrigin;
   id: string;
@@ -237,7 +240,7 @@ export interface Controller extends Participant {
   switchReady: number;
   revision: number;
 }
-export const CHECKPOINT_VERSION = 26;
+export const CHECKPOINT_VERSION = 27;
 export interface Checkpoint {
   version: typeof CHECKPOINT_VERSION;
   state: State;

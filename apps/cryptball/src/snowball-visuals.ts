@@ -1,17 +1,81 @@
 import type { CryptballEvent, Observation, Player } from "./contract";
 import { cosmeticOriginKey } from "./online/cosmetics";
 import { TICK_MS } from "../protocol";
-import { aimHeading, FIXED, RULES } from "../sim/rules";
+import { aimHeading, FIXED, headingVector, RULES } from "../sim/rules";
 import {
   SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
   SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH,
-  SNOWBALL_FAKE_RESET_TICKS, snowballDodgePhase,
+  SNOWBALL_FAKE_RESET_TICKS, SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_THROW_TICKS,
+  snowballDodgePhase, snowballFlightTicks,
 } from "../sim/modes/snowball/spec";
-import { snowballChargeFromSpeed, snowballLaunch } from "../sim/modes/snowball/flight";
+import {
+  snowballBoundaryTime, snowballChargeFromSpeed, snowballContactHeight, snowballHeightAt,
+  snowballLaunch, snowballPointAt, snowballStepCover,
+} from "../sim/modes/snowball/flight";
+import { coverContact, movePastCover } from "../sim/modes/snowball/geometry";
+import { snowballComboHeight, snowballComboOpen, snowballMoveDuration, snowballMoveSpeed } from "../sim/modes/snowball/movement";
 import { snowballSplatMaterial } from "./snowball-audio-events";
 
 type Point = { x: number; y: number };
 export type SnowballBody = Point & { height: number; eligible: boolean; groundY?: number };
+
+/** Project a release on the next input tick. The launch uses the post-movement
+ * position six ticks after that input, including the final travel step. */
+export function snowballComboGuide(p: Player, teams: boolean) {
+  if (!snowballComboOpen(p)) return;
+  const clamp = (value: number, limit: number) => Math.min(limit, Math.max(-limit, value));
+  const steps = teams ? 4 : 1;
+  const divisor = steps * RULES.hz;
+  const xMax = SNOW_HALF_LENGTH * FIXED - SNOW_BODY_RADIUS;
+  const yMax = SNOW_HALF_WIDTH * FIXED - SNOW_BODY_RADIUS;
+  const direction = headingVector(p.slideHeading);
+  let start = { x: Math.round(p.x), y: Math.round(p.y) };
+  let { rx, ry } = p;
+  for (let tick = 0; tick <= SNOWBALL_THROW_TICKS; tick++) {
+    const speed = snowballMoveSpeed({ ...p, slideTicks: p.slideTicks - tick });
+    const vx = Math.round(direction.x * speed / 65536);
+    const vy = Math.round(direction.y * speed / 65536);
+    for (let step = 0; step < steps; step++) {
+      const dx = Math.trunc((rx + vx) / divisor);
+      const dy = Math.trunc((ry + vy) / divisor);
+      rx += vx - dx * divisor;
+      ry += vy - dy * divisor;
+      const next = teams ? movePastCover(start, {
+        x: clamp(start.x + dx, xMax) - start.x, y: clamp(start.y + dy, yMax) - start.y,
+      }) : movePastCover(start, { x: dx, y: dy });
+      start = { x: clamp(next.x, xMax), y: clamp(next.y, yMax) };
+    }
+  }
+
+  const z = snowballComboHeight(p);
+  const charge = p.charging ? Math.min(SNOWBALL_COMBO_CAP, p.chargeTicks + 1) : 0;
+  const { muzzle, velocity } = snowballLaunch(p.heading, charge, teams ? 1 : RULES.hz);
+  const inset = teams ? SNOW_SHOT_RADIUS : 0;
+  const duration = snowballFlightTicks(z, charge);
+  const points = [{ ...start, z }];
+  const launchStop = Math.min(coverContact(start, muzzle, z)?.time ?? Infinity,
+    snowballBoundaryTime(start, muzzle, inset));
+  let blocked = launchStop !== Infinity;
+  let from = snowballPointAt(start, muzzle, blocked ? launchStop : 65536);
+  points.push({ ...from, z });
+  for (let step = 1; step <= 8 * steps && !blocked; step++) {
+    const end = {
+      x: start.x + muzzle.x + Math.trunc(velocity.x * step / (teams ? divisor : 1)),
+      y: start.y + muzzle.y + Math.trunc(velocity.y * step / (teams ? divisor : 1)),
+    };
+    const before = snowballHeightAt(z, duration, (step - 1) / steps);
+    const after = snowballHeightAt(z, duration, step / steps);
+    const motion = { x: end.x - from.x, y: end.y - from.y };
+    const stop = Math.min(snowballStepCover(from, from, end, before, after, false)?.time ?? Infinity,
+      snowballBoundaryTime(from, motion, inset));
+    blocked = stop !== Infinity;
+    points.push(blocked ? { ...snowballPointAt(from, motion, stop),
+      z: snowballContactHeight(from, from, end, before, after, stop, false) } : { ...end, z: after });
+    from = end;
+  }
+  return { start, points, blocked, apex: z === SNOWBALL_APEX_HEIGHT, charge,
+    window: (p.slideTicks - SNOWBALL_THROW_TICKS) / (snowballMoveDuration(p) - SNOWBALL_THROW_TICKS - 1) };
+}
 
 export const SNOWBALL_FAKE_MAX_AGE = SNOWBALL_FAKE_RESET_TICKS * TICK_MS;
 
@@ -190,7 +254,7 @@ export class WinterReleases {
       if (old?.throwId === mode.throwId && old.ballId === id) continue;
       launch({ type: "dodge-throw", playerId: mode.passerId, tick: mode.releaseTick,
         throwId: mode.throwId, ballId: id, heading: aimHeading(physical.vx, physical.vy),
-        charge: snowballChargeFromSpeed(physical.vx, physical.vy, 1), low: physical.z === SNOWBALL_DUCK_HEIGHT });
+        charge: snowballChargeFromSpeed(physical.vx, physical.vy, 1), z: physical.z, low: physical.z === SNOWBALL_DUCK_HEIGHT });
     }
     return this.latest;
   }
@@ -252,7 +316,7 @@ export class WinterSnaps {
       const id = teams ? e.throwId : e.sequence;
       const ballKey = teams ? e.ballId : e.playerId;
       if (typeof ballKey !== "string" || typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
-      if (teams ? e.type !== "dodge-throw" || e.low !== false
+      if (teams ? e.type !== "dodge-throw" || e.low !== false || e.z !== undefined && e.z !== SNOWBALL_STANDING_HEIGHT
         : e.type !== "snowball-throw" || e.ownerId !== e.playerId || e.low === true || e.z !== SNOWBALL_STANDING_HEIGHT) continue;
 
       const vx = typeof e.vx === "number" && Number.isFinite(e.vx) ? e.vx : undefined;

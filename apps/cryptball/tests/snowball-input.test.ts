@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createCryptballSession } from "../sim/session";
 import type { CommandFrame } from "../src/contract";
 import { SNOWBALL_FAKE_RESET_TICKS, SNOW_COVER } from "../sim/modes/snowball/spec";
+import type { SnowballMoveEdge } from "../src/snowball-input";
 import { projectCourt, aimHeading } from "../src/projection";
 import { snowballInputState, snowballPointerHeading, SnowballInput, snowballTraversalAction, snowballTraversalCue } from "../src/snowball-input";
 import { CourtTouchControls } from "../src/touch-controls";
@@ -13,6 +14,145 @@ const makeCourt = (sportId: typeof sports[number]) => {
   for (let i = 0; !snowballInputState(session.observe()).live && i < 240; i++) session.step({});
   return session;
 };
+
+describe.each(sports)("%s moving throws", sportId => {
+  const canThrowWith = (edge: SnowballMoveEdge) => ({ [edge]: true, moveX: 1 });
+
+  it.each(["slide", "skid", "jump"] as const)("accepts a fresh tap with mouse-up aim on %s takeoff", edge => {
+    const session = makeCourt(sportId);
+    const ready = session.observe();
+    const input = new SnowballInput();
+    input.pointer({ x: 2, y: 0 });
+    input.setPrimary("pointer", true);
+    input.setPrimary("pointer", false, { x: 128, y: 0 });
+    const command = input.command({ ...canThrowWith(edge), aim: input.aim(p => p.x, 0), duckHeld: true,
+      pack: true }, ready, ready, true, false);
+    expect(command).toMatchObject({ [edge]: true, aim: 128, strikePressed: true, strikeReleased: true,
+      strikeHeld: false, duckHeld: false, pack: false });
+    session.step(command);
+    const takeoff = snowballInputState(session.observe());
+    expect(takeoff.committed).toBe(true);
+    expect(takeoff.player).toMatchObject({ slideHeading: 0, heading: 128 });
+  });
+
+  it("prioritizes Dive, then Slide, then Jump and drops a move during committed windup", () => {
+    const session = makeCourt(sportId);
+    const ready = session.observe();
+    const input = new SnowballInput();
+    const all = { moveX: 1, slide: true, skid: true, jump: true };
+    const dive = input.command(all, ready, ready, true, false);
+    expect(dive).toMatchObject({ slide: true });
+    expect(dive.skid).toBeUndefined();
+    expect(dive.jump).toBeUndefined();
+    const slide = input.command({ ...all, slide: false }, ready, ready, true, false);
+    expect(slide).toMatchObject({ skid: true });
+    expect(slide.jump).toBeUndefined();
+    session.step({ strikePressed: true, strikeReleased: true });
+    const committed = session.observe();
+    const blocked = input.command(all, committed, ready, true, false);
+    expect(blocked.slide || blocked.skid || blocked.jump).toBeFalsy();
+  });
+
+  it.each([true, false])("carries a charge into Slide and honors the last release tick (in time: %s)", inTime => {
+    const session = makeCourt(sportId);
+    const authority = session.observe();
+    const input = new SnowballInput();
+    const step = (frame: CommandFrame = {}) => {
+      const raw = session.observe();
+      const command = input.command(frame, raw, raw, true, false, authority);
+      session.step(command);
+      return command;
+    };
+    input.setPrimary("key", true);
+    step();
+    expect(step(canThrowWith("skid"))).toMatchObject({ strikeHeld: true, strikePressed: false });
+    const remaining = () => snowballInputState(session.observe()).player!.slideTicks;
+    while (remaining() > (inTime ? 7 : 6)) step();
+    input.setPrimary("key", false);
+    const release = step({ aim: 128 });
+    expect(!!release.strikeReleased).toBe(inTime);
+    expect(snowballInputState(session.observe()).committed).toBe(inTime);
+  });
+
+  it("disarms a late hold through recovery and accepts a fresh tap afterward", () => {
+    const session = makeCourt(sportId);
+    const input = new SnowballInput();
+    const step = (frame: CommandFrame = {}) => {
+      const state = session.observe();
+      const command = input.command(frame, state, state, true, false);
+      session.step(command);
+      return command;
+    };
+    step(canThrowWith("jump"));
+    input.setPrimary("pad", true);
+    expect(step().strikePressed).toBe(true);
+    while (snowballInputState(session.observe()).interrupted) step();
+    expect(input.primaryRearmPending).toBe(true);
+    expect(step().strikeHeld).toBe(false);
+    input.setPrimary("pad", false);
+    expect(step().strikeReleased).toBe(false);
+    expect(snowballInputState(session.observe())).toMatchObject({ held: true, committed: false });
+    input.setPrimary("pad", true);
+    input.setPrimary("pad", false);
+    expect(step()).toMatchObject({ strikePressed: true, strikeReleased: true });
+  });
+
+  it("requires confirmed possession and drops pack, fake and duck during travel", () => {
+    const session = makeCourt(sportId);
+    const authority = session.observe();
+    session.step(canThrowWith("skid"));
+    const raw = session.observe();
+    const input = new SnowballInput();
+    const unconfirmed = structuredClone(authority);
+    if (unconfirmed.snowball) unconfirmed.snowball.athletes[raw.controlledId].phase = "empty";
+    else unconfirmed.dodge!.balls.find(ball => ball.mode.holderId === raw.controlledId)!.mode.holderId = null;
+    input.setPrimary("pad", true);
+    input.setPrimary("pad", false);
+    const frame = { pack: true, fake: true, duckHeld: true, jump: true };
+    const command = input.command(frame, raw, raw, true, false, unconfirmed);
+    expect(command).toMatchObject({ pack: false, fake: false, duckHeld: false });
+    expect(command.jump || command.strikePressed || command.strikeReleased).toBeFalsy();
+    input.setPrimary("pad", true);
+    input.setPrimary("pad", false);
+    expect(input.command({}, raw, authority, true, false)).toMatchObject({ strikePressed: true, strikeReleased: true });
+  });
+
+  it("disarms a mobile hold when a correction removes travel", () => {
+    const session = makeCourt(sportId);
+    const standing = session.observe();
+    session.step(canThrowWith("skid"));
+    const travelling = session.observe();
+    const input = new SnowballInput();
+    input.setPrimary("pad", true);
+    expect(input.command({}, travelling, standing, true, false).strikePressed).toBe(true);
+    input.setPrimary("pad", false);
+    const corrected = input.command({}, standing, standing, true, false);
+    expect(corrected.strikeReleased).toBe(false);
+  });
+
+  it("allows evasive travel during fake recovery without bypassing the throw lock", () => {
+    const session = makeCourt(sportId);
+    const input = new SnowballInput();
+    const step = (frame: CommandFrame = {}) => {
+      const state = session.observe();
+      const command = input.command(frame, state, state, true, false);
+      session.step(command);
+      return command;
+    };
+    input.setPrimary("key", true);
+    step();
+    const charging = session.observe();
+    input.requestFake(charging, charging, true, false);
+    expect(step().fake).toBe(true);
+    input.setPrimary("key", false);
+    input.setPrimary("pad", true);
+    input.setPrimary("pad", false);
+    const takeoff = step(canThrowWith("slide"));
+    expect(takeoff.slide).toBe(true);
+    expect(takeoff.strikePressed || takeoff.strikeReleased).toBeFalsy();
+    expect(snowballInputState(session.observe())).toMatchObject({ committed: false, charging: false });
+  });
+});
 
 it.each(sports)("%s previews either face using the quantized movement and respects action state", sportId => {
   const state = makeCourt(sportId).observe();

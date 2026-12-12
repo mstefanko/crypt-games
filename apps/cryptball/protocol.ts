@@ -14,8 +14,8 @@ import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster 
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v32 synchronizes Snowball crossings, including mid-route restores.
-export const PROTOCOL = 32;
+// v33 adds Snowball slide and jump inputs and moving throw checkpoints.
+export const PROTOCOL = 33;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -489,6 +489,8 @@ const FLAGS = [
   "switch",
   "cancel",
   "slide",
+  "skid",
+  "jump",
   "check",
   "duckHeld",
 ] as const;
@@ -518,6 +520,8 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
     (c.duckHeld !== undefined && !isSnowballSport(sportId)) ||
     (c.pack !== undefined && !isSnowballSport(sportId)) ||
     (c.fake !== undefined && !isSnowballSport(sportId)) ||
+    ((c.skid !== undefined || c.jump !== undefined) && !isSnowballSport(sportId)) ||
+    (isSnowballSport(sportId) && [c.slide, c.skid, c.jump].filter(Boolean).length > 1) ||
     (c.fake && FLAGS.some(flag => flag !== "fake" && c[flag])) ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )

@@ -95,8 +95,11 @@ export function snowballLocalStatus(state: Observation, recovering = false) {
 function snowballPossessionStatus(s: Observation, recovering: boolean, controls: SnowballControls, guide: SnowballGuide) {
   const action = snowballInputState(s);
   if (!action.live || !action.player) return "";
-  if (action.player.slideTicks)
-    return action.player.traverse ? `${snowballTraversalAction(action.player.traverse.id).toUpperCase()}ING` : "DIVING";
+  if (action.player.slideTicks) {
+    const { traverse, snowMove } = action.player;
+    if (traverse) return `${snowballTraversalAction(traverse.id).toUpperCase()}ING`;
+    return snowMove === "slide" ? "SLIDING" : snowMove ? "JUMPING" : "DIVING";
+  }
   if (action.interrupted || recovering || action.player.actionReady > s.tick) return "RECOVERING";
   if (action.packing) {
     const until = s.snowball?.athletes[s.controlledId].actionEnd ?? s.dodge!.athletes[s.controlledId].packUntil!;

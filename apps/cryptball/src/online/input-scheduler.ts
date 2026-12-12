@@ -15,6 +15,8 @@ const EDGE_KEYS = [
   "switch",
   "cancel",
   "check",
+  "skid",
+  "jump",
 ] as const;
 const hasOtherEdge = (command: CommandFrame) => !!command.slide || EDGE_KEYS.some(key => command[key]);
 const isOnlyFake = (command: CommandFrame) => !!command.fake && !hasOtherEdge(command);

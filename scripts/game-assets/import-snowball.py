@@ -27,6 +27,7 @@ wardrobe_assets = []
 additional_uniforms = []
 dive_assets = []
 motion_assets = []
+combo_assets = []
 effect_assets = []
 clips = {}
 anchors = {}
@@ -173,6 +174,32 @@ wardrobe_sockets = {
 }
 legacy_skins = ("keeper", "groundskeeper", "knight")
 dive_clips = ("dive-launch", "dive-extend", "dive-land", "dive-kneel")
+combo_clips = ("slide-glide", "slide-release", "dive-release", "jump-coil", "jump-release")
+combo_material_ranges = {
+    **motion_material_ranges,
+    "captain": (.21, .49, .075, .10, .42),
+    "knight": (.45, .60, .32, .20, .58),
+}
+# E, SE, S, NE, N. The ball stays on the drawn-back mitten through the tell.
+combo_sockets = (
+    ((.17, .39), (.16, .39), (.16, .42), (.79, .42), (.84, .42)),
+    ((.94, .53), (.90, .56), (.63, .56), (.91, .40), (.72, .35)),
+    ((.94, .45), (.92, .63), (.72, .71), (.90, .34), (.77, .30)),
+    ((.17, .24), (.17, .24), (.14, .27), (.82, .25), (.85, .26)),
+    ((.94, .39), (.92, .43), (.75, .46), (.90, .31), (.79, .35)),
+)
+# Some rear views wind up with the other arm. Register the ball to the
+# raised glove in the drawing, independently of the direction of travel.
+rear_gloves = {
+    "keeper": ((.16, .29), (.23, .30), (.19, .18), (.86, .12)),
+    "groundskeeper": ((.18, .36), (.19, .38), (.85, .24), (.83, .23)),
+    "knight": ((.16, .36), (.19, .36), (.14, .22), (.16, .23)),
+    "cowboy": ((.25, .42), (.81, .40), (.84, .23), (.86, .22)),
+    "pilot": ((.13, .40), (.13, .40), (.85, .22), (.85, .23)),
+    "gentleman": ((.22, .47), (.84, .45), (.85, .28), (.84, .29)),
+    "witch": ((.79, .39), (.85, .41), (.87, .31), (.85, .32)),
+    "captain": ((.84, .49), (.83, .48), (.86, .31), (.85, .33)),
+}
 # Positions of the mitten drawn in against the torso, in trimmed coordinates.
 # The facing columns are E, SE, S, NE and N.
 dive_sockets = (
@@ -184,11 +211,13 @@ dive_sockets = (
 for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
     dives = sheet_cells(f"{skin}-dive.png", 5, len(dive_clips))
     motion = sheet_cells(f"{skin}-motion.png", 5, len(motion_heights))
+    combos = sheet_cells(f"{skin}-combos.png", 5, len(combo_clips))
     # Fit the tallest launch to the crouched takeoff height; all twenty cells
     # share that scale so the athlete keeps the same build through the dive.
     dive_scale = 37 / max(pose.height for pose in dives[:5])
     dive_mask = material_mask(dive_material_ranges, skin)
     motion_mask = material_mask(motion_material_ranges, skin)
+    combo_mask = material_mask(combo_material_ranges, skin)
     if skin in wardrobe_skins:
         skin_assets = wardrobe_assets
         poses = sheet_cells(f"{skin}-poses.png", 5, 12)
@@ -275,6 +304,27 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
                                     (round(pivot_x), height), 1 / 12))
                 anchors[key] = {"hand": socket, "heldProjectile": socket}
                 clips[key] = [key]
+        for row, clip in enumerate(combo_clips):
+            pose = combos[row * 5 + source_col]
+            height = (30, 30, 23, 40, 40)[row]
+            width = round(pose.width * height / pose.height)
+            pixels = pose.resize((width, height), Image.Resampling.NEAREST)
+            # Register the body, not the extended throwing arm or leading boot.
+            pivot_x = round(width * (.5 if source_col in (2, 4) else (.42, .42, .5, .5, .4)[row]))
+            hx, hy = combo_sockets[row][source_col]
+            if row in (0, 3) and source_col >= 3:
+                hx, hy = rear_gloves[skin][(0 if row == 0 else 2) + source_col - 3]
+            hand_x = round(width * hx)
+            if flipped:
+                pixels = pixels.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                pivot_x, hand_x = width - pivot_x, width - hand_x
+            socket = {"x": hand_x, "y": round(height * hy)}
+            for palette in winter_palettes:
+                key = f"winter.{skin}.{palette}.{clip}.{direction}"
+                uniform = materials.team_variant(pixels, palette, winter_palettes, material_mask=combo_mask)
+                combo_assets.append((key, uniform, (pivot_x, height), 1 / 12))
+                anchors[key] = {"hand": socket, "heldProjectile": socket}
+                clips[key] = [key]
 
 # Match the front edge of the footprint to the sprite's ground contact.
 # Measure cover across the packed bases, logs, trunks and cabin foundation.
@@ -338,11 +388,12 @@ wardrobe_assets.sort(key=lambda entry: -entry[1].height)
 additional_uniforms.sort(key=lambda entry: -entry[1].height)
 dive_assets.sort(key=lambda entry: -entry[1].height)
 motion_assets.sort(key=lambda entry: -entry[1].height)
-frames, pages = sprites.pack_atlas(assets + wardrobe_assets + additional_uniforms + dive_assets + motion_assets + effect_assets,
+combo_assets.sort(key=lambda entry: -entry[1].height)
+frames, pages = sprites.pack_atlas(assets + wardrobe_assets + additional_uniforms + dive_assets + motion_assets + effect_assets + combo_assets,
                                  OUT, trim_last_page=True)
 for key, sockets in anchors.items():
     frames[key]["anchors"] = sockets
 for name, rects in yard_occlusion.items():
     frames[f"winter.yard-{name}"]["occlusion"] = rects
-(OUT / "manifest.json").write_text(json.dumps(dict(version=2, recipeId="snowball-v4",
+(OUT / "manifest.json").write_text(json.dumps(dict(version=2, recipeId="snowball-v5",
     sampling="nearest", pages=pages, frames=frames, clips=clips), separators=(",", ":")) + "\n")

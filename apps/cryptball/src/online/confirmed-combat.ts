@@ -5,18 +5,24 @@ type DodgeBallPose = NonNullable<Observation["dodge"]>["balls"][number]["physica
 
 function confirmSnowballMotion(player: Player, known: Player, stagger: number, alive: boolean, live: boolean,
   useKnownBody = false) {
-  if (player.traverse && (!alive || !live)) {
-    const stopped = { ...player, x: known.x, y: known.y, vx: 0, vy: 0, slideTicks: 0, slideRecovery: 0 };
-    delete stopped.traverse;
-    return stopped;
-  }
   // A predicted elimination may already have moved the body to the exit.
   if (useKnownBody && known.traverse && live && alive) {
     const { x, y, vx, vy, heading, slideHeading, slideReady, slideTicks, slideRecovery, traverse } = known;
-    return { ...player, x, y, vx, vy, heading, slideHeading, slideReady, slideTicks, slideRecovery, traverse };
+    return { ...player, x, y, vx, vy, heading, slideHeading, slideReady, slideTicks, slideRecovery, traverse,
+      snowMove: undefined };
   }
-  return !player.traverse && (stagger || !alive) ? { ...player, slideTicks: 0, slideRecovery: 0 } : player;
+  if ((!alive || (player.traverse ? !live : stagger)) && (player.slideTicks || player.slideRecovery)) {
+    const stopped = { ...player, vx: 0, vy: 0, slideTicks: 0, slideRecovery: 0 };
+    if (player.traverse) Object.assign(stopped, { x: known.x, y: known.y });
+    delete stopped.traverse;
+    delete stopped.snowMove;
+    return stopped;
+  }
+  return player;
 }
+
+const snowballImpact = (predictedLives: number, confirmedLives: number, stagger: number) =>
+  !confirmedLives || !!stagger || confirmedLives < predictedLives;
 
 function sameSnowballLaunch(a: DodgeBallPose, b: DodgeBallPose) {
   return a.z === b.z && a.vx === b.vx && a.vy === b.vy;
@@ -47,6 +53,7 @@ export function confirmedCombatPresentation(
   scheduledOpening = false,
 ): Observation {
   if (predicted.sportId !== authority.sportId) return predicted;
+  const elapsed = Math.max(0, predicted.tick - authority.tick);
   if (predicted.snowball && authority.snowball) {
     const local = predicted.snowball;
     const known = authority.snowball;
@@ -60,26 +67,29 @@ export function confirmedCombatPresentation(
         placements: known.placements,
         finishReason: known.finishReason,
         tiebreakReason: known.tiebreakReason,
-        athletes: Object.fromEntries(Object.entries(known.athletes).map(([id, athlete]) => [
-          id,
-          {
-            ...local.athletes[id] ?? athlete,
+        athletes: Object.fromEntries(Object.entries(known.athletes).map(([id, athlete]) => {
+          const predictedAthlete = local.athletes[id] ?? athlete;
+          const stagger = Math.max(0, (players.get(id)?.staggerTicks ?? 0) - elapsed);
+          return [id, {
+            ...(snowballImpact(predictedAthlete.health, athlete.health, stagger) ? athlete : predictedAthlete),
             health: athlete.health,
             hits: athlete.hits,
             eliminatedTick: athlete.eliminatedTick,
             eliminatedBy: athlete.eliminatedBy,
             invulnerableUntil: athlete.invulnerableUntil,
-          },
-        ])),
+          }];
+        })),
       },
       players: predicted.players.map(player => {
         const confirmed = players.get(player.id);
         const athlete = known.athletes[player.id];
         if (!confirmed || !athlete) return player;
-        const staggerTicks = Math.max(0, confirmed.staggerTicks - Math.max(0, predicted.tick - authority.tick));
+        const staggerTicks = Math.max(0, confirmed.staggerTicks - elapsed);
+        const interrupted = snowballImpact(local.athletes[player.id]?.health ?? athlete.health, athlete.health, staggerTicks);
         return {
-          ...confirmSnowballMotion(player, confirmed, staggerTicks, !!athlete.health,
+          ...confirmSnowballMotion(player, confirmed, interrupted ? 1 : 0, !!athlete.health,
             scheduledOpening || authority.phase === "play", !local.athletes[player.id]?.health),
+          ...(interrupted && { charging: false, chargeTicks: 0 }),
           staggerTicks,
           immunityTicks: Math.max(0, athlete.invulnerableUntil - predicted.tick),
         };
@@ -95,6 +105,7 @@ export function confirmedCombatPresentation(
         predicted.players.some((player, i) => player.id !== authority.players[i].id)))
       return structuredClone(authority);
     const predictedBalls = new Map(p.balls.map((ball) => [ball.id, ball]));
+    const authorityPlayers = new Map(authority.players.map(player => [player.id, player]));
     const snowballAges: Record<string, number> = {};
     const balls = a.balls.map((known) => {
       const local = predictedBalls.get(known.id);
@@ -137,6 +148,8 @@ export function confirmedCombatPresentation(
         athletes: Object.fromEntries(
           Object.entries(p.athletes).map(([id, athlete]) => {
             const known = a.athletes[id];
+            const stagger = Math.max(0, (authorityPlayers.get(id)?.staggerTicks ?? 0) - elapsed);
+            const interrupted = winter && snowballImpact(athlete.lives, known.lives, stagger);
             const predictsPack = id === predicted.controlledId &&
               p.round === a.round && p.subphase === a.subphase &&
               known.lives > 0 && known.lives === athlete.lives &&
@@ -157,6 +170,7 @@ export function confirmedCombatPresentation(
                 lives: known.lives,
                 ...(predicted.sportId === "snowball-teams" && {
                   packUntil,
+                  ...(interrupted && { pendingThrow: null, ducking: false }),
                 }),
                 fireReturnUntil: known.fireReturnUntil,
                 downUntil: known.downUntil,
@@ -167,21 +181,22 @@ export function confirmedCombatPresentation(
         ),
       },
       players: predicted.players.map((player) => {
-        const known = authority.players.find((q) => q.id === player.id)!;
+        const known = authorityPlayers.get(player.id)!;
         const local = p.athletes[player.id];
         const confirmed = a.athletes[player.id];
         const outChanged = (local.lives === 0) !== (confirmed.lives === 0);
         const predictedDown = local.downUntil > predicted.tick;
         const confirmedDown = confirmed.downUntil > predicted.tick;
-        const elapsed = Math.max(0, predicted.tick - authority.tick);
         const stagger = winter ? Math.max(0, known.staggerTicks - elapsed) : known.staggerTicks;
         const immunity = winter ? Math.max(0, known.immunityTicks - elapsed) : known.immunityTicks;
         // Existing crossings continue while the last in-flight shots settle.
         const live = scheduledOpening || authority.phase === "play" &&
           (a.subphase === "live" || a.subphase === "sudden-death" || a.subphase === "settling");
         const crossedThroughHit = winter && player.traverse && confirmed.lives && live;
+        const interrupted = winter && snowballImpact(local.lives, confirmed.lives, stagger);
         return {
-          ...(winter ? confirmSnowballMotion(player, known, stagger, !!confirmed.lives, live, outChanged) : player),
+          ...(winter ? confirmSnowballMotion(player, known, interrupted ? 1 : 0, !!confirmed.lives, live, outChanged) : player),
+          ...(interrupted && { charging: false, chargeTicks: 0 }),
           ...(outChanged || predictedDown !== confirmedDown && !crossedThroughHit
             ? { x: known.x, y: known.y }
             : {}),

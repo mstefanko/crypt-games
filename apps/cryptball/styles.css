@@ -878,14 +878,47 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   #overlay.snowball-lobby > .menu-actions { grid-row: 3; }
 }
 
-#snow-duck, #snow-dive, #snow-fake {
-  position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px;
-  z-index: 3; min-width: 70px; min-height: 44px; touch-action: none;
-  color: #eff9ff; background: #23334a; border: 2px solid #b7d4df;
+#snow-controls {
+  --snow-control-width: clamp(57px, 13vw, 73px);
+  --snow-control-gap: 5px;
+  position: absolute;
+  right: max(8px, env(safe-area-inset-right));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(2, var(--snow-control-width));
+  grid-template-areas: "cooldown fake" "slide dive" "jump duck";
+  gap: var(--snow-control-gap);
+  align-items: end;
+  pointer-events: none;
 }
-#snow-dive { bottom: 62px; min-width: 80px; }
-#snow-fake { bottom: 112px; }
-#snow-dive:disabled { opacity: .55; }
+#snow-controls[hidden] { display: none; }
+#snow-controls button {
+  min-height: 44px;
+  padding: 0 3px;
+  border: 2px solid #b7d4df;
+  background: #23334a;
+  color: #eff9ff;
+  font-size: clamp(12px, 2.5vw, 14px);
+  touch-action: none;
+  pointer-events: auto;
+}
+#snow-controls button:disabled { opacity: .58; }
+#snow-duck { grid-area: duck; }
+#snow-dive { grid-area: dive; }
+#snow-slide { grid-area: slide; }
+#snow-jump { grid-area: jump; }
+#snow-fake { grid-area: fake; }
+#snow-cooldown {
+  grid-area: cooldown;
+  align-self: end;
+  padding: 4px 2px;
+  border-radius: 3px;
+  background: #151b28e8;
+  color: #eff9ff;
+  font: 600 11px/1.15 system-ui, sans-serif;
+  text-align: center;
+}
 #snow-duck[aria-pressed=true] { background: #466781; }
 .mode-roster[hidden] { display: none; }
 #game[data-sport=snowball] #prompt {
@@ -1465,41 +1498,53 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   margin-inline: auto;
 }
 #game[data-surface="match"] #mode-hud[data-mode="snowball-teams"] .mode-roster { position: static; }
-#game[data-surface="match"][data-input="touch"]:has(#snow-duck:not([hidden])) #mode-hud[data-mode="snowball-teams"] {
-  right: calc(var(--play-right) + 86px);
-}
-#game[data-surface="match"][data-input="touch"][data-left-handed="true"]:has(#snow-duck:not([hidden])) #mode-hud[data-mode="snowball-teams"] {
-  left: calc(var(--play-left) + 86px);
-  right: var(--play-right);
-}
-@media (orientation: portrait) and (min-height: 600px) {
-  #game[data-surface="match"][data-input="touch"][data-left-handed]:has(#snow-duck:not([hidden])) #mode-hud[data-mode="snowball-teams"] {
-    inset: auto var(--play-right) calc(var(--play-bottom) + 154px) var(--play-left);
-  }
-}
 #game[data-surface="match"] #mode-hud[data-mode="snowball"] {
   width: fit-content;
   max-width: calc(100% - var(--play-left) - var(--play-right));
 }
-#game[data-surface="match"][data-input="touch"] #mode-hud[data-mode="snowball"] {
-  max-width: calc(100% - 2 * (80px + max(var(--play-left), var(--play-right))));
+#game[data-surface="match"]:has(#snow-controls:not([hidden])) #mode-hud:is([data-mode="snowball"], [data-mode="snowball-teams"]) {
+  --snow-hud-side: calc(2 * clamp(57px, 13vw, 73px) + 12px);
+  right: calc(var(--play-right) + var(--snow-hud-side));
+  max-width: calc(100% - var(--play-left) - var(--play-right) - var(--snow-hud-side));
+}
+#game[data-surface="match"][data-left-handed="true"]:has(#snow-controls:not([hidden])) #mode-hud:is([data-mode="snowball"], [data-mode="snowball-teams"]) {
+  left: calc(var(--play-left) + var(--snow-hud-side));
+  right: var(--play-right);
+}
+@media (orientation: portrait) and (max-width: 460px) {
+  #game[data-surface="match"][data-left-handed]:has(#snow-controls:not([hidden])) #mode-hud:is([data-mode="snowball"], [data-mode="snowball-teams"]) {
+    inset: auto var(--play-right) calc(var(--play-bottom) + 148px) var(--play-left);
+    max-width: calc(100% - var(--play-left) - var(--play-right));
+  }
 }
 #game[data-surface="match"] #special-hud {
   inset: auto var(--play-right) calc(var(--play-bottom) + 6px) var(--play-left);
 }
-#game[data-surface="match"] :is(#snow-duck, #snow-dive, #snow-fake) {
+#game[data-surface="match"] #snow-controls {
   bottom: var(--play-bottom);
   right: var(--play-right);
 }
-#game[data-surface="match"] #snow-dive { bottom: calc(var(--play-bottom) + 50px); }
-#game[data-surface="match"] #snow-fake { bottom: calc(var(--play-bottom) + 128px); }
-@media (orientation: portrait) {
-  /* Reserve a third action slot. */
-  #game[data-surface="match"] #snow-fake { bottom: calc(var(--play-bottom) + 100px); }
-}
-#game[data-surface="match"][data-left-handed="true"] :is(#snow-duck, #snow-dive, #snow-fake) {
+#game[data-surface="match"][data-left-handed="true"] #snow-controls {
   left: var(--play-left);
   right: auto;
+  grid-template-areas: "fake cooldown" "dive slide" "duck jump";
+}
+/* In short landscape views the back row of players reaches the bottom
+   fence. Keep the four persistent targets in the snow below it. */
+@media (orientation: landscape) and (max-height: 430px) {
+  #game[data-surface="match"] #snow-controls {
+    --snow-control-width: clamp(48px, 8vw, 62px);
+    grid-template-columns: repeat(4, var(--snow-control-width));
+    grid-template-areas: ". cooldown cooldown fake" "jump slide dive duck";
+  }
+  #game[data-surface="match"][data-left-handed="true"] #snow-controls {
+    grid-template-areas: "fake cooldown cooldown ." "duck dive slide jump";
+  }
+  #game[data-surface="match"]:has(#snow-controls:not([hidden])) #mode-hud:is([data-mode="snowball"], [data-mode="snowball-teams"]) {
+    --snow-hud-side: calc(4 * clamp(48px, 8vw, 62px) + 21px);
+  }
+  #snow-cooldown { justify-self: center; }
+  #snow-controls button { background: #17283de0; }
 }
 #game[data-surface="match"] #friends-panel { right: var(--play-right); }
 #game[data-surface="match"][data-menu="play"] #friends-panel {
@@ -1535,7 +1580,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   line-height: 1.2;
   white-space: nowrap;
 }
-#game[data-opening="true"]:not(:has(#overlay:not([hidden]))) :is(#prompt, #touch-cues, #snow-duck, #mode-hud, #special-hud),
+#game[data-opening="true"]:not(:has(#overlay:not([hidden]))) :is(#prompt, #touch-cues, #snow-controls, #mode-hud, #special-hud),
 #game[data-opening="true"] #match-status:not([data-connection="true"]) #notice {
   display: none;
 }

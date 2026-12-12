@@ -1118,7 +1118,8 @@ export class MatchAuthority {
             !(runner.effective.moveX || runner.effective.moveY)) continue;
         for (const input of runner.queue) {
           if (input.generation !== runner.generation || input.epoch !== this.epoch ||
-              input.revision !== this.session.getControllerRevision(runner.id) || input.command.cancel) break;
+              input.revision !== this.session.getControllerRevision(runner.id) ||
+              input.command.cancel || input.command.slide || input.command.skid || input.command.jump) break;
           const { moveX = 0, moveY = 0 } = input.command;
           if (moveX ** 2 + moveY ** 2 > SNOWBALL_DEAD_ZONE ** 2) continue;
           const remaining = input.executionTick - checkpoint.state.tick - 1;

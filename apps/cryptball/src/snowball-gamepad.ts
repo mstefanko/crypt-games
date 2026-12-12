@@ -1,5 +1,6 @@
 const PRIMARY = 0;
-const TRIGGER = 7;
+const LEFT_TRIGGER = 6;
+const RIGHT_TRIGGER = 7;
 const TRIGGER_PRESS = 0.55;
 const TRIGGER_RELEASE = 0.40;
 
@@ -22,25 +23,28 @@ export class SnowballGamepad {
     const pad = standard.find(p => identity(p) === this.identity) ?? standard[0];
     if (!pad || (this.identity !== undefined && identity(pad) !== this.identity)) {
       const lost = this.identity !== undefined;
-      const cancel = this.previous.has(PRIMARY) || this.previous.has(TRIGGER);
+      const cancel = this.previous.has(PRIMARY) || this.previous.has(RIGHT_TRIGGER);
       this.reset();
       if (!lost) return;
       return {
         move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, lost, cancel,
         strikeHeld: false, strikePressed: false, strikeReleased: false,
-        pack: false, duckHeld: false, slide: false, fake: false,
+        pack: false, duckHeld: false, slide: false, skid: false, jump: false, fake: false,
       };
     }
     this.identity = identity(pad);
-    const down = new Set(pad.buttons.flatMap((button, index) => index !== TRIGGER && button.pressed ? [index] : []));
-    const trigger = pad.buttons[TRIGGER]?.value ?? 0;
-    if (trigger >= (this.previous.has(TRIGGER) || !this.armed ? TRIGGER_RELEASE : TRIGGER_PRESS)) down.add(TRIGGER);
+    const down = new Set(pad.buttons.flatMap((button, index) =>
+      index !== LEFT_TRIGGER && index !== RIGHT_TRIGGER && button.pressed ? [index] : []));
+    for (const index of [LEFT_TRIGGER, RIGHT_TRIGGER]) {
+      const threshold = this.previous.has(index) || !this.armed ? TRIGGER_RELEASE : TRIGGER_PRESS;
+      if ((pad.buttons[index]?.value ?? 0) >= threshold) down.add(index);
+    }
     // Suspended buttons must go neutral before an action, but the sticks
     // continue to work while a trigger or shoulder button is held.
     if (!this.armed && down.size) down.clear();
     else this.armed = true;
-    const previousPrimary = this.previous.has(PRIMARY) || this.previous.has(TRIGGER);
-    const strikeHeld = down.has(PRIMARY) || down.has(TRIGGER);
+    const previousPrimary = this.previous.has(PRIMARY) || this.previous.has(RIGHT_TRIGGER);
+    const strikeHeld = down.has(PRIMARY) || down.has(RIGHT_TRIGGER);
     const pressed = (index: number) => down.has(index) && !this.previous.has(index);
     const axis = (index: number) => Math.abs(pad.axes[index] ?? 0) > .18 ? pad.axes[index] : 0;
     const input = {
@@ -49,6 +53,7 @@ export class SnowballGamepad {
       move: { x: axis(0), y: axis(1) }, aim: { x: axis(2), y: axis(3) },
       strikeHeld, strikePressed: strikeHeld && !previousPrimary, strikeReleased: previousPrimary && !strikeHeld,
       pack: pressed(2), duckHeld: down.has(4), slide: pressed(5), fake: pressed(3),
+      skid: pressed(LEFT_TRIGGER), jump: pressed(1),
     };
     this.previous = down;
     return input;

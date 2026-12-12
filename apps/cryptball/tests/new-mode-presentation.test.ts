@@ -154,6 +154,12 @@ it.each(["snowball", "snowball-teams"] as const)("shows the %s local stance and 
   expect(snowballLocalStatus(s)).toBe("Ready");
   p.slideTicks = 9;
   expect(snowballLocalStatus(s)).toBe("");
+  expect(modeStatus(s)).toBe("DIVING");
+  p.snowMove = "slide";
+  expect(modeStatus(s)).toBe("SLIDING");
+  p.snowMove = "hop";
+  expect(modeStatus(s)).toBe("JUMPING");
+  delete p.snowMove;
   p.slideTicks = 0;
   athlete.ducking = true;
   expect(snowballLocalStatus(s)).toBe("Low shot");

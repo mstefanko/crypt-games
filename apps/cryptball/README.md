@@ -61,7 +61,17 @@ Teams (Rams, Foxes, Owls, Gators, Bats, Hornets) are assigned randomly and are c
 
 The title screen uses large activity cards with clear sport subtitles and the existing pixel-art banners. Scoring triggers a 650 ms seven-pixel scorer hop; Dodge round winners and a victorious Guardian party celebrate together. Reduced motion omits the hop. Gameplay timing is unchanged.
 
-In both Snowball modes, stand still and press J, E, left mouse, or gamepad A or X to pack an empty hand. On touch, drag on the movement half and tap the action half to pack. Settings lets you swap halves. Moving, diving, crouching or taking damage interrupts packing. With a ball, hold and release J, left mouse, the action half, or A to throw. Teams also supports a quick toss with a short press and release. Hold C, Duck or LB to crouch behind low cover or release a low throw. Right-click, Space, RB or Dive starts a dive on press even with an empty hand. The dive follows movement or your aim from a standstill. Contact during a dive still deals damage. After a hit, flashing signals two seconds of protection.
+In both Snowball modes, stand still and press J, E, left mouse, gamepad A, RT or X to pack an empty hand. With a ball, tap J, left mouse, A or RT for a quick throw. Hold and release for more speed and range. On touch, drag on the movement half to run and use the action half to aim, pack or throw. Swap halves in Settings. Hold C, LB or Duck to crouch behind low cover or throw low. Use F, Y or Fake while charging upright to fake a throw and keep the ball.
+
+| Move | Keyboard and mouse | Gamepad | Touch |
+| --- | --- | --- | --- |
+| Dive | Right-click, Space, Shift, L or I | RB | Dive |
+| Slide | R or K | LT | Slide |
+| Jump | Q or U | B | Jump |
+
+Dive and Slide follow movement, or aim from rest. Jump in your movement direction or hop vertically from rest. The moves share a 66-tick cooldown and leave you open to hits. Bring a held charge into a move or start a fresh throw during travel. Aim independently and release with at least seven travel ticks left. The upper bar below your feet shows the remaining window. The lower bar turns gold at the 14-tick charge cap. The marker projects the launch point assuming a clear path. Other players in Teams can bump you off line. If the window closes, you keep the ball and can press again after recovery. Dive and Slide shots stay low. Jump shots clear more low cover, with extra height when the HUD shows APEX. Packing, faking and crouching resume after recovery.
+
+Run straight toward the mound or woodpile to vault, or toward the woodshed steps to climb. Use Dive when the crossing prompt appears. Keep your packed ball through the crossing and press again to throw after landing. After a hit, flashing signals two seconds of protection.
 
 ## Assets and sound
 

@@ -695,6 +695,19 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "empty");
     await actor.keyboard.press("j");
     await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "ready");
+    const player = await actor.locator("#game").getAttribute("data-controlled-id");
+    const remoteHasBall = () => pages[0].locator("canvas").evaluate((canvas, id) =>
+      JSON.parse(canvas.dataset.ballPositions ?? "[]").some((b: { holder: string | null }) => b.holder === id), player);
+    await expect.poll(remoteHasBall).toBe(true);
+    await actor.keyboard.down("j");
+    await expect(actor.locator("#game")).toHaveAttribute("data-charging", "true");
+    await actor.keyboard.press("q");
+    await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "jump");
+    await actor.keyboard.up("j");
+    await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "empty");
+    await expect.poll(remoteHasBall).toBe(false);
+    await actor.keyboard.press("e");
+    await expect.poll(remoteHasBall).toBe(true);
     await actor.screenshot({path: info.outputPath("duel.png")});
   } finally {
     await Promise.all(pages.map(page => page.close()));

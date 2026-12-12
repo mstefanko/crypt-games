@@ -36,7 +36,15 @@ In both modes, a standing release as the charge meter crosses its halfway mark m
 
 In both Snowball modes, press F or Y or tap Fake with a second thumb during a standing charge. You keep the snowball and can keep moving. Lift all throw controls, then press again after the 200 ms recovery.
 
-In either mode, right-click, press Space or RB, or tap Dive to dive even with an empty hand. The dive follows your movement direction or your aim from a standstill. A snowball that touches you during a dive still hits. Throw while crouched for a shorter low shot. After losing a life, you flash for two seconds and can absorb further hits during that time.
+In either mode, hold a throw, start a move and release early, or tap to throw while moving. You can aim across your direction of travel. Watch the release marker and lead your target. A tap keeps its usual speed. Moving throws stop charging just short of the snap mark. If you miss the window, you keep the ball. Press again after recovery.
+
+| Move | Keyboard and mouse | Gamepad | What to try |
+| --- | --- | --- | --- |
+| Dive | Right-click, Space, Shift, I or L | RB | Dodge sideways and send a short, low shot back. |
+| Slide | R or K | LT | Slide feet first past a corner for more time to line up a low shot. |
+| Jump | Q or U | B | Jump in place or on the move. Release on **APEX** to clear more low cover. |
+
+Touch controls use the same move names. All three moves share a 1.1-second cooldown and leave you vulnerable. Dive toward the marked face of a bank or the woodshed ladder to vault or climb. You can carry a ball across and throw after recovery. Crouching behind low cover still stops a jump shot. After losing a life, you flash for two seconds and can absorb further hits during that time.
 
 Tap or click the scoreboard to pause and reach Settings. Escape also opens the menu. Phones offer a closer landscape frame and a **Continue in portrait** option. Teams opens with the whole yard visible. Enable portrait follow for Snowball Teams in Settings for a closer view with incoming throw warnings. Online Snowball Teams keeps your athlete on court with idle controls while you pause. In the other online modes, a computer covers your player until you return.
 

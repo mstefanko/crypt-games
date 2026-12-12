@@ -72,7 +72,7 @@ export class WinterArena {
   private readonly prints: (Foot & { tick: number; angle: number; dive: boolean })[] = [];
   private readonly steps = new Map<string, Foot & {
     tick: number; plant: number; running: boolean; diving: boolean; facing: number;
-    crossing?: { ready: number; airborne: boolean };
+    airborneMove?: { ready: number; airborne: boolean };
   }>();
   private readonly sprays: (Foot & { tick: number; facing: number; size: number; centered?: boolean })[] = [];
   private readonly spraySprites: Sprite[] = [];
@@ -418,7 +418,7 @@ export class WinterArena {
   }
 
   step(id: string, foot: Foot, tick: number, stride: number, running: boolean, diving: boolean, visible: boolean,
-    crossing?: { ready: number; airborne: boolean }) {
+    airborneMove?: { ready: number; airborne: boolean }, feetFirst = false) {
     if (!visible) {
       this.steps.delete(id);
       return;
@@ -428,10 +428,11 @@ export class WinterArena {
     const plant = Math.floor(stride * 2);
     const dx = foot.x - (previous?.x ?? foot.x), dy = foot.y - (previous?.y ?? foot.y);
     const facing = Math.abs(dx) > .1 ? Math.sign(dx) : previous?.facing ?? 1;
-    this.steps.set(id, { ...foot, plant, tick, running, diving, facing, crossing });
+    this.steps.set(id, { ...foot, plant, tick, running, diving, facing, airborneMove });
     if (!previous || tick < previous.tick || tick - previous.tick > 4) return;
-    if (crossing || previous.crossing) {
-      if (crossing && !crossing.airborne && previous.crossing?.airborne && crossing.ready === previous.crossing.ready) {
+    if (airborneMove || previous.airborneMove) {
+      if (airborneMove && !airborneMove.airborne && previous.airborneMove?.airborne &&
+          airborneMove.ready === previous.airborneMove.ready) {
         this.sprays.push({ ...foot, facing, tick, size: .72, centered: true });
         if (this.sprays.length > this.spraySprites.length) this.sprays.shift();
       }
@@ -440,8 +441,10 @@ export class WinterArena {
     const travel = Math.hypot(dx, dy);
     if (travel > (diving ? 9 : 3) * (tick - previous.tick)) return;
     const landing = previous.diving && !diving;
-    if (landing || diving && !previous.diving || previous.running && !running && !diving) {
-      this.sprays.push({ ...foot, facing: previous.facing, tick, size: landing ? 1.15 : diving ? .9 : .62 });
+    const skidSpray = feetFirst && diving && travel >= .35 && tick % 5 < tick - previous.tick;
+    if (skidSpray || landing || diving && !previous.diving || previous.running && !running && !diving) {
+      this.sprays.push({ ...foot, facing: skidSpray ? facing : previous.facing, tick,
+        size: landing ? 1.15 : skidSpray ? .7 : diving ? .9 : .62 });
       if (this.sprays.length > this.spraySprites.length) this.sprays.shift();
     }
     if (travel < .35 || !(diving || running && previous.plant !== plant)) return;
