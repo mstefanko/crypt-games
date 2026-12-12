@@ -1,3 +1,4 @@
+import { boundedBackingScale, followCameraAxis } from "../../../packages/game-runtime/src/presentation/camera-math";
 import { VIEW } from "./projection";
 import type { PixiStage } from "@onepage/game-runtime/pixi";
 import type { SportId } from "./session";
@@ -50,7 +51,7 @@ export function cryptballViewport(
   const mode = follow && canFollow && croppedAtReadableScale ? "follow" : "overview";
   const scale = mode === "follow" ? SNOWBALL_READABLE_SCALE : fit;
   const size = { width: width / scale, height: height / scale };
-  const backingScale = Math.min(1, 1280 / size.width, 960 / size.height);
+  const backingScale = boundedBackingScale(size.width, size.height, 1, 1280, 960);
   // Center the tactical band slightly above the middle of a tall view to leave
   // room below for the floating controls. Keep the full sport frame visible.
   const spareHeight = safeHeight - arena.height * scale;
@@ -86,19 +87,13 @@ export function followCryptballOrigin(
   layout: CryptballViewport, foot: ViewportPoint,
   previous?: ViewportPoint, unobstructed = layout.focus,
 ): ViewportPoint {
-  function axis(value: number, start: number, extent: number, prior: number | undefined,
-    { min, max }: { min: number; max: number }) {
-    const middle = start + extent / 2;
-    const radius = extent / 6;
-    const next = prior === undefined ? value - middle :
-      Math.max(value - middle - radius, Math.min(value - middle + radius, prior));
-    const bounded = Math.max(min, Math.min(max, next));
-    if (min === max || bounded === min || bounded === max) return bounded;
-    return Math.max(min, Math.min(max, Math.round(bounded * layout.backingScale) / layout.backingScale));
-  }
+  const { x, y, width, height } = unobstructed;
+  const { limits, backingScale } = layout;
   return {
-    x: axis(foot.x, unobstructed.x, unobstructed.width, previous?.x, layout.limits.x),
-    y: axis(foot.y, unobstructed.y, unobstructed.height, previous?.y, layout.limits.y),
+    x: followCameraAxis(foot.x - (x + width / 2), previous?.x, width / 6,
+      limits.x.min, limits.x.max, backingScale),
+    y: followCameraAxis(foot.y - (y + height / 2), previous?.y, height / 6,
+      limits.y.min, limits.y.max, backingScale),
   };
 }
 
