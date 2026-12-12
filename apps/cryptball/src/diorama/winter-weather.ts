@@ -11,6 +11,8 @@ import { randomSequence } from "./winter-mesh";
 
 const fullCourt: CourtView = { x: 0, y: 0, width: VIEW.width, height: VIEW.height };
 const tilt = Math.acos(1 / LIFT_SCALE);
+export const moteProfile = { flake: 0, glint: 1, drift: 2, scuff: 3, chip: 4, spray: 5 } as const;
+type MoteProfile = (typeof moteProfile)[keyof typeof moteProfile];
 
 // Analytic wind lets a frozen or revisited time produce the same weather. The
 // derivative of this drift is also the wind acting on the chimney plume.
@@ -40,12 +42,25 @@ export function addSnowMotes(group: Group, name: string, limit: number) {
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
       varying vec2 moteUV;
       varying float snowOpacity, snowProfile;`).replace("#include <color_fragment>", `#include <color_fragment>
-      float r = dot(moteUV, moteUV);
+      vec2 p = moteUV;
+      float r = dot(p, p);
       float density = 1.0 - smoothstep(.12, 1.0, r);
-      if (snowProfile > 1.5) {
-        density *= 1.0 - smoothstep(.08, .9, r);
+      if (snowProfile > 3.5) {
+        // Offset two lobes to give each dab a broad shoulder and a broken tip.
+        float spray = step(4.5, snowProfile);
+        vec2 belly = (p + vec2(.23, .10)) * vec2(1.6, mix(1.3, 1.48, spray));
+        vec2 tip = (p - vec2(.38, .24)) * vec2(2.0, mix(1.85, 2.5, spray));
+        float grain = min(dot(belly, belly), dot(tip, tip) + .12);
+        density = (1.0 - smoothstep(.48, 1.0, grain)) * (1.0 - smoothstep(.78, 1.0, abs(p.x)));
+        diffuseColor.rgb *= mix(.73, 1.0, smoothstep(-.6, .44, p.y + .16 * p.x));
+      } else if (snowProfile > 1.5) {
+        // Feather one end of the scuff to a point behind the contact.
+        p.y += .17 * p.x + .12 * p.x * p.x;
+        float taper = mix(1.12, 2.6, smoothstep(-.7, .9, p.x));
+        float ribbon = dot(p * vec2(1.0, taper), p * vec2(1.0, taper));
+        density = 1.0 - smoothstep(snowProfile > 2.5 ? .17 : .03, .9, ribbon);
       } else if (snowProfile > .5) {
-        density *= .34 + .66 * (1.0 - smoothstep(.05, .52, min(abs(moteUV.x), abs(moteUV.y))));
+        density *= .62 + .38 * (1.0 - smoothstep(.12, .68, abs(p.x) + abs(p.y)));
       }
       diffuseColor.a *= density * snowOpacity;`);
   };
@@ -61,7 +76,7 @@ export function addSnowMotes(group: Group, name: string, limit: number) {
   const pose = new Object3D();
   return {
     set(index: number, x: number, ground: number, lift: number, width: number, height: number,
-        angle: number, opacity: number, color: Color, profile: 0 | 1 | 2) {
+        angle: number, opacity: number, color: Color, profile: MoteProfile) {
       artPoint(x, ground, lift, pose.position);
       pose.rotation.set(-tilt, 0, angle);
       pose.scale.set(width, height, 1);
@@ -147,7 +162,7 @@ export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) =
       const opacity = layer.opacity * shimmer * (1 - lane * .76);
       const diameter = layer.diameter * scale * (1 - lane * .24);
       motes.set(i, x, y + layer.lift, layer.lift, diameter * (1.12 + Math.abs(gust) * .016), diameter,
-        -.39, opacity, color, glint ? 1 : 0);
+        -.39, opacity, color, glint ? moteProfile.glint : moteProfile.flake);
     }
 
     for (let i = 0; i < powder.length; i++) {
@@ -159,7 +174,7 @@ export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) =
       const y = near ? 332 + v * 61 + sway * 2.6 : 239 + v * 59 + sway * 2.1;
       const opacity = Math.sin(progress * Math.PI) * (.052 + .042 * (1 + sway) / 2);
       motes.set(flakes.length + i, x, y, 1.1, 14 + v * 19 + Math.max(0, gust) * .3, 1 + v * 1.65,
-        -.09, opacity, ground, 2);
+        -.09, opacity, ground, moteProfile.drift);
     }
     motes.finish(flakes.length + powder.length);
   };

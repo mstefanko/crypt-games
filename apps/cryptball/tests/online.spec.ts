@@ -635,7 +635,7 @@ test("Snowball Fight shows a full eight-player match on two independent screens"
   const pages = await Promise.all([browser.newPage(), browser.newPage()]);
   const classicDownloads: string[] = [];
   pages[0].on("request", request => {
-    if (/\/(?:court-[^/]+\.js|diorama\/(?:alpenglow|hall)\.webp)/.test(request.url()))
+    if (/\/(?:court-[^/]+\.js|diorama\/(?!portraits\.webp)[^/]+)/.test(request.url()))
       classicDownloads.push(request.url());
   });
   try {

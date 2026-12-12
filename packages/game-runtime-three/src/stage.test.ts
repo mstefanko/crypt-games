@@ -50,6 +50,23 @@ function disposalSpy(resource: { dispose(): void }) {
 beforeEach(() => vi.clearAllMocks());
 
 describe("DioramaStage", () => {
+  it("can request antialiasing at context creation without changing backing size", () => {
+    const getContext = vi.fn(() => webgl);
+    const canvas = { width: 640, height: 400, getContext } as unknown as HTMLCanvasElement;
+    const stage = new DioramaStage(canvas, { antialias: true, alpha: false });
+    expect(getContext).toHaveBeenCalledExactlyOnceWith("webgl2", { antialias: true, alpha: false });
+    expect(webgl.construct).toHaveBeenCalledExactlyOnceWith({ canvas, context: webgl, antialias: true });
+    stage.render({ x: 0, y: 0, width: 640, height: 400 }, 640, 400);
+    expect(webgl.setSize).not.toHaveBeenCalled();
+    stage.dispose();
+  });
+
+  it("reports a failed explicit WebGL2 context before constructing a renderer", () => {
+    const canvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    expect(() => new DioramaStage(canvas, { alpha: false })).toThrow(/WebGL2/);
+    expect(webgl.construct).not.toHaveBeenCalled();
+  });
+
   it("projects art corners, shared seams and lift after camera and backing changes", () => {
     const { stage } = createStage();
     const point = new Vector3();

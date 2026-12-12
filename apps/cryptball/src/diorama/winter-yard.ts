@@ -1,13 +1,14 @@
 import { DEPTH_SCALE } from "@onepage/game-runtime-three";
 import {
-  DoubleSide, MeshBasicMaterial, type Group,
+  DoubleSide, Float32BufferAttribute, MeshBasicMaterial, type Group, type Texture,
 } from "three";
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
-import { projectCourt } from "../projection";
+import { projectCourt, unprojectCourt } from "../projection";
 import { clearingBanks, TRAIL_LAMPS, trailBulb } from "../winter-clearing";
 import { addWinterLanterns } from "./winter-lanterns";
-import { fir } from "./winter-cover";
-import { artSpace, randomSequence, tint, WinterMesh, type Point } from "./winter-mesh";
+import type { WinterPaint } from "./court-paint";
+import { lodgePoint, paintedFir } from "./winter-painting";
+import { randomSequence, tint, WinterMesh, type Point } from "./winter-mesh";
 import { SnowPrints, castCover, castFir } from "./winter-snow-light";
 
 const horizon = 0x9699d1;
@@ -46,32 +47,24 @@ function snowAt(x: number, y: number) {
     : tint(tint(snowColor(left, near), snowColor(left, far), (v - u) / (1 - u)), snowColor(right, far), u);
 }
 
-function surface() {
-  const terrain = new WinterMesh(artSpace);
+function surface(paint?: Texture) {
+  const terrain = new WinterMesh();
+  const groundPoint = (x: number, y: number): Point => {
+    const point = unprojectCourt(x, y, "snowball");
+    return [point.x, point.y, 0];
+  };
   for (let row = 1; row < bands.length; row++) {
     const a = bands[row - 1]!, b = bands[row]!;
     for (let i = 1; i < columns.length; i++) {
       const left = columns[i - 1]!, right = columns[i]!;
-      terrain.shadedQuad([left, a, 0], [right, a, 0], [right, b, 0], [left, b, 0],
+      terrain.shadedQuad(groundPoint(left, a), groundPoint(right, a), groundPoint(right, b), groundPoint(left, b),
         [snowColor(left, a), snowColor(right, a), snowColor(right, b), snowColor(left, b)]);
     }
   }
-  // Tiny drift facets are tinted to the local surface, leaving a quiet play lane.
-  const random = randomSequence(821653);
-  for (let i = 0; i < 620; i++) {
-    const x = -130 + random() * 900, y = 121 + random() * 285;
-    const chips = i % 7 === 0;
-    const width = chips ? 3 + random() * 9 : .35 + random() * 2.4;
-    const depth = chips ? 1.2 + random() * 3.6 : .38 + random() * .8;
-    const base = snowAt(x, y);
-    const a = tint(base, 0x7685b4, .036 + random() * .067);
-    const b = tint(base, 0xece5f2, .09 + random() * .13);
-    terrain.triangle([x, y, .025], [x + width, y - depth * .5, .025], [x + width * .68, y + depth, .025], a, a, b);
-    if (chips) terrain.triangle([x, y, .025], [x + width * .68, y + depth, .025],
-      [x - width * .24, y + depth * .54, .025], b, a, b);
-  }
   sculptBanks(terrain);
+  packedTracks(terrain);
   const material = winterMaterial();
+  material.map = paint ?? null;
   // The first seven art units of snow overlap the distant treeline in haze.
   material.transparent = material.forceSinglePass = true;
   material.onBeforeCompile = shader => {
@@ -80,9 +73,22 @@ function surface() {
       .replace("#include <begin_vertex>", `#include <begin_vertex>\nsnowDepth = position.z / ${DEPTH_SCALE};`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying float snowDepth;")
+      .replace("#include <map_fragment>", `
+        #ifdef USE_MAP
+          vec3 snow = texture2D(map, vMapUv).rgb;
+          vec2 edge = min(vMapUv, 1.0 - vMapUv);
+          float blend = smoothstep(-0.06, 0.055, min(edge.x, edge.y));
+          diffuseColor.rgb *= mix(vec3(1.0), 0.35 + snow * vec3(1.16, 1.17, 0.85), blend);
+        #endif`)
       .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= smoothstep(119., 129., snowDepth);");
   };
   const field = terrain.mesh(material, "alpine snowfield");
+  const positions = field.geometry.getAttribute("position");
+  const uv: number[] = [];
+  for (let i = 0; i < positions.count; i++) {
+    uv.push(positions.getX(i) / 640, 1 - (positions.getZ(i) / DEPTH_SCALE - 112) / 329);
+  }
+  field.geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2));
   field.renderOrder = -3;
   return field;
 }
@@ -102,7 +108,7 @@ function sculptBanks(mesh: WinterMesh) {
       const distance = Math.hypot((x - bulb.x) * .067, (y - bulb.y - 2) * .104);
       color = tint(color, 0xffc998, Math.max(0, 1 - distance) * .34 * Math.min(1, lift));
     }
-    return { point: [foot.x, foot.y, lift + .046] as Point, color };
+    return { point: [x, y, lift + .046] as Point, color };
   }));
   for (let i = 0; i < rows.length; i++) {
     const a = rows[i]!, b = rows[(i + 1) % rows.length]!;
@@ -250,11 +256,11 @@ function rockyBank(mesh: WinterMesh, shadows: SnowPrints, x: number, y: number, 
   }
 }
 
-export function buildWinterYard(group: Group) {
+export function buildWinterYard(group: Group, paint?: WinterPaint) {
   const mesh = new WinterMesh();
+  const grove = new WinterMesh();
   const shadows = new SnowPrints(.069);
   const lamps = new SnowPrints(.082);
-  packedTracks(mesh);
 
   // Each bank has its own silhouette and a foreground gap beside the players.
   const trees: readonly Tree[] = [
@@ -266,7 +272,7 @@ export function buildWinterYard(group: Group) {
     [291, 89, 13, 8, 36], [284, 134, 15, 8, 49],
   ];
   for (const [i, [a, b, w, d, h]] of trees.entries()) {
-    fir(mesh, a, b, w, d, h, 124 + i, i % 3 !== 1);
+    paintedFir(grove, a, b, w, d, h, 124 + i, 0xe0e5f4);
     castFir(shadows, a, b, w, d, h);
     drift(mesh, a - 2, b + 1, w * .58, d * .65, 2.4, 314 + i);
   }
@@ -277,7 +283,7 @@ export function buildWinterYard(group: Group) {
     for (const [a, b, w, d, h, seed] of [
       [195, 211, 23, 14, 99, 296], [128, 258, 24, 15, 108, 117],
     ]) {
-      fir(mesh, sign * a, b, w, d, h, seed + sign, true);
+      paintedFir(grove, sign * a, b, w, d, h, seed + sign, 0xd8deef);
       castFir(shadows, sign * a, b, w, d, h);
     }
   }
@@ -312,11 +318,18 @@ export function buildWinterYard(group: Group) {
 
   for (const prop of SNOW_COVER) castCover(shadows, prop);
   const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
-  const door = cabin.y + cabin.depth / 2;
-  for (const [a, offset, width, depth, alpha] of [[-39, 7.7, 19, 9, .33], [30, 8.8, 21, 10, .35], [4, 4.1, 9, 7, .26]]) {
-    lamps.pool(cabin.x + a, door + offset, width, depth, 0xffb77b, alpha);
+  for (const [sourceX, offset, width, depth, alpha] of [[379, 7.7, 19, 9, .20], [1161, 8.8, 21, 10, .22],
+    [767, 4.1, 9, 7, .19]]) {
+    const [x, y] = lodgePoint(cabin, sourceX, 964);
+    lamps.pool(x, y + offset, width, depth, 0xffb77b, alpha);
   }
-  group.add(surface(), mesh.mesh(winterMaterial(), "alpine trails and sideline woods"),
+  const firMaterial = winterMaterial();
+  firMaterial.map = paint?.grove ?? null;
+  firMaterial.alphaTest = .38;
+  firMaterial.alphaToCoverage = true;
+  const treesBatch = grove.mesh(firMaterial, "alpine painted grove");
+  treesBatch.visible = Boolean(paint);
+  group.add(surface(paint?.snow), mesh.mesh(winterMaterial(), "alpine trails and sideline woods"), treesBatch,
     shadows.mesh(winterMaterial(), "alpine cast shadows", -2),
     lamps.mesh(winterMaterial(), "amber reflections on snow", -1));
 }

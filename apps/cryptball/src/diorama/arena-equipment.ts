@@ -7,8 +7,7 @@ import { art, Batch, ellipse, mix, variant } from "./arena-geometry";
 
 const { halfLength: L, halfWidth: W, goalHalfMouth: mouth, netDepth } = COURT;
 
-export function buildGoals(sport: "cryptball" | "cryptkick" | "cryptcheck"): Batch {
-  const equipment = new Batch();
+export function buildGoals(sport: "cryptball" | "cryptkick" | "cryptcheck", equipment: Batch): void {
   const height = sport === "cryptcheck" ? 23 : sport === "cryptkick" ? 32 : 38;
   const metal = sport === "cryptcheck" ? 0xd47583 : sport === "cryptkick" ? 0xf0ddaa : 0xd4ae70;
   const dark = sport === "cryptcheck" ? 0x67445c : sport === "cryptkick" ? 0x6d705f : 0x6b514b;
@@ -53,11 +52,9 @@ export function buildGoals(sport: "cryptball" | "cryptkick" | "cryptcheck"): Bat
     equipment.beam(point((L + support(height)) / 2, -mouth, height),
       point((L + support(height)) / 2, mouth, height), 0.48, net);
   }
-  return equipment;
 }
 
-export function buildVolleyNet(): Batch {
-  const equipment = new Batch();
+export function buildVolleyNet(equipment: Batch): void {
   const sport = "rift-volley";
   const height = VOLLEY_RULES.netHeight;
   const point = (depth: number, lift: number, lateral = 0) => {
@@ -88,7 +85,6 @@ export function buildVolleyNet(): Batch {
   }
   equipment.beam(point(-W, height), point(W, height), 1.65, 0xd9e4d9);
   equipment.beam(point(-W, 2), point(W, 2), 0.8, 0x8093a5);
-  return equipment;
 }
 
 export function buildBoards(sport: HallSport): Batch {

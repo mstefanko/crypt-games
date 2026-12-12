@@ -1,67 +1,48 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, DynamicDrawUsage, Euler, ExtrudeGeometry,
+  BoxGeometry, Color, CylinderGeometry, DynamicDrawUsage, Euler,
   Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4,
-  MeshBasicMaterial, MeshLambertMaterial, Quaternion, Shape, Vector3,
+  MeshBasicMaterial, MeshLambertMaterial, Quaternion, Vector3,
   type BufferGeometry, type Material,
 } from "three";
 import { SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS } from "../../sim/modes/snowball/spec";
-import { feltBrimGeometry, tailoredGeometry } from "./athlete-sculpt";
+import { addPartCoverage, athleteMaterial } from "./athlete-material";
+import { foldedCrownGeometry, feltBrimGeometry, roundedGeometry, tailoredGeometry } from "./athlete-sculpt";
+import { SCULPT_COURT } from "./lighting";
 import type { PoseBounds } from "./pose-bounds";
 
 type Solid = "bevel" | "box" | "gem" | "round" | "disc" | "pentagon" | "cone" | "tailored" | "brim";
 const solidGeometry: Record<Solid, () => BufferGeometry> = {
-  bevel: () => {
-    const shape = new Shape();
-    shape.moveTo(-.41, -.34);
-    for (const [x, y] of [[-.34, -.41], [.34, -.41], [.41, -.34], [.41, .34],
-      [.34, .41], [-.34, .41], [-.41, .34]]) shape.lineTo(x, y);
-    // Flat faces and hard bevels catch the rim light.
-    shape.closePath();
-    const geometry = new ExtrudeGeometry(shape, {
-      depth: .82, steps: 1, bevelEnabled: true, bevelThickness: .09,
-      bevelSize: .09, bevelSegments: 1, curveSegments: 1,
-    });
-    geometry.translate(0, 0, -.41);
-    return geometry;
-  },
+  bevel: roundedGeometry,
   box: () => new BoxGeometry(),
   gem: () => new IcosahedronGeometry(.5, 0),
   round: () => new IcosahedronGeometry(.5, 1),
   disc: () => new CylinderGeometry(.5, .5, 1, 12, 1),
   pentagon: () => new CylinderGeometry(.5, .5, 1, 5, 1),
-  cone: () => new CylinderGeometry(.15, .5, 1, 7, 1),
+  cone: foldedCrownGeometry,
   tailored: tailoredGeometry,
   brim: feltBrimGeometry,
 };
 
-function solidMaterial(unlit = false, vertexColors = false) {
-  const material = unlit ? new MeshBasicMaterial() : new MeshLambertMaterial({ vertexColors });
-  // Ordered coverage lets translucent knocked-out athletes and reconciliation
-  // corrections retain per-pixel depth with opaque, shared geometry.
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = "attribute float partAlpha; varying float vPartAlpha;\n" + shader.vertexShader
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPartAlpha = partAlpha;");
-    shader.fragmentShader = "varying float vPartAlpha;\n" + shader.fragmentShader.replace(
-      "#include <alphatest_fragment>",
-      `#include <alphatest_fragment>
-      vec2 pixel = floor(gl_FragCoord.xy);
-      vec2 p0 = mod(pixel, 2.0);
-      vec2 p1 = mod(floor(pixel * 0.5), 2.0);
-      float lo = 2.0 * p0.x + 3.0 * p0.y - 4.0 * p0.x * p0.y;
-      float hi = 2.0 * p1.x + 3.0 * p1.y - 4.0 * p1.x * p1.y;
-      if (vPartAlpha < (4.0 * lo + hi + 0.5) / 16.0) discard;`,
-    );
-  };
-  return material;
-}
-
 export class PartInstances {
   readonly mesh: InstancedMesh;
   readonly opacity: InstancedBufferAttribute;
+  private readonly court?: InstancedBufferAttribute;
+  private readonly bend?: InstancedBufferAttribute;
   dropped = 0;
-  constructor(root: Group, geometry: BufferGeometry, material: Material, capacity: number) {
+
+  constructor(root: Group, geometry: BufferGeometry, material: Material, capacity: number,
+    sculpted = false, bends = false,
+  ) {
     this.opacity = new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage);
     geometry.setAttribute("partAlpha", this.opacity);
+    if (sculpted) {
+      this.court = new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage);
+      geometry.setAttribute("partCourt", this.court);
+    }
+    if (bends) {
+      this.bend = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(DynamicDrawUsage);
+      geometry.setAttribute("partBend", this.bend);
+    }
     this.mesh = new InstancedMesh(geometry, material, capacity);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
@@ -71,7 +52,7 @@ export class PartInstances {
     this.mesh.instanceColor?.setUsage(DynamicDrawUsage);
     root.add(this.mesh);
   }
-  push(matrix: Matrix4, color: Color, alpha: number) {
+  push(matrix: Matrix4, color: Color, alpha: number, court = 0, bend?: Vector3) {
     if (this.mesh.count >= this.opacity.count) {
       this.dropped++;
       return -1;
@@ -80,6 +61,8 @@ export class PartInstances {
     this.mesh.setMatrixAt(index, matrix);
     this.mesh.setColorAt(index, color);
     this.opacity.setX(index, alpha);
+    this.court?.setX(index, court);
+    this.bend?.setXY(index, bend?.x ?? 0, bend?.z ?? 0);
     return index;
   }
   reset() {
@@ -88,17 +71,24 @@ export class PartInstances {
   }
   finish() {
     if (!this.mesh.count) return;
-    for (const attribute of [this.mesh.instanceMatrix, this.mesh.instanceColor!, this.opacity]) {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, this.mesh.count * attribute.itemSize);
-      attribute.needsUpdate = true;
-    }
+    this.upload(this.mesh.instanceMatrix);
+    this.upload(this.mesh.instanceColor!);
+    this.upload(this.opacity);
+    if (this.court) this.upload(this.court);
+    if (this.bend) this.upload(this.bend);
+  }
+
+  private upload(attribute: InstancedBufferAttribute) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, this.mesh.count * attribute.itemSize);
+    attribute.needsUpdate = true;
   }
 }
 
 export class AthleteBatch {
   readonly root = new Group();
   private readonly batches: Record<Solid, PartInstances>;
+  private readonly solids: PartInstances[];
   private readonly light: PartInstances;
   private readonly position = new Vector3();
   private readonly rotation = new Quaternion();
@@ -109,41 +99,51 @@ export class AthleteBatch {
   private readonly white = new Color(0xd1f2ff);
   private readonly direction = new Vector3();
   private readonly up = new Vector3(0, 1, 0);
+  private readonly bend = new Vector3();
+  private readonly inverse = new Quaternion();
+  private readonly sweptBounds = new Matrix4();
   bounds?: PoseBounds;
   alpha = 1;
   flash = false;
+  court: (typeof SCULPT_COURT)[keyof typeof SCULPT_COURT] = SCULPT_COURT.snow;
 
   constructor() {
     this.root.name = "athletes-and-projectiles";
-    const material = solidMaterial();
-    const carved = solidMaterial(false, true);
+    const projectile = new MeshLambertMaterial();
+    const glow = new MeshBasicMaterial();
+    addPartCoverage(projectile);
+    addPartCoverage(glow);
+    const carved = athleteMaterial(true);
+    const trim = athleteMaterial(false);
     this.batches = {
-      bevel: new PartInstances(this.root, solidGeometry.bevel(), material, 640),
-      box: new PartInstances(this.root, solidGeometry.box(), material, 400),
-      gem: new PartInstances(this.root, solidGeometry.gem(), material, 224),
-      round: new PartInstances(this.root, solidGeometry.round(), material, 100),
-      disc: new PartInstances(this.root, solidGeometry.disc(), material, 180),
-      pentagon: new PartInstances(this.root, solidGeometry.pentagon(), material, 36),
-      cone: new PartInstances(this.root, solidGeometry.cone(), material, 32),
-      tailored: new PartInstances(this.root, solidGeometry.tailored(), carved, SNOWBALL_SEATS * 20),
-      brim: new PartInstances(this.root, solidGeometry.brim(), carved, SNOWBALL_SEATS),
+      bevel: new PartInstances(this.root, solidGeometry.bevel(), carved, 640, true),
+      box: new PartInstances(this.root, solidGeometry.box(), trim, 400, true),
+      gem: new PartInstances(this.root, solidGeometry.gem(), projectile, 224),
+      round: new PartInstances(this.root, solidGeometry.round(), projectile, 100),
+      disc: new PartInstances(this.root, solidGeometry.disc(), projectile, 180),
+      pentagon: new PartInstances(this.root, solidGeometry.pentagon(), projectile, 36),
+      cone: new PartInstances(this.root, solidGeometry.cone(), carved, 32, true),
+      tailored: new PartInstances(this.root, solidGeometry.tailored(), athleteMaterial(true, true), SNOWBALL_SEATS * 20, true, true),
+      brim: new PartInstances(this.root, solidGeometry.brim(), carved, SNOWBALL_SEATS * 2, true),
     };
+    this.solids = Object.values(this.batches);
     for (const [shape, batch] of Object.entries(this.batches)) batch.mesh.name = `athlete-${shape}`;
     // Eight charge clusters plus every charged flight's eight tail pieces
     // and its ground dot. Leave space for glow in other court modes.
-    this.light = new PartInstances(this.root, solidGeometry.gem(), solidMaterial(true), SNOWBALL_SEATS * 3 + SNOWBALL_MAX_SHOTS * 9 + 16);
+    this.light = new PartInstances(this.root, solidGeometry.gem(), glow, SNOWBALL_SEATS * 3 + SNOWBALL_MAX_SHOTS * 9 + 16);
     this.light.mesh.name = "athlete-light";
   }
 
   reset() {
-    for (const batch of Object.values(this.batches)) batch.reset();
+    for (const batch of this.solids) batch.reset();
     this.light.reset();
     this.alpha = 1;
     this.flash = false;
+    this.court = SCULPT_COURT.snow;
   }
   finish() {
     let dropped = this.light.dropped;
-    for (const batch of Object.values(this.batches)) {
+    for (const batch of this.solids) {
       batch.finish();
       dropped += batch.dropped;
     }
@@ -165,16 +165,30 @@ export class AthleteBatch {
     this.matrix.compose(this.position.copy(from).lerp(to, .5), this.rotation, this.scale.set(width, length + .65, depth));
     this.submit(parent, this.batches[shape], color, this.alpha);
   }
+  limb(parent: Matrix4, color: number, from: Vector3, joint: Vector3, to: Vector3, width: number, depth = width) {
+    this.direction.subVectors(to, from);
+    const length = this.direction.length();
+    if (length < .01) return;
+    this.rotation.setFromUnitVectors(this.up, this.direction.divideScalar(length));
+    this.matrix.compose(this.position.copy(from).lerp(to, .5), this.rotation, this.scale.set(width, length + 3, depth));
+    this.bend.subVectors(joint, this.position).applyQuaternion(this.inverse.copy(this.rotation).invert());
+    this.bend.set(this.bend.x / width, 0, this.bend.z / depth);
+    this.submit(parent, this.batches.tailored, color, this.alpha, this.bend);
+  }
   glow(parent: Matrix4, color: number, x: number, y: number, z: number, size: number, alpha: number, elongation = 1) {
     this.matrix.makeScale(size, size * elongation, size).setPosition(x, y, z);
     this.submit(parent, this.light, color, alpha);
   }
-  private submit(parent: Matrix4, target: PartInstances, color: number, alpha: number) {
+  private submit(parent: Matrix4, target: PartInstances, color: number, alpha: number, bend?: Vector3) {
     if (alpha <= 0) return;
     this.matrix.premultiply(parent);
     this.bounds?.part(this.matrix);
+    // The displaced contour lies inside the union of the straight and translated bounds.
+    if (bend && this.bounds) {
+      this.bounds.part(this.sweptBounds.makeTranslation(bend.x, 0, bend.z).premultiply(this.matrix));
+    }
     this.color.setHex(color);
     if (this.flash) this.color.lerp(this.white, .35);
-    target.push(this.matrix, this.color, alpha);
+    target.push(this.matrix, this.color, alpha, this.court, bend);
   }
 }

@@ -5,6 +5,7 @@ import { projectCourt } from "../projection";
 // Author in simulation X/depth and projected lift. Applying the trapezoid to
 // each vertex keeps walls, rails and roof edges in the same space as the actors.
 export type Point = readonly [x: number, depth: number, lift: number];
+export type UV = readonly [u: number, v: number];
 type Project = (point: Point) => Point;
 
 export function winterPoint(x: number, depth: number, lift = 0) {
@@ -12,7 +13,6 @@ export function winterPoint(x: number, depth: number, lift = 0) {
   return artPoint(foot.x, foot.y, lift);
 }
 
-export const artSpace = ([x, y, lift]: Point): Point => artPoint(x, y, lift).toArray();
 const courtSpace = ([x, depth, lift]: Point): Point => winterPoint(x, depth, lift).toArray();
 
 export function randomSequence(seed: number) {
@@ -32,6 +32,7 @@ export function tint(a: number, b: number, t: number) {
 export class WinterMesh {
   private readonly positions: number[] = [];
   private readonly colors: number[] = [];
+  private readonly uvs: number[] = [];
 
   constructor(private readonly project: Project = courtSpace) {}
 
@@ -51,6 +52,14 @@ export class WinterMesh {
   shadedQuad(a: Point, b: Point, c: Point, d: Point, colors: readonly [number, number, number, number]) {
     this.triangle(a, b, c, colors[0], colors[1], colors[2]);
     this.triangle(a, c, d, colors[0], colors[2], colors[3]);
+  }
+
+  paintedQuad(a: Point, b: Point, c: Point, d: Point, uv: readonly [UV, UV, UV, UV], rgb: number) {
+    // Untouched UVs mark sculpted trim that shares a draw with the painting.
+    const first = this.positions.length / 3;
+    while (this.uvs.length < first * 2) this.uvs.push(-1, -1);
+    this.quad(a, b, c, d, rgb);
+    this.uvs.push(...uv[0], ...uv[1], ...uv[2], ...uv[0], ...uv[2], ...uv[3]);
   }
 
   /** A timber, block of ice or sill with a broad top and a stepped bevel. */
@@ -118,6 +127,10 @@ export class WinterMesh {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute("color", new Float32BufferAttribute(this.colors, 3));
+    if (this.uvs.length) {
+      while (this.uvs.length < this.positions.length / 3 * 2) this.uvs.push(-1, -1);
+      geometry.setAttribute("uv", new Float32BufferAttribute(this.uvs, 2));
+    }
     const mesh = new Mesh(geometry, material);
     mesh.name = name;
     return mesh;

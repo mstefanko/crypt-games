@@ -64,7 +64,7 @@ button:active {
 #stage > canvas { grid-area: 1 / 1; }
 #stage > canvas:first-child { position: relative; z-index: 1; }
 #stage > canvas[data-diorama] {
-  image-rendering: pixelated;
+  image-rendering: auto;
   pointer-events: none;
 }
 #court-renderer-notice:not([hidden]) {
@@ -1025,7 +1025,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   height: var(--snow-portrait-height);
   width: auto;
   margin: 0 0 7px;
-  image-rendering: pixelated;
+  image-rendering: auto;
   filter: drop-shadow(0 2px 2px #101721a8);
 }
 .snow-character-arrow {

@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { build } from "esbuild";
+import { sportPlayerCount } from "../sim/sports-spec";
 import { aimHeading, projectCourt } from "../src/projection";
 
 const hud = "canvas:not([data-diorama])";
@@ -37,9 +39,11 @@ async function registered(page: Page) {
       css: a.width > 0 && a.height > 0 && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height,
       backing: court.width === wants[0] && court.height === wants[1],
       pointer: getComputedStyle(court).pointerEvents,
+      filtering: getComputedStyle(court).imageRendering,
+      opaque: court.getContext("webgl2")?.getContextAttributes()?.alpha === false,
       rendered: Number(court.dataset.triangles) > 100 && Number(court.dataset.calls) > 1,
     };
-  }, [hud, world])).toEqual({ css: true, backing: true, pointer: "none", rendered: true });
+  }, [hud, world])).toEqual({ css: true, backing: true, pointer: "none", filtering: "auto", opaque: true, rendered: true });
   await clearColor(page, [0, 0, 0, 0]);
 }
 
@@ -102,7 +106,7 @@ async function aimAcrossCourt(page: Page) {
 test("Classic skips 3D downloads and keeps Snowball playable", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", req => {
-    if (/\/(?:court-[^/]+\.js|diorama\/(?:winter|alpenglow|hall)\.webp)/.test(req.url())) requests.push(req.url());
+    if (/\/(?:court-[^/]+\.js|diorama\/(?!portraits\.webp)[^/]+)/.test(req.url())) requests.push(req.url());
   });
   await page.goto("/games/cryptball/?sport=snowball&renderer=classic");
   await begin(page);
@@ -182,18 +186,48 @@ test("Snowball reaches the new foreground route and slides along the bank in ove
   await page.screenshot({ path: info.outputPath("near-bank.png") });
 });
 
-test("a missing vista only disables the optional court", async ({ page }) => {
-  let failed = false;
-  await page.route("**/diorama/alpenglow.webp*", route => {
-    failed = true;
-    return route.abort();
+for (const [sport, asset] of [["snowball", "alpenglow"], ["snowball", "grove"], ["cryptcheck", "ice"]]) {
+  test(`missing ${asset} falls back to Classic and permits a fresh 3D load`, async ({ page }) => {
+    let failed = false;
+    await page.route(`**/diorama/${asset}.webp*`, route => {
+      failed = true;
+      return route.abort();
+    }, { times: 1 });
+    await page.goto(`/games/cryptball/?sport=${sport}&renderer=three`);
+    await button(page, "Single player").click();
+    if (sport === "snowball") await button(page, "Begin").click();
+    await expect.poll(() => failed).toBe(true);
+    await playing(page, await ticks(page) + 15);
+    await expect(page.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
+    await expect(page.locator(world)).toHaveCount(0);
+    await button(page, "Retry 3D").click();
+    await registered(page);
   });
-  await page.goto("/games/cryptball/?sport=snowball&renderer=three");
-  await begin(page);
-  await expect.poll(() => failed).toBe(true);
-  await playing(page, await ticks(page) + 15);
-  await expect(page.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
-  await expect(page.locator(world)).toHaveCount(0);
+}
+
+test("each full Snowball lineup fits at the shot limit with native and boosted backings", async ({ page }, info) => {
+  // Keep synthetic match data and captures outside the production client.
+  const bundle = await build({
+    entryPoints: ["apps/cryptball/tests/diorama-load.ts"],
+    bundle: true, write: false, format: "iife", globalName: "stress",
+    define: { "import.meta.env.BASE_URL": JSON.stringify("/games/cryptball/") },
+  });
+  await page.route("**/stress.html", route => route.fulfill({ contentType: "text/html", body: "<canvas></canvas>" }));
+  await page.goto("/stress.html");
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const results = await page.evaluate(() => {
+    const stress: typeof import("./diorama-load") = Reflect.get(window, "stress");
+    return stress.run(document.querySelector("canvas")!);
+  });
+  expect(results).toHaveLength(16);
+  for (const { skin, scale, calls, triangles, dropped } of results) {
+    const label = `${skin} at ${scale}×`;
+    expect(calls, label).toBeGreaterThan(1);
+    expect(calls, label).toBeLessThanOrEqual(36);
+    expect(triangles, label).toBeLessThanOrEqual(85_000);
+    expect(dropped, label).toBe(0);
+  }
+  await info.attach("Snowball budgets", { body: JSON.stringify(results), contentType: "application/json" });
 });
 
 test.describe("Retina 3D court", () => {
@@ -262,7 +296,7 @@ test.describe("Retina 3D court", () => {
   });
 });
 
-for (const sport of ["cryptball", "cryptkick", "rift-volley", "cryptcheck", "crypt-dodge", "crypt-guardian"]) {
+for (const sport of ["cryptball", "cryptkick", "rift-volley", "cryptcheck", "crypt-dodge", "crypt-guardian"] as const) {
   test(`3D ${sport} plays in the crypt`, async ({ page }, info) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -275,6 +309,11 @@ for (const sport of ["cryptball", "cryptkick", "rift-volley", "cryptcheck", "cry
     await page.keyboard.down("d");
     await playing(page, await ticks(page) + 12);
     await page.keyboard.up("d");
+    await expect(page.locator(hud)).toHaveAttribute("data-rendered-players", String(sportPlayerCount(sport)));
+    const budget = await page.locator(world).evaluate(canvas => ({ ...canvas.dataset }));
+    expect(Number(budget.calls)).toBeLessThanOrEqual(26);
+    expect(Number(budget.triangles)).toBeLessThanOrEqual(60_000);
+    expect(Number(budget.dropped)).toBe(0);
     await page.screenshot({ path: info.outputPath(`${sport}.png`) });
     expect(errors).toEqual([]);
   });

@@ -1,65 +1,19 @@
-import { Group } from "three";
+import { DoubleSide, Group, MeshBasicMaterial, type Texture } from "three";
 import { TEAM_IDS, TEAMS, type TeamId } from "../../sim/team-identities";
 import { buildAtmosphere, HALL_FIXTURES } from "./arena-atmosphere";
 import { HALL_STYLE, type HallSport } from "./arena-floor";
 import { art, Batch, mix, variant, type Point } from "./arena-geometry";
 
-const CAST = [0x9c665d, 0xcb957a, 0x73505c, 0x684653, 0xd2a186, 0x7b5867];
-const COATS = [0x48446c, 0x46707a, 0x82546c, 0x586483, 0x9a7054, 0x393d56, 0x416158];
-
-function spectator(batch: Batch, sport: HallSport, x: number, depth: number, base: number, seed: number, row: number): void {
-  const stance = variant(seed + 34);
-  const stature = (stance < 0.23 ? 0.72 : 0.88) + variant(seed + 61) * 0.25;
-  const at = (a: number, y: number, z: number) => art(x + a * stature, depth + y, base + z * stature);
-  const amber = Math.max(0, 1 - Math.min(Math.abs(x - 112), Math.abs(x - 528)) / 68);
-  const cool = Math.max(0, 1 - Math.min(Math.abs(x - 277), Math.abs(x - 363)) / 64);
-  const light = (color: number) => mix(color, 0x353349, row * 0.13)
-    .lerp(mix(0x765e54, 0xffbd86, amber), amber * 0.31)
-    .lerp(mix(0x46586a, HALL_STYLE[sport].fire, cool * 0.55), cool * 0.23);
-  const skin = light(CAST[Math.floor(variant(seed + 18) * CAST.length)]);
-  const coat = light(COATS[Math.floor(variant(seed + 53) * COATS.length)]);
-  const hair = light(variant(seed + 82) > 0.54 ? 0x3c2d3b : 0x725653);
-  batch.beam(at(-1.25, 0.7, 0.55), at(-1.25, 2.4, 3), 1.35, 0x30354b);
-  batch.beam(at(1.25, 0.7, 0.55), at(1.25, 2.4, 3), 1.35, 0x30354b);
-  batch.prism(
-    [at(-1.8, -1, 2.2), at(1.8, -1, 2.2), at(2, 1.6, 2.2), at(-2, 1.6, 2.2)],
-    [at(-2.65, -1, 6), at(2.65, -1, 6), at(2.5, 1.6, 6), at(-2.5, 1.6, 6)], coat);
-  const cheers = stance > 0.72;
-  for (const side of [-1, 1]) {
-    const up = cheers && (side < 0 || seed % 2 === 0);
-    const elbow = at(side * 3.55, 1.2, up ? 7.8 : 4);
-    const hand = at(side * (up ? 3.2 : 2.4), up ? 1 : 2.8, up ? 10 : 3.6);
-    batch.beam(at(side * 2.05, 0.5, 5.4), up ? elbow : hand, 1.35, coat);
-    if (up) batch.beam(elbow, hand, 1.2, coat);
-    batch.ring(x + side * (up ? 3.2 : 2.4) * stature, depth + (up ? 1 : 2.8),
-      0.81 * stature, base + (up ? 9.9 : 3.7) * stature, base + (up ? 10.7 : 4.5) * stature, skin, 4, 0.8);
-  }
-  const head = 1.9 * stature;
-  batch.ring(x, depth + 0.33, head, base + 6.1 * stature, base + 9.6 * stature, skin, 6, 0.89);
-  const hood = seed % 4 === 0;
-  batch.ring(x, depth, head * (hood ? 1.27 : 1.06), base + (hood ? 8.75 : 9.25) * stature,
-    base + (hood ? 11.4 : 10.35) * stature, hood ? coat : hair, 6, hood ? 0.49 : 0.72);
-  if (seed % 3 === 0 || hood) {
-    const scarf = light(seed % 2 ? 0xb18e68 : 0x8da699);
-    batch.face([at(-2, 1.64, 6), at(2, 1.64, 6), at(1.6, 1.64, 5.2), at(-1.6, 1.64, 5.2)], scarf);
-    batch.face([at(0.9, 1.69, 5.5), at(1.8, 1.69, 5.5), at(1.9, 1.69, 3.2), at(1.05, 1.69, 3.4)], scarf);
-  }
-  for (const side of [-1, 1]) {
-    batch.face([at(side * 0.7 - 0.21, 1.4, 8.55), at(side * 0.7 + 0.21, 1.4, 8.55),
-      at(side * 0.7 + 0.21, 1.4, 8.05), at(side * 0.7 - 0.21, 1.4, 8.05)], 0x483944);
-  }
-}
-
 function terraces(batch: Batch, sport: HallSport): void {
   const style = HALL_STYLE[sport];
-  for (const [left, width, seed] of [[104, 157, 0], [379, 157, 120]] as const) {
+  for (const [left, width, mirror] of [[104, 157, false], [379, 157, true]] as const) {
     const facing = mix(style.stone, 0x20243b, 0.62);
     const coping = mix(style.stone, style.trim, 0.29);
     batch.box(left - 6, 99, width + 12, 28, -0.1, 3.4, facing);
     for (let row = 2; row >= 0; row--) {
       const height = 4 + row * 4.2;
       const depth = 117 - row * 5.7;
-      const aisle = left + (seed === 0 ? 64 : 85);
+      const aisle = left + (mirror ? 85 : 64);
       for (const [from, to] of [[left, aisle], [aisle + 8, left + width]]) {
         batch.box(from, depth - 0.7, to - from, 5.9, 0.1, height, facing);
         batch.box(from, depth + 3.9, to - from, 1.6, height - 0.65, height + 0.22, coping);
@@ -69,13 +23,16 @@ function terraces(batch: Batch, sport: HallSport): void {
         batch.box(aisle, depth + step * 2.85, 8, 2.85, 0.08, top, style.stone);
         batch.box(aisle + 0.25, depth + (step + 1) * 2.85 - 0.6, 7.5, 0.6, top, top + 0.22, coping);
       }
-      for (let col = 0; col < 15; col++) {
-        const index = seed + col + row * 19;
-        const x = left + 5 + col * 10.4 + (row % 2 - 0.5) * 2 + variant(index) * 2;
-        if ((x > aisle - 3 && x < aisle + 11) || variant(index + 31) < 0.12) continue;
-        spectator(batch, sport, x, depth + 0.45 + variant(index + 3) * 1.65, height - 0.03, index, row);
-      }
     }
+    // The front balustrade covers the straight lower edge of the cutout.
+    // The painted rows sit in front of the terraces and behind that rail.
+    const deck = 122.2;
+    const bottom = 3.8;
+    const top = bottom + width * 152 / 768;
+    const tint = mix(0xa7adc1, style.stone, 0.14);
+    const u = mirror ? 1 : 0;
+    batch.paintedQuad([art(left, deck, top), art(left + width, deck, top),
+      art(left + width, deck, bottom), art(left, deck, bottom)], [tint, tint, tint, tint], u, 1, 1 - u, 0);
     batch.box(left - 5, 123.5, width + 10, 2.5, 0, 4.7, facing);
     batch.box(left - 5, 123.5, width + 10, 3.5, 4.7, 5.7, coping);
     for (let i = 0; i < 8; i++) {
@@ -305,17 +262,39 @@ function sideGalleries(batch: Batch, sport: HallSport): void {
   }
 }
 
-export function buildStands(sport: HallSport) {
+export function buildStands(sport: HallSport, gallery?: Texture) {
   const style = HALL_STYLE[sport];
   const architecture = new Batch();
   const flames = new Batch();
   terraces(architecture, sport);
   centerpiece(architecture, sport);
   sideGalleries(architecture, sport);
+  // Continue the side galleries into the foreground, leaving an open
+  // central aisle for the score and touch prompts below the court.
+  for (const side of [-1, 1]) {
+    const masonry = mix(0x162138, style.stone, .35);
+    const lip = mix(style.stone, style.trim, .14);
+    for (let step = 0; step < 4; step++) {
+      const width = 128 - step * 7;
+      const x = side < 0 ? 0 : 640 - width;
+      const y = 352 + step * 9;
+      const h = 1 + step * 2.25;
+      const cut = width / 4;
+      for (let block = 0; block < 4; block++) {
+        const left = x + cut * block;
+        const stone = masonry.clone().multiplyScalar(.91 + .17 * variant(step * 4 + block));
+        architecture.box(left, y, cut - .4, 9, -2, h, stone);
+        architecture.box(left, y, cut - .4, .85, h, h + .2, lip);
+      }
+    }
+    const x = 320 + side * 215;
+    architecture.ring(x, 359, 13.4, 0, 3.4, masonry, 8, .95);
+    architecture.ring(x, 359, 11.6, 3.4, 4.2, lip, 8, .95);
+  }
   const clubs = [heraldry(sport, 0, architecture), heraldry(sport, 1, architecture)] as const;
 
   for (const [i, [x, y]] of HALL_FIXTURES.entries()) {
-    const tall = i === 0 || i === 1;
+    const tall = i < 2 || y > 320;
     const base = tall ? 13 : 8;
     const bounce = mix(style.stone, style.fire, 0.18);
     const rim = mix(style.trim, style.fire, 0.29);
@@ -337,8 +316,23 @@ export function buildStands(sport: HallSport) {
   }
 
   const lamp = flames.mesh("lamp-flames");
+  const masonry = new MeshBasicMaterial({
+    map: gallery ?? null, vertexColors: true, side: DoubleSide, alphaTest: gallery ? 0.32 : 0, alphaToCoverage: !!gallery,
+  });
+  masonry.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
+      #ifdef USE_MAP
+        vec4 spectators = texture2D(map, vMapUv);
+        diffuseColor *= mix(vec4(1.), spectators, step(-.5, vMapUv.x));
+      #else
+        if (vUv.x >= 0.) discard;
+      #endif
+    `);
+  };
+  // Geometry-only callers still use the same batch, with empty seats.
+  if (!gallery) masonry.defines = { USE_UV: "" };
   return {
-    objects: [architecture.mesh("terraces-and-fixtures"), ...clubs.map(club => club.group), lamp, buildAtmosphere(sport)],
+    objects: [architecture.mesh("terraces-and-fixtures", masonry), ...clubs.map(club => club.group), lamp, buildAtmosphere(sport)],
     clubs,
     sample(tick: number, reduced: boolean) {
       const beat = reduced ? 0 : 0.62 * Math.sin(tick * 0.11) + 0.38 * Math.sin(tick * 0.19 + 1.2);

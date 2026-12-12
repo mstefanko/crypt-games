@@ -3,6 +3,7 @@ import { Mesh, MeshBasicMaterial, Scene } from "three";
 import { describe, expect, it } from "vitest";
 import { COURT } from "../sim/spec";
 import { createArena } from "../src/diorama/arena";
+import { buildBoards } from "../src/diorama/arena-equipment";
 import type { HallSport } from "../src/diorama/arena-floor";
 import { projectCourt } from "../src/projection";
 
@@ -11,9 +12,8 @@ const SPORTS: HallSport[] = ["cryptball", "cryptkick", "cryptcheck", "rift-volle
 describe("indoor hall baked lighting", () => {
   it.each(SPORTS)("keeps the %s front rail below the playable floor edge", sport => {
     const scene = new Scene();
-    createArena(scene, sport);
-    const boards = scene.getObjectByName("perimeter");
-    if (!(boards instanceof Mesh)) throw new Error("Missing court boards");
+    const boards = buildBoards(sport).mesh("perimeter");
+    scene.add(boards);
     const vertices = boards.geometry.getAttribute("position");
     const nearEdge = projectCourt(0, COURT.halfWidth, sport).y;
     const railStart = projectCourt(0, COURT.halfWidth + 2, sport).y;

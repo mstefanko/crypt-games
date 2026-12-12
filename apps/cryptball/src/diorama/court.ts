@@ -1,3 +1,4 @@
+import { loadCourtPaint } from "./court-paint";
 import { addCourtLights } from "./lighting";
 import { addVista, loadVista } from "./vista";
 import { DioramaStage } from "@onepage/game-runtime-three";
@@ -11,9 +12,9 @@ import { createArena } from "./arena";
 export const createCourt: CreateCourt = async (canvas, sport, signal) => {
   const winter = isSnowballSport(sport);
   // Download first. A cancelled loading screen should never occupy a GL context.
-  const vista = await loadVista(winter, signal);
+  const [vista, paint] = await Promise.all([loadVista(winter, signal), loadCourtPaint(sport, signal)]);
   signal?.throwIfAborted();
-  const stage = new DioramaStage(canvas);
+  const stage = new DioramaStage(canvas, { antialias: true, alpha: false });
   const { scene, renderer } = stage;
   // Three reports shader link failures through its diagnostic hook rather
   // than throwing. A missing draw must not leave an invisible player on court.
@@ -29,9 +30,9 @@ export const createCourt: CreateCourt = async (canvas, sport, signal) => {
   try {
     const placeVista = addVista(scene, vista, winter);
     addCourtLights(scene, winter);
-    const poses = winter ? new Map<string, PoseBounds>() : undefined;
-    const scenery = poses ? createWinter(scene, poses) : createArena(scene, sport);
-    const athletes = await createAthletes(scene, signal, poses);
+    const poses = new Map<string, PoseBounds>();
+    const scenery = "snow" in paint ? createWinter(scene, poses, paint) : createArena(scene, sport, paint);
+    const athletes = await createAthletes(scene, signal, winter ? poses : undefined);
     signal?.throwIfAborted();
     // Submit all program variants while the surface is still detached.
     // Disposing on cancellation also releases any pending compile checks.

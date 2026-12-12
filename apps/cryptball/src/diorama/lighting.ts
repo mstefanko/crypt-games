@@ -10,6 +10,10 @@ const HALL_LIGHT = {
   key: 0xffe1ba, direction: [-6, 7, 4], fill: 0xb1afff, ground: 0xa799d6,
 } as const;
 
+export const SCULPT_COURT = { snow: 0, hall: 1, ice: 2 } as const;
+
+// Projectile solids still use the scene lights. The sculpted athletes use
+// their own view-space grade so the highlight follows the camera.
 export function addCourtLights(scene: Scene, winter: boolean) {
   const rig = winter ? ALPINE_LIGHT : HALL_LIGHT;
   const key = new DirectionalLight(rig.key, 2.05);

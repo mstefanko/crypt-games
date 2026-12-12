@@ -7,7 +7,8 @@ import { SNOWBALL_CLOCK_TICKS } from "../sim/modes/snowball/spec";
 import { createCryptballSession } from "../sim/session";
 import type { CourtActor, CourtFrame } from "../src/diorama/types";
 import { addSteam, addTracks } from "../src/diorama/winter-motion";
-import { addWeather } from "../src/diorama/winter-weather";
+import { addBootPowder } from "../src/diorama/winter-powder";
+import { addWeather, moteProfile } from "../src/diorama/winter-weather";
 import { WinterArena, winterImpactDepth } from "../src/winter-arena";
 
 function frame(sportId: "snowball" | "snowball-teams" = "snowball"): CourtFrame {
@@ -156,6 +157,32 @@ describe("Alpine weather", () => {
     step(15, 283, .6, 15.1);
     expect(locations(powder)).not.toEqual(frozen);
     expect(powder.count).toBe(6);
+  });
+
+  it("uses low aligned spray for skids and broader raised chips for landings in one batch", () => {
+    const group = new Group();
+    const draw = addBootPowder(group);
+    const powder = object(group, "snowball footfall powder");
+    const contact = { x: 280, y: 242, tick: 10, direction: 0, wind: 0 };
+    draw.emit("skid", contact);
+    draw.emit("landing", contact);
+    draw.draw(15);
+    expect(group.children).toHaveLength(1);
+    expect(powder.count).toBe(20);
+    const profile = powder.geometry.getAttribute("moteShape");
+    expect(profile.getX(0)).toBe(moteProfile.scuff);
+    expect(profile.getX(1)).toBe(moteProfile.spray);
+    expect(profile.getX(8)).toBe(moteProfile.drift);
+    expect(profile.getX(9)).toBe(moteProfile.chip);
+    const points = locations(powder);
+    expect(Math.max(...points.slice(9).map(point => point.lift))).toBeGreaterThan(Math.max(...points.slice(1, 8).map(point => point.lift)));
+    const matrix = new Matrix4();
+    const aspect = (index: number) => {
+      powder.getMatrixAt(index, matrix);
+      const m = matrix.elements;
+      return Math.hypot(m[0]!, m[1]!, m[2]!) / Math.hypot(m[4]!, m[5]!, m[6]!);
+    };
+    expect(aspect(1)).toBeGreaterThan(aspect(9) * 2);
   });
 
   it("clears contact effects on rewinds and new Teams rounds and bounds the added geometry", () => {

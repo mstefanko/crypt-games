@@ -1,15 +1,12 @@
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
 import { birchBend, loft, oval, type Vertex } from "./winter-cover-shapes";
-import { randomSequence, tint, WinterMesh, type Point } from "./winter-mesh";
+import { tint, type WinterMesh, type Point } from "./winter-mesh";
+import { paintedFir, paintedLodge } from "./winter-painting";
 
 type Cover = (typeof SNOW_COVER)[number];
 const snow = 0xd9e2f5;
-const ice = 0x8d9bc9;
 const white = 0xefe7f2;
-const bark = [0x9d644b, 0xb98060, 0x7f503f, 0x694252, 0x874d42, 0xab7051];
 const wood = 0x905a47;
-const endgrain = 0xc99163;
-const iron = 0x494062;
 const gold = 0xe5a341;
 const goldLight = 0xffca61;
 const rails = [0x713c3a, 0x904638, 0xaf583e, 0xbc684b, 0xc77a54, 0x9d4c3a, 0x743934, 0x653a3d];
@@ -19,10 +16,6 @@ const leather = [0xce7b28, 0x96502d, 0x82402c, 0xa95f26, 0xc9812e, gold,
   0xeab052, 0xf0b94f, 0xffdb79, goldLight, 0xf7b53f, 0xec962a];
 const binding = [0x914831, 0x914831, 0x78362e, 0x72322a, 0x78362e, 0x914831,
   0xb4572a, 0xc5622e, 0xeb9040, 0xec8b37, 0xb4572a, 0x98452d];
-
-function nail(mesh: WinterMesh, x: number, y: number, h: number) {
-  mesh.block(x, y, h, 1, .4, .85, iron, 0x9a8c9b);
-}
 
 function foundation(mesh: WinterMesh, p: Cover) {
   // A collar of wind-packed snow touches all four collision faces at ground level.
@@ -241,56 +234,6 @@ function snowman(mesh: WinterMesh, p: Cover) {
   }
 }
 
-/** Overlapping bough skirts under sculpted drifts with a dark seam at each tier. */
-export function fir(mesh: WinterMesh, x: number, y: number, width: number, depth: number,
-  height: number, variant: number, distant = false) {
-  const palette = [0x376856, 0x315d55, 0x3c6f5c, 0x2b6159];
-  const green = palette[variant % palette.length]!;
-  const needles = distant ? tint(green, 0x4a5276, .39) : green;
-  const lower = tint(needles, 0x172d37, .78);
-  const snowBlue = distant ? 0xa5add2 : 0x99abd3;
-  const snowTop = distant ? 0xdcdff1 : 0xf0e9f2;
-  const lean = Math.sin(variant * 1.87) * .13 - .035;
-  const phase = variant * 2.39996;
-  mesh.beam([x, y, 0], [x + width * lean, y, height * .84],
-    width * .166, width * .028, 6, bark);
-  const tiers = distant
-    ? height < 45 ? [[.28, 1], [.54, .69], [.78, .39]]
-      : [[.25, 1], [.46, .80], [.65, .57], [.83, .32]]
-    : [[.22, 1], [.38, .93], [.54, .77], [.69, .58], [.83, .40], [.897, .224]];
-  const sides = distant ? 12 : 24;
-  for (const [tier, [level, spread]] of tiers.entries()) {
-    const top = tier === tiers.length - 1;
-    const crest = top ? 1 : Math.min(.981, level + (distant ? .285 : .19));
-    const branches = distant ? 3 : tier % 2 ? 7 : 6;
-    const leanX = width * (.077 * Math.cos(phase + tier * .84) * spread + lean * level);
-    const leanY = depth * .15 * Math.sin(phase + tier * 1.67) * spread;
-    const section = (r: number, h: number, drape: number, c: number, edge: number): Vertex[] =>
-      Array.from({ length: r ? sides : 1 }, (_, i): Vertex => {
-        const angle = 2 * Math.PI * i / sides;
-        const wave = angle + phase + tier * 1.17;
-        const lobes = .5 + .5 * Math.cos(branches * (angle + tier * .289 + phase * .43));
-        const shelf = .69 + .39 * lobes + .115 * Math.cos(wave) + .09 * Math.sin(2 * wave);
-        const overhang = Math.sin(wave * 2 + .8) * .073 + Math.cos(wave - .8) * .044;
-        const sag = .052 * lobes + .025 * Math.cos(wave - .7);
-        const reach = r * spread * (shelf + (edge > .5 ? overhang : 0));
-        const lift = height * (r ? Math.min(h - drape * sag, crest - .007) : crest);
-        const highlight = edge * (.42 + .3 * Math.sin(angle) - .22 * Math.cos(angle));
-        return [[x + leanX + width * reach * Math.cos(angle), y + leanY + depth * reach * Math.sin(angle), lift],
-          tint(c, edge > .5 ? snowTop : 0x839e88, highlight)];
-      });
-    loft(mesh, [
-      section(.22, level + .029, 0, lower, .11),
-      section(1, level - .008, 1, lower, .19),
-      section(.87, level + .039, .85, needles, .23),
-      section(.85, level + .064, 1.23, snowBlue, .51),
-      section(.71, level + .102, .67, tint(snowBlue, snowTop, .55), .82),
-      section(.34, level + (crest - level) * .72, .08, snowTop, .76),
-      section(0, crest, 0, snowTop, .71),
-    ]);
-  }
-}
-
 function birch(mesh: WinterMesh, p: Cover) {
   const { x, y } = p;
   snowFoot(mesh, p);
@@ -370,223 +313,6 @@ function birch(mesh: WinterMesh, p: Cover) {
   }
 }
 
-function window(mesh: WinterMesh, x: number, y: number, base: number, width: number, height: number) {
-  mesh.block(x, y, base - 1.1, width + 3, 1.52, height + 2.4, 0x624452, 0xb78b6d, .23);
-  mesh.block(x, y + .8, base, width, .58, height, 0xf5ac66, 0xffddb1, .16);
-  const face = y + 1.105;
-  mesh.quad([x - width / 2 + .25, face, base + .2], [x + width / 2 - .25, face, base + .2],
-    [x + width / 2 - .25, face, base + height - .22], [x - width / 2 + .25, face, base + height - .22],
-    0xffda89, 0xd9775a);
-  mesh.block(x, face, base + height * .55, width + .08, .49, .9, 0x8b554b, 0xc78561);
-  mesh.block(x, face, base, 1.1, .62, height, 0x8f544b, 0xc78561);
-  mesh.block(x, face + .45, base - 1.15, width + 4.51, 2.4, 1.33, 0x8b5760, 0xc19b89, .22);
-  mesh.rings(x + .65, face + .3, width * .51, 1.24, 7,
-    [[base + .15, .94, ice], [base + .98, .75, snow], [base + 1.15, 0, white]], 75);
-}
-
-function dormer(mesh: WinterMesh, x: number, y: number) {
-  const half = 10.4, front = y + 11.1;
-  const sill = 66.4, spring = 77.2, ridge = 87.2;
-  mesh.block(x, front - 2.55, sill, 2 * half, 5.17, spring - sill, 0x925e5e, 0xb78672);
-  mesh.triangle([x - half, front, spring], [x + half, front, spring], [x, front, ridge], 0xa37463);
-  for (const side of [-1, 1]) {
-    mesh.triangle([x + side * half, front, sill], [x + side * half, front, spring],
-      [x + side * half, y + .7, spring], 0x7b5965);
-    const edge = x + side * (half + 1.4);
-    mesh.quad([x, y - 1, ridge + .68], [edge, y + 1.25, spring + .39],
-      [edge, front + .95, spring + .39], [x, front + .95, ridge + .68], 0x5f526e);
-    mesh.quad([x, y - 1, ridge + 2.3], [edge, y + 1.25, spring + 2.18],
-      [edge, front + 1.06, spring + 2.18], [x, front + 1.06, ridge + 2.3], snow, white);
-    mesh.beam([x, front + .99, ridge + 1.8], [edge, front + 1.09, spring + 1.49], .82, .78, 4,
-      [0x8d7894, 0xb7a9c4, 0xe3e7f6, snow]);
-  }
-  window(mesh, x, front + .22, sill + .8, 8.4, 8.6);
-  mesh.block(x, front + .15, spring + 1.55, 2.6, .62, 1.7, 0x675267, 0xa5898d, .19);
-}
-
-export function cabinChimney(p: Cover): Point {
-  return [p.x - p.width * .28, p.y + 4.45, p.height];
-}
-
-function lodgeRoof(mesh: WinterMesh, p: Cover, eave: number, ridge: number) {
-  const { x, y, width, depth } = p;
-  const left = x - width / 2 - 1.85, right = x + width / 2 + 1.85;
-  const edgeH = eave - 1.25, overhang = depth / 2 + 2.25;
-  const random = randomSequence(8431);
-  // Standing copper seams and a shadowed fascia stay visible beneath the snowshed.
-  for (const side of [-1, 1]) {
-    const roof = (a: number, t: number, lift = 0): Point =>
-      [a, y + side * overhang * t, ridge + (edgeH - ridge) * t + lift];
-    const copper = side === 1 ? 0x9f5a59 : 0x695570;
-    for (let i = 0; i < 17; i++) {
-      const a = left + (right - left) * i / 17;
-      const b = left + (right - left) * (i + 1) / 17;
-      const panel = tint(copper, 0xd09273, random() * .35);
-      mesh.quad(roof(a, 0), roof(b, 0), roof(b, 1), roof(a, 1), panel, tint(panel, 0x593e56, .41));
-      mesh.quad(roof(a, 0), roof(a + .68, 0, .4), roof(a + .68, 1, .4), roof(a, 1),
-        tint(panel, 0xf0ae86, .55), panel);
-    }
-    mesh.quad(roof(left, 1), roof(right, 1), roof(right, 1, -2.5), roof(left, 1, -2.5), 0x9c6262, 0x4e3a50);
-    mesh.quad(roof(left, 1, -2.5), roof(right, 1, -2.5), roof(right, .83, -8.2), roof(left, .83, -8.2),
-      0x483549, 0x5f3949);
-    for (const a of [left, right]) {
-      mesh.beam(roof(a, 0, -.65), roof(a, 1, -.65), 1.16, 1.05, 4,
-        [0x786077, 0xb07a6b, 0xd69c84, 0x583d54]);
-    }
-
-    // The ridge is continuous across both slopes. Variable fall lines, crests
-    // and rolled cornices bring depth to the snow without a second roof object.
-    const columns = 26;
-    const snowColor = side > 0 ? 0xbdc8e7 : 0xa6b4dc;
-    const layers = Array.from({ length: columns + 1 }, (_, i) => {
-      const a = left + (right - left) * i / columns;
-      const drift = .5 + .29 * Math.sin(i * .53) + .16 * Math.sin(i * 1.17 + .7);
-      const lip = (side === 1 ? .70 : .76) + .19 * drift + .037 * Math.sin(i * 1.69);
-      const crest = .31 + .06 * Math.sin(i * .81);
-      const thickness = 1.45 + drift * 1.77;
-      return {
-        points: [roof(a, 0, 1.7 + drift * .86), roof(a, crest, thickness + .8), roof(a, lip * .81, thickness + .4),
-          roof(a, lip, thickness), roof(a, lip + .023, .95), roof(a, lip + .027, .06)],
-        colors: [0xdcdaf0, tint(snowColor, white, .25 + drift * .41), tint(snowColor, ice, .26 + drift * .22),
-          tint(snowColor, white, .28 + drift * .17), tint(snowColor, ice, .42), 0x756c9e],
-      };
-    });
-    for (let i = 1; i <= columns; i++) {
-      const a = layers[i - 1]!, b = layers[i]!;
-      for (let row = 1; row < a.points.length; row++) {
-        mesh.shadedQuad(a.points[row - 1]!, b.points[row - 1]!, b.points[row]!, a.points[row]!,
-          [a.colors[row - 1]!, b.colors[row - 1]!, b.colors[row]!, a.colors[row]!]);
-      }
-      if (side > 0 && i % 4 === 1) {
-        const [aX, aY, aH] = a.points[4]!;
-        mesh.triangle([aX - .44, aY, aH], [aX + .69, aY, aH],
-          [aX + .27, aY + .4, aH - 2.5 - 1.5 * random()], 0xd8e8f7, 0xb9cbea, 0x7c94c8);
-      }
-    }
-    for (const i of [0, columns]) {
-      const end = layers[i]!;
-      for (let row = 1; row < end.points.length; row++) {
-        const a = end.points[row - 1]!, b = end.points[row]!;
-        mesh.quad(a, b, roof(b[0], Math.abs(b[1] - y) / overhang),
-          roof(a[0], Math.abs(a[1] - y) / overhang), 0xb9c5e8, 0x8186b6);
-      }
-    }
-  }
-
-  const front = y + depth / 2;
-  for (const a of [x - 54, x - 23, x + 11, x + 51]) {
-    mesh.beam([a, front + .28, eave - 12], [a, front + 1.88, edgeH - 2.75],
-      1.72, 1.48, 4, [0x855049, 0x6f424c, 0xa66e60, 0xc88466]);
-    mesh.beam([a, front - 1.35, edgeH - 3.79], [a, front + 2.36, edgeH - 3.79],
-      1.31, 1.25, 4, [0x5f3c50, 0x825048, 0x925c51], 0xb97e62);
-  }
-  const bulbs = [0xffca70, 0xfdb47a, 0x90d6bd, 0xffce8c, 0xf18b80];
-  const center = y + overhang + .16;
-  for (let i = 0; i < 25; i++) {
-    const a = left + 3.25 + i * (right - left - 6.5) / 25;
-    const b = left + 3.25 + (i + 1) * (right - left - 6.5) / 25;
-    const cable = (i: number) => edgeH - 2.1 - 2.7 * Math.abs(Math.sin(i * Math.PI / 8));
-    const h = cable(i);
-    mesh.beam([a, center, h], [b, center, cable(i + 1)], .22, .22, 3, [0x3a3449]);
-    const warm = bulbs[i % bulbs.length]!;
-    mesh.block(a, center + .015, h - 1.88, 1.45, .95, 1.85, warm, tint(warm, 0xfff2bc, .72), .32);
-  }
-}
-
-function cabin(mesh: WinterMesh, p: Cover) {
-  const { x, y } = p;
-  const left = x - p.width / 2, right = x + p.width / 2;
-  const back = y - p.depth / 2, front = y + p.depth / 2;
-  const eave = 57, ridge = 89;
-  mesh.block(x, y, 0, p.width, p.depth, 5.7, 0x57546f, 0x9891ac, .9);
-  mesh.block(x, y, 5.65, p.width - 1.1, p.depth - 1, 51, 0x593846, 0x6b4e58);
-  for (let i = 0; i < 13; i++) {
-    const a = left + 3.65 + i * 9.65;
-    mesh.block(a, front - .45, 1.35 + (i % 3) * .39, 6.5 + (i % 4) * .7, 1.41, 3.15,
-      i % 3 === 0 ? 0x79708c : 0x675f7a, 0xa298b0, .46);
-  }
-  for (let course = 0; course < 10; course++) {
-    const h = 5.95 + course * 5.02;
-    const cedar = [0x9c5d50, 0x9c6557, 0xb77862, 0xae6c56][course % 4]!;
-    const face = tint(cedar, 0x513849, course > 7 ? .58 : course < 2 ? .22 : .07);
-    mesh.block(x, y, h, p.width, p.depth, 4.91, face, tint(face, 0xe3a77e, .22), 1.03);
-    for (const side of [-1, 1]) {
-      const a = x + side * (p.width / 2 - 2.25);
-      const depth = front - 2.5;
-      if (course % 2 === 0)
-        mesh.beam([a, depth - .4, h + 2.39], [a, front + .08, h + 2.39], 2.32, 2.35, 8, bark, endgrain);
-      else
-        mesh.beam([a, depth - .55, h + 2.43], [a + side * 2.29, depth - .55, h + 2.43], 2.25, 2.36, 8, bark, endgrain);
-    }
-  }
-  const random = randomSequence(156);
-  for (let i = 0; i < 74; i++) {
-    const a = left + 4 + random() * (p.width - 15);
-    const h = 7.2 + (i % 10) * 5.02 + random() * 2.2;
-    const width = 1.4 + random() * 10;
-    mesh.triangle([a, front + .033, h], [a + width, front + .033, h + .23],
-      [a + width * .29, front + .033, h + .63], i % 3 ? 0x80545a : 0xcb9069);
-  }
-
-  // Tight board-and-batten gables and an exposed row of staggered shake ends.
-  for (const end of [left, right]) {
-    mesh.triangle([end, back, eave - 2.2], [end, front, eave - 2.2], [end, y, ridge], 0x8a6263, 0x9f6b60, 0xa47868);
-    for (let i = 0; i < 6; i++) {
-      const depth = (i - 2.5) * 3.7;
-      const top = ridge - Math.abs(depth) / (p.depth / 2) * (ridge - eave);
-      mesh.block(end + Math.sign(end - x) * .15, y + depth, eave - 2, .46, .48, top - eave + .2, 0xa77a67, 0xc5997c);
-    }
-  }
-  lodgeRoof(mesh, p, eave, ridge);
-
-  // Round-top door, forge-metal strap hinges, sill and amber coach lamp.
-  const doorX = x - 11;
-  mesh.block(doorX, front + .3, 5.5, 18.7, 1.5, 30.5, 0x4c3b52, 0x9b685a, .35);
-  mesh.rings(doorX, front + .27, 9.35, .75, 10, [[35, 1, 0x684a56], [39.5, .68, 0x9b685a], [41, 0, 0xa27563]], 4, .018);
-  for (let i = 0; i < 7; i++) {
-    const a = doorX - 6.6 + i * 2.2;
-    mesh.block(a, front + 1.13, 6, 2.04, .54, 30.8 + 3.15 * Math.sin((i + .5) / 7 * Math.PI),
-      i % 2 ? 0x724c55 : 0x80545a, 0xaa7865, .11);
-  }
-  for (const h of [12.5, 29.2]) {
-    mesh.block(doorX - 5.07, front + 1.53, h, 5.95, .8, 1.2, iron, 0x756274, .22);
-    nail(mesh, doorX - 3.25, front + 1.96, h + .26);
-  }
-  mesh.block(doorX + 4.7, front + 1.7, 18.2, 1.35, .8, 2, 0x9c6754, 0xeeaf73, .2);
-  mesh.block(doorX, front + .9, 1.3, 21.4, 3.9, 4.55, 0x91819a, 0xc2b6c9, .43);
-  const lamp = doorX + 15;
-  mesh.block(lamp, front + 1.9, 30.6, 4.5, 3.1, 1.2, iron, 0x945f55, .27);
-  mesh.block(lamp, front + 1.82, 31.7, 3.5, 2.8, 5.3, 0xffb660, 0xffe3a0, .19);
-  mesh.block(lamp, front + 1.83, 36.85, 5, 3.65, 1.63, iron, 0xd2b4aa, .33);
-  mesh.beam([lamp, front + 1.9, 38.15], [lamp, front + .15, 40.5], .56, .53, 5, [iron]);
-  window(mesh, x - 39, front + .37, 18, 18.5, 17.5);
-  window(mesh, x + 30, front + .37, 19, 23, 18.5);
-  for (const [center, width, base, height] of [[x - 39, 18.5, 18, 17.5], [x + 30, 23, 19, 18.5]]) {
-    for (const side of [-1, 1]) {
-      const a = center + side * (width / 2 + 4.09);
-      mesh.block(a, front + .61, base, 4.6, 1.31, height, 0x687a80, 0x91a5a1, .28);
-      for (let i = 1; i <= 5; i++)
-        mesh.block(a, front + 1.26, base + i * height / 6, 3.38, .43, .63, 0x536471, 0x82918a);
-    }
-  }
-  dormer(mesh, x + 29, y);
-
-  const [cx, cy, top] = cabinChimney(p);
-  for (let h = 71, i = 0; h < top - 3; h += 4.2, i++) {
-    mesh.block(cx, cy, h, 10.4, 7.45, 4, i % 2 ? 0xa97f84 : 0x8d6878, 0xb6929a, .27);
-    for (const side of [-1, 1]) {
-      const a = cx + side * (i % 2 ? 1.9 : 3.4);
-      mesh.block(a, cy + 3.76, h + 1.14, .48, .31, 2.78, 0x785769, 0x785769);
-    }
-  }
-  mesh.block(cx, cy, top - 4.35, 12.45, 8.9, 2.4, 0x8b697c, 0xb59bab, .37);
-  for (const side of [-1, 1]) {
-    mesh.block(cx + side * 5, cy, top - 2, 2.4, 9, 2, 0xa2a6ca, snow, .56);
-    mesh.block(cx, cy + side * 3.54, top - 2.1, 8, 1.97, 1.88, ice, snow, .45);
-  }
-  mesh.block(cx, cy, top - 2.75, 8.15, 5.41, .35, 0x524054, 0x42374f);
-}
-
 export function buildCover(mesh: WinterMesh, cover: Cover) {
   switch (cover.kind) {
     case "yard-mound": mound(mesh, cover); break;
@@ -595,9 +321,12 @@ export function buildCover(mesh: WinterMesh, cover: Cover) {
     case "yard-snowman": snowman(mesh, cover); break;
     case "yard-spruce":
       snowFoot(mesh, cover);
-      fir(mesh, cover.x, cover.y, 26, 18, cover.height, 14);
+      paintedFir(mesh, cover.x, cover.y, 26, 18, cover.height, 1, 0xffffff, true);
       break;
     case "yard-birch": birch(mesh, cover); break;
-    case "yard-cabin": cabin(mesh, cover); break;
+    case "yard-cabin":
+      foundation(mesh, cover);
+      paintedLodge(mesh, cover);
+      break;
   }
 }

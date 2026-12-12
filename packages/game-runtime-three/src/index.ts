@@ -30,8 +30,13 @@ export class DioramaStage {
   readonly renderer: WebGLRenderer;
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: false });
+  constructor(canvas: HTMLCanvasElement, options?: Pick<WebGLContextAttributes, "alpha" | "antialias">) {
+    // Three always allocates an alpha channel when it creates the context.
+    // Opaque worlds using sample coverage need alpha for the sample mask only,
+    // otherwise the browser composites the covered edges a second time.
+    const context = options && canvas.getContext("webgl2", { ...options });
+    if (context === null) throw new Error("Could not create the diorama WebGL2 context");
+    this.renderer = new WebGLRenderer({ canvas, context, antialias: options?.antialias ?? false });
     this.camera.rotation.x = -TILT;
   }
 

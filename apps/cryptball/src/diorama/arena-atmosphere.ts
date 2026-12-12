@@ -2,7 +2,7 @@ import { DoubleSide, MeshBasicMaterial } from "three";
 import { art, Batch, ellipse, mix } from "./arena-geometry";
 import { HALL_STYLE, type HallSport } from "./arena-floor";
 
-export const HALL_FIXTURES = [[62, 154], [578, 154], [277, 120], [363, 120], [27, 278], [614, 278]] as const;
+export const HALL_FIXTURES = [[62, 154], [578, 154], [277, 120], [363, 120], [27, 278], [614, 278], [105, 359], [535, 359]] as const;
 
 export function buildAtmosphere(sport: HallSport) {
   const style = HALL_STYLE[sport];
@@ -11,7 +11,7 @@ export function buildAtmosphere(sport: HallSport) {
   // Below the slab, the painted flagstones show through a broad shadow.
   // Fade both ends so there is no boundary where the balcony meets the aisle.
   const depths = [112, 132, 210, 305, 385, 620, 1000];
-  const darkness = [0, 0.17, 0.33, 0.49, 0.6, 0.56, 0];
+  const darkness = [0, 0.14, 0.23, 0.34, 0.41, 0.56, 0];
   for (let i = 1; i < depths.length; i++) {
     const a = art(-1800, depths[i - 1], -6.4), b = art(2440, depths[i - 1], -6.4);
     const c = art(2440, depths[i], -6.4), d = art(-1800, depths[i], -6.4);
@@ -34,9 +34,10 @@ export function buildAtmosphere(sport: HallSport) {
       batch.gradient(a, c, d, edge, edge, edge, opacity * 0.42, 0, 0);
     }
   };
-  HALL_FIXTURES.forEach(([x, depth], i) => pool(x, depth, i < 2 ? 34 : 23, i < 2 ? 0.32 : 0.27, false));
+  HALL_FIXTURES.forEach(([x, depth], i) => pool(x, depth, depth > 320 ? 61 : i < 2 ? 34 : 23, i < 2 ? 0.32 : 0.27, false));
   // Amber bounce under the two large braziers in the hall painting.
-  for (const x of [112, 528]) pool(x, 115, 32, 0.24, true);
+  for (const x of [84, 556]) pool(x, 122, 44, 0.21, true);
+
 
   return batch.mesh("lamp-spill", new MeshBasicMaterial({
     vertexColors: true, side: DoubleSide, transparent: true, forceSinglePass: true, depthWrite: false,

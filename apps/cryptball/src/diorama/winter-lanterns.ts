@@ -3,6 +3,7 @@ import {
 } from "three";
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
 import { TRAIL_LAMPS, trailBulb, type TrailLamp } from "../winter-clearing";
+import { lodgePoint } from "./winter-painting";
 import type { SnowPrints } from "./winter-snow-light";
 import { winterPoint, type WinterMesh } from "./winter-mesh";
 
@@ -48,11 +49,8 @@ export function addWinterLanterns(group: Group, mesh: WinterMesh, shadows: SnowP
   }
 
   const cabin = SNOW_COVER.find(p => p.kind === "yard-cabin")!;
-  const front = cabin.y + cabin.depth / 2;
-  glow(cabin.x - 39, front + 2, 26, 18, 17, .31);
-  glow(cabin.x + 30, front + 2, 27, 21, 18, .31);
-  glow(cabin.x + 4, front + 3.5, 34, 10, 10, .56);
-  glow(cabin.x + 29, cabin.y + 13, 71, 11, 11, .42);
+  const [x, y, lift] = lodgePoint(cabin, 767, 573);
+  glow(x, y + .8, lift + .8, 8, 8, .24);
 
   for (const lamp of TRAIL_LAMPS) {
     const bulb = trailBulb(lamp);

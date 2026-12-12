@@ -1,10 +1,11 @@
-import { Group, Mesh } from "three";
-import { DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { Group, Mesh, MeshBasicMaterial, Raycaster, Texture } from "three";
+import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
 import { describe, expect, it } from "vitest";
 import { SNOW_CLEARING, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
 import { ALPINE_LIGHT } from "../src/diorama/lighting";
 import { buildCover } from "../src/diorama/winter-cover";
 import { WinterMesh } from "../src/diorama/winter-mesh";
+import { cabinChimney, lodgePoint } from "../src/diorama/winter-painting";
 import { castCover, SnowPrints } from "../src/diorama/winter-snow-light";
 import { buildWinterYard, winterMaterial } from "../src/diorama/winter-yard";
 import { clearingBanks, TRAIL_LAMPS, trailBulb } from "../src/winter-clearing";
@@ -24,11 +25,12 @@ function geometryPoints(mesh: Mesh) {
 }
 
 describe("winter scenery geometry", () => {
-  it("fits the static draw and triangle allowances over the original 11 draws and 20,252 triangles", () => {
+  it("fits the static target of 14 draws and 30,000 triangles with painted scenery", () => {
     const yard = new Group();
-    buildWinterYard(yard);
+    const paint = { snow: new Texture(), grove: new Texture(), lodge: new Texture() };
+    buildWinterYard(yard, paint);
     yard.add(...SNOW_COVER.map(coverMesh));
-    expect(yard.children.length).toBeLessThanOrEqual(11 + 3);
+    expect(yard.children.length).toBeLessThanOrEqual(14);
     const draws = yard.children.map(child => {
       expect(child).toBeInstanceOf(Mesh);
       const { geometry, material } = child as Mesh;
@@ -36,12 +38,59 @@ describe("winter scenery geometry", () => {
       expect(Array.isArray(material)).toBe(false);
       return geometry.getAttribute("position").count / 3;
     });
-    expect(draws.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(20_252 + 20_000);
+    expect(draws.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(30_000);
+
+    const snow = yard.getObjectByName("alpine snowfield") as Mesh;
+    expect((snow.material as MeshBasicMaterial).map).toBe(paint.snow);
+    const terrain = geometryPoints(snow);
+    const snowUV = snow.geometry.getAttribute("uv");
+    for (let i = 0; i < terrain.length; i++) {
+      expect(snowUV.getX(i)).toBeCloseTo(terrain[i]!.x / 640);
+      expect(snowUV.getY(i)).toBeCloseTo(1 - (terrain[i]!.y - 112) / 329);
+    }
+
+    const grove = yard.getObjectByName("alpine painted grove") as Mesh;
+    expect((grove.material as MeshBasicMaterial).map).toBe(paint.grove);
+    const atlas = grove.geometry.getAttribute("uv");
+    expect(atlas.count / 3).toBe(15 * 4);
+    const sourceX = Array.from({ length: atlas.count }, (_, i) => Math.round(atlas.getX(i) * 1536));
+    const sourceY = Array.from({ length: atlas.count }, (_, i) => Math.round((1 - atlas.getY(i)) * 1024));
+    for (const [left, right, top, bottom] of [[12, 468, 81, 997], [511, 1041, 4, 1002], [1089, 1527, 157, 997]]) {
+      expect(sourceX).toContain(left);
+      expect(sourceX).toContain(right);
+      expect(sourceY).toContain(top);
+      expect(sourceY).toContain(bottom);
+    }
   });
 
   it.each(SNOW_COVER)("preserves the $kind height cue", prop => {
     const model = geometryPoints(coverMesh(prop));
-    expect(Math.abs(Math.max(...model.map(p => p.h)) - prop.height)).toBeLessThan(.25);
+    // The painted silhouettes have four transparent source pixels above their crowns.
+    const tolerance = prop.kind === "yard-spruce" || prop.kind === "yard-cabin" ? .5 : .25;
+    expect(Math.abs(Math.max(...model.map(p => p.h)) - prop.height)).toBeLessThan(tolerance);
+  });
+
+  it("puts the painted cabin facade on the near face and the cap on the steam anchor", () => {
+    const prop = SNOW_COVER.find(item => item.kind === "yard-cabin")!;
+    const mesh = coverMesh(prop);
+    const front = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball").y;
+    const [x, y, lift] = cabinChimney(prop);
+    const top = projectCourt(x, y, "snowball");
+    for (const [screenX, screenY, depth, sourceY] of [
+      [top.x, top.y - lift, top.y, 74],
+      [top.x, front + (495 - 964) / (964 - 74) * (front - top.y + lift), front, 495],
+      [top.x, front + (780 - 964) / (964 - 74) * (front - top.y + lift), front, 780],
+    ]) {
+      const target = artPoint(screenX, screenY);
+      const eye = artPoint(screenX, screenY + 120, 120);
+      const ray = new Raycaster(eye, target.sub(eye).normalize());
+      const hit = ray.intersectObject(mesh)[0]!;
+      expect(hit.point.z / DEPTH_SCALE).toBeCloseTo(depth, 4);
+      expect(hit.uv?.x).toBeCloseTo(.25, 4);
+      expect(hit.uv?.y).toBeCloseTo(1 - sourceY / 1024, 4);
+    }
+    const points = geometryPoints(mesh), uv = mesh.geometry.getAttribute("uv");
+    expect(points.every((point, i) => point.h <= 1.5 || uv.getX(i) >= 0)).toBe(true);
   });
 
   it.each(["snowball", "snowball-teams"] as const)("keeps the lodge trim within four art units of the %s footprint", sport => {
@@ -63,10 +112,11 @@ describe("winter scenery geometry", () => {
   it("keeps upright sideline scenery out of the projected throwing lanes", () => {
     const yard = new Group();
     buildWinterYard(yard);
-    const details = yard.getObjectByName("alpine trails and sideline woods") as Mesh;
+    const details = ["alpine trails and sideline woods", "alpine painted grove"]
+      .flatMap(name => geometryPoints(yard.getObjectByName(name) as Mesh));
     const back = projectCourt(0, -SNOW_HALF_WIDTH, "snowball").y;
     const front = projectCourt(0, SNOW_HALF_WIDTH, "snowball").y;
-    const obstruction = geometryPoints(details).find(point => {
+    const obstruction = details.find(point => {
       const screenY = point.y - point.h;
       if (point.h <= 10 || screenY <= back || screenY >= front) return false;
       const world = unprojectCourt(point.x, screenY, "snowball");
@@ -111,9 +161,10 @@ describe("winter scenery geometry", () => {
     castCover(shadows, prop);
     const mesh = shadows.mesh(winterMaterial(), "lodge shadow", -2);
 
-    const edge = projectCourt(prop.x + prop.width / 2 + 1.8, prop.y + prop.depth / 2 + 2.2, "snowball");
-    const expectedX = edge.x + 56 * ALPINE_LIGHT.shadow[0];
-    const expectedY = edge.y + 56 * ALPINE_LIGHT.shadow[1];
+    const [x, y, lift] = lodgePoint(prop, 1525, 495);
+    const edge = projectCourt(x, y, "snowball");
+    const expectedX = edge.x + lift * ALPINE_LIGHT.shadow[0];
+    const expectedY = edge.y + lift * ALPINE_LIGHT.shadow[1];
     expect(geometryPoints(mesh).some(p => Math.hypot(p.x - expectedX, p.y - expectedY) < .01)).toBe(true);
 
     const alpha = mesh.geometry.getAttribute("color");

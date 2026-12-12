@@ -1,20 +1,24 @@
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
+import { chromium } from "@playwright/test";
+import { build } from "esbuild";
 import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
-import { Color, DirectionalLight, HemisphereLight, InstancedMesh, Matrix4, Scene, Texture, Vector3 } from "three";
+import { Color, InstancedMesh, Matrix4, Scene, ShaderLib, Texture, Vector3, type Material } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
 import { SNOWBALL_STANDING_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
 import { snowballHeightAt, snowballLaunch } from "../sim/modes/snowball/flight";
 import { DEFAULT_TEAM_IDS, TEAMS } from "../sim/team-identities";
+import { isSnowballSport, SPORT_IDS } from "../sim/sports-spec";
 import { ballCentre, DioramaBalls, snowTracePosition, visibleSnowFlight } from "../src/diorama/athlete-ball";
 import { AthleteEffects, motionFrame, parseAthleteAtlas } from "../src/diorama/athlete-effects";
 import * as athleteEffects from "../src/diorama/athlete-effects";
 import { AthleteBatch } from "../src/diorama/athlete-batch";
 import { createAthletes } from "../src/diorama/athletes";
 import { AthleteRig } from "../src/diorama/athlete-rig";
-import { addCourtLights } from "../src/diorama/lighting";
+import { SCULPT_COURT } from "../src/diorama/lighting";
 import { athleteHasFullCharge, createAthleteMotion, sampleAthleteMotion } from "../src/diorama/athlete-motion";
 import type { CourtActor, CourtBall, CourtFrame } from "../src/diorama/types";
 import { projectCourt } from "../src/projection";
@@ -27,6 +31,8 @@ const ball: CourtBall = { id: "ball", x: 336, y: 221, lift: 0, radius: 5, holder
 
 const asset = (name: string) => readFileSync(new URL(`../public/assets/diorama/${name}`, import.meta.url));
 const atlas = () => parseAthleteAtlas(JSON.parse(asset("motion.json").toString("utf8")));
+const triangles = (mesh: InstancedMesh) =>
+  ((mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position").count) / 3) * mesh.count;
 
 describe("diorama rig and motion atlas", () => {
   it("renders a distinct silhouette with a live hand socket for every winter outfit", () => {
@@ -43,13 +49,13 @@ describe("diorama rig and motion atlas", () => {
         return position.setFromMatrixPosition(matrix).y;
       }));
       expect(vertices.length).toBeGreaterThan(35);
+      expect(meshes.reduce((total, mesh) => total + triangles(mesh), 0), skin).toBeLessThanOrEqual(5_000);
       expect(Math.max(...vertices)).toBeGreaterThan(39);
       expect(rig.socket.y).toBeGreaterThan(20);
       expect(rig.socket.distanceTo(rig.hand)).toBeLessThan(8);
       return vertices.map(x => Math.round(x * 100)).join(",");
     });
     expect(new Set(costumeSignatures).size).toBe(SNOWBALL_SKINS.length);
-    // The carved cloth and hat brims add at most two shared draw calls.
     expect(batch.root.children.length).toBe(10);
   });
 
@@ -66,10 +72,17 @@ describe("diorama rig and motion atlas", () => {
         rig.draw({ ...actor, skin, heading }, "snowball", 64, true, false, false);
         for (const mesh of batch.root.children as InstancedMesh[]) {
           const vertices = mesh.geometry.getAttribute("position");
+          const bend = mesh.geometry.getAttribute("partBend");
           for (let i = 0; i < mesh.count; i++) {
             mesh.getMatrixAt(i, matrix);
             for (let j = 0; j < vertices.count; j++) {
-              position.fromBufferAttribute(vertices, j).applyMatrix4(matrix).sub(foot);
+              position.fromBufferAttribute(vertices, j);
+              if (bend) {
+                const curve = 1 - 4 * position.y * position.y;
+                position.x += curve * bend.getX(i);
+                position.z += curve * bend.getY(i);
+              }
+              position.applyMatrix4(matrix).sub(foot);
               width = Math.max(width, Math.abs(position.x));
               height = Math.max(height, position.y / LIFT_SCALE - position.z / DEPTH_SCALE);
             }
@@ -81,46 +94,63 @@ describe("diorama rig and motion atlas", () => {
     }
   });
 
-  it("keeps coat values off the snow and retains a distinct team hue under the alpine fill", () => {
-    const scene = new Scene();
-    addCourtLights(scene, true);
-    const normal = new Vector3(0, .22, 1).normalize();
-    const light = new Color(0);
-    for (const source of scene.children) {
-      if (source instanceof DirectionalLight) {
-        const facing = Math.max(0, normal.dot(source.position.clone().normalize()));
-        light.add(source.color.clone().multiplyScalar(source.intensity * facing));
-      } else if (source instanceof HemisphereLight) {
-        light.add(source.groundColor.clone().lerp(source.color, (normal.y + 1) / 2).multiplyScalar(source.intensity));
-      }
-    }
-    light.multiplyScalar(1 / Math.PI);
-    const luminance = (c: Color) => .2126 * c.r + .7152 * c.g + .0722 * c.b;
-    const contrast = (a: Color, b: Color) => {
-      const values = [luminance(a), luminance(b)];
-      return (Math.max(...values) + .05) / (Math.min(...values) + .05);
-    };
-    const distance = (a: Color, b: Color) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
-    const snow = new Color(0xbac6e9);
-    const teams = DEFAULT_TEAM_IDS.map(id => new Color(TEAMS[id].color).multiply(light));
-    expect(distance(teams[0], teams[1])).toBeGreaterThan(.42);
-    for (const accent of teams) expect(distance(accent, snow)).toBeGreaterThan(.29);
-
+  it("submits the right court grade and a broad rear team panel in every sport", () => {
     const batch = new AthleteBatch();
     const rig = new AthleteRig(batch);
-    const carved = batch.root.getObjectByName("athlete-tailored") as InstancedMesh;
-    const coats: Color[] = [];
-    for (const skin of SNOWBALL_SKINS) {
-      batch.reset();
-      rig.draw({ ...actor, skin }, "snowball-teams", 64, true, false, false);
-      const coat = new Color();
-      carved.getColorAt(1, coat); // Torso shell follows the coat hem in the carved batch.
-      coat.multiply(light);
-      expect(contrast(coat, snow), skin).toBeGreaterThan(3.75);
-      for (const accent of teams) expect(contrast(coat, accent), skin).toBeGreaterThan(1.95);
-      for (const other of coats) expect(distance(coat, other), skin).toBeGreaterThan(.02);
-      coats.push(coat);
+    const mesh = batch.root.getObjectByName("athlete-bevel") as InstancedMesh;
+    const matrix = new Matrix4();
+    const tint = new Color();
+    const white = new Color(0xd1f2ff);
+    for (const sport of SPORT_IDS) {
+      const winter = isSnowballSport(sport);
+      const origin = artPoint(actor.x, actor.y);
+      const court = winter ? SCULPT_COURT.snow : sport === "cryptcheck" ? SCULPT_COURT.ice : SCULPT_COURT.hall;
+      const skins = winter ? SNOWBALL_SKINS : [undefined];
+      const state = createCryptballSession({ sportId: sport }).observe();
+      const athlete = state.players.find(player => player.role === "keeper") ?? state.players[0];
+      for (const skin of skins) {
+        for (const team of DEFAULT_TEAM_IDS) {
+          batch.reset();
+          const teamColor = new Color(TEAMS[team].color);
+          rig.draw({ ...actor, heading: 64, skin, color: teamColor.getHex(), alpha: .57, flash: true },
+            sport, 64, true, false, false, athlete);
+          teamColor.lerp(white, .35);
+          const opacity = mesh.geometry.getAttribute("partAlpha");
+          const palette = mesh.geometry.getAttribute("partCourt");
+          let panels = 0;
+          for (let i = 0; i < mesh.count; i++) {
+            expect(opacity.getX(i)).toBeCloseTo(.57);
+            expect(palette.getX(i)).toBe(court);
+            mesh.getColorAt(i, tint);
+            mesh.getMatrixAt(i, matrix);
+            const sameColor = Math.hypot(tint.r - teamColor.r, tint.g - teamColor.g, tint.b - teamColor.b) < .00001;
+            const broad = Math.hypot(...matrix.elements.slice(0, 3)) > 13;
+            if (sameColor && broad && matrix.elements[13] - origin.y > 20 && matrix.elements[14] < origin.z - 2) panels++;
+          }
+          expect(panels, sport + " " + skin).toBeGreaterThan(0);
+          const solidMeshes = batch.root.children as InstancedMesh[];
+          expect(solidMeshes.reduce((total, solid) => total + triangles(solid), 0)).toBeLessThanOrEqual(5_000);
+          expect(batch.finish()).toBe(0);
+        }
+      }
     }
+  });
+
+  it.each([false, true])("binds view normals and preserves opaque depth with MSAA %s", antialias => {
+    const batch = new AthleteBatch();
+    const material = (batch.root.getObjectByName("athlete-tailored") as InstancedMesh).material as Material;
+    const shader = { ...ShaderLib.basic } as Parameters<Material["onBeforeCompile"]>[0];
+    const renderer = { getContext: () => ({ getContextAttributes: () => ({ antialias }) }) };
+    material.onBeforeCompile(shader, renderer as Parameters<Material["onBeforeCompile"]>[1]);
+    // The assignment alone can still be inside MeshBasic's disabled normal block.
+    expect(shader.vertexShader).toMatch(/#if 1\s+#include <beginnormal_vertex>/);
+    expect(shader.vertexShader).toContain("vSculptNormal = normalize(transformedNormal);");
+    expect(shader.vertexShader).toContain("transformed.xz += partBend");
+    expect(shader.fragmentShader).toContain("diffuseColor.rgb = paintSculpt");
+    expect(shader.fragmentShader.includes("gl_FragColor.a = vPartAlpha")).toBe(antialias);
+    expect(shader.fragmentShader.includes("if (vPartAlpha <= threshold) discard;")).toBe(!antialias);
+    expect(material.transparent).toBe(false);
+    expect(material.depthWrite).toBe(true);
   });
 
   it("keeps grounded feet during independent charge aim and preserves the supplied jump lift", () => {
@@ -188,14 +218,17 @@ describe("diorama athlete capacity", () => {
     try {
       const draw = await createAthletes(scene);
       const mesh = (name: string) => scene.getObjectByName(`athlete-${name}`) as InstancedMesh;
-      return { draw, count: (name: string) => mesh(name).count, capacity: (name: string) => mesh(name).instanceMatrix.count };
+      const solids = (scene.getObjectByName("athletes-and-projectiles")?.children as InstancedMesh[])
+        .filter(m => m.geometry.hasAttribute("partAlpha") && !["athlete-shadow", "athlete-cue"].includes(m.name));
+      return { draw, count: (name: string) => mesh(name).count, capacity: (name: string) => mesh(name).instanceMatrix.count,
+        solidMeshes: () => solids.filter(m => m.count > 0) };
     } finally {
       load.mockRestore();
     }
   }
 
   it("draws eight matching skins, eight charges and every trail piece at the shot limit", async () => {
-    const { draw, count, capacity } = await renderer();
+    const { draw, count, capacity, solidMeshes } = await renderer();
     const state = createCryptballSession({ sportId: "snowball" }).observe();
     state.phase = "play";
     state.tick = 110;
@@ -229,6 +262,8 @@ describe("diorama athlete capacity", () => {
       expect(count("round"), skin).toBe(held.length + shots.length);
       expect(count("shadow"), skin).toBe(actors.length + shots.length);
       expect(count("cue"), skin).toBe(8);
+      expect(solidMeshes().length, skin).toBeLessThanOrEqual(10);
+      expect(solidMeshes().reduce((total, m) => total + triangles(m), 0), skin).toBeLessThan(53_000);
       expect(draw({ ...frame, reduced: true }), skin).toBe(0);
       expect(count("light"), skin).toBe(8 * 3 + shots.length * 3);
     }
@@ -246,6 +281,175 @@ describe("diorama athlete capacity", () => {
     expect(count("shadow")).toBe(1);
   });
 });
+
+// Read the colors submitted by the production rig. The coat is the largest
+// tailored piece on the torso, independent of the order of the leg instances.
+function winterCoats() {
+  const batch = new AthleteBatch();
+  const rig = new AthleteRig(batch);
+  const tailored = batch.root.getObjectByName("athlete-tailored") as InstancedMesh;
+  const matrix = new Matrix4();
+  return SNOWBALL_SKINS.map(skin => {
+    batch.reset();
+    rig.draw({ ...actor, skin }, "snowball-teams", 64, true, false, false);
+    const coat = new Color();
+    let volume = 0;
+    for (let i = 0; i < tailored.count; i++) {
+      tailored.getMatrixAt(i, matrix);
+      const size = Math.abs(matrix.determinant());
+      if (size <= volume) continue;
+      volume = size;
+      tailored.getColorAt(i, coat);
+    }
+    return coat.getHex();
+  });
+}
+
+it("gives every outfit a distinct dark coat against the snow and team accents", () => {
+  const coats = winterCoats();
+  expect(new Set(coats).size).toBe(SNOWBALL_SKINS.length);
+  const luminance = (c: Color) => .2126 * c.r + .7152 * c.g + .0722 * c.b;
+  for (const [index, hex] of coats.entries()) {
+    const coat = luminance(new Color(hex));
+    expect((luminance(new Color(0xbac6e9)) + .05) / (coat + .05), SNOWBALL_SKINS[index]).toBeGreaterThan(3.75);
+    for (const id of DEFAULT_TEAM_IDS) {
+      expect((luminance(new Color(TEAMS[id].color)) + .05) / (coat + .05), id).toBeGreaterThan(1.95);
+    }
+  }
+});
+
+// The normal unit suite runs without a browser installation. This opt-in
+// probe uses the same Chromium dependency as the release diorama tests.
+it.runIf(process.env.CRYPTBALL_TEST_WEBGL === "1")("lights the actual materials and keeps faded depth order in WebGL", async () => {
+  const fixture = await build({
+    stdin: {
+      resolveDir: fileURLToPath(new URL("..", import.meta.url)),
+      contents: `
+        import { Color, Group, Matrix4, OrthographicCamera, PlaneGeometry, Scene, WebGLRenderer } from "three";
+        import { athleteMaterial } from "./src/diorama/athlete-material";
+        import { PartInstances } from "./src/diorama/athlete-batch";
+        window.probe = async (antialias, plates, coats) => {
+          const renderer = new WebGLRenderer({ antialias, preserveDrawingBuffer: true });
+          const size = 32;
+          renderer.setSize(size, size);
+          const gl = renderer.getContext();
+          const rear = new Color(0x72d9d6), front = new Color(0xf08b59), neutral = new Color(0x6f6f6f);
+          const camera = new OrthographicCamera(-1, 1, 1, -1, .1, 10);
+          camera.position.z = 4;
+          const scene = new Scene();
+          scene.background = new Color(0x303953);
+          const group = new Group();
+          scene.add(group);
+          const shape = new PlaneGeometry(2, 2);
+          const normals = shape.getAttribute("normal");
+          const parts = new PartInstances(group, shape, athleteMaterial(false), 2, true);
+          const position = new Matrix4();
+          function normal(x, y, z) {
+            for (let i = 0; i < normals.count; i++) normals.setXYZ(i, x, y, z);
+            normals.needsUpdate = true;
+          }
+          function render() {
+            parts.finish();
+            renderer.render(scene, camera);
+            const pixel = new Uint8Array(size * size * 4);
+            gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+            return pixel;
+          }
+          function grade(court, direction, color = neutral) {
+            normal(...direction);
+            parts.reset();
+            parts.push(position.identity(), color, 1, court);
+            return Array.from(render().slice(0, 3));
+          }
+          const headOn = [0, 0, 1];
+          const edge = [1, 0, .03];
+          const light = grade(0, [-.48, .72, .50]);
+          const shade = grade(0, [0, -.93, .36]);
+          const paintedCoats = coats.map(hex => grade(0, [-.48, .72, .50], new Color(hex)));
+          const grades = [0, 1, 2].map(court => ({
+            edge: grade(court, edge),
+            cyan: grade(court, headOn, rear),
+            orange: grade(court, headOn, front),
+          }));
+          const plateSamples = await Promise.all(plates.map(async src => {
+            const image = new Image();
+            image.src = src;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 48;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(image, 0, 0, 48, 48);
+            return [12, 24, 36].map(x => Array.from(ctx.getImageData(x, 24, 1, 1).data.slice(0, 3)));
+          }));
+          normal(...headOn);
+          function overlay(nearFirst, alpha) {
+            parts.reset();
+            const near = () => parts.push(position.makeTranslation(0, 0, 1), front, alpha);
+            const far = () => parts.push(position.identity(), rear, 1);
+            if (nearFirst) { near(); far(); } else { far(); near(); }
+            return render();
+          }
+          const faded = overlay(true, .55);
+          const reversed = overlay(false, .55);
+          const opaque = overlay(false, 1);
+          const clear = overlay(false, 0);
+          let changed = 0, ordered = true;
+          for (let i = 0; i < faded.length; i += 4) {
+            changed += (faded[i] - clear[i]) / (opaque[i] - clear[i]);
+            ordered &&= faded[i] === reversed[i] && faded[i + 1] === reversed[i + 1];
+          }
+          const result = { light, shade, paintedCoats, grades, plateSamples, ordered, coverage: changed / (size ** 2),
+            full: opaque[0] > clear[0], samples: gl.getParameter(gl.SAMPLES) };
+          renderer.dispose();
+          renderer.forceContextLoss();
+          return result;
+        };
+      `,
+    },
+    platform: "browser", bundle: true, write: false,
+  });
+  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  try {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.addScriptTag({ content: fixture.outputFiles[0].text });
+    const plates = ["snow", "slate", "ice"].map(name => `data:image/webp;base64,${asset(name + ".webp").toString("base64")}`);
+    const distance = (a: number[], b: number[]) => Math.hypot(...a.map((channel, i) => channel - b[i]));
+    const luma = (c: number[]) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
+    for (const antialias of [false, true]) {
+      const result = await page.evaluate(({ antialias, plates, coats }) => {
+        const probe = (window as unknown as { probe(antialias: boolean, plates: string[], coats: number[]): Promise<{
+          light: number[]; shade: number[]; paintedCoats: number[][];
+          grades: { edge: number[]; cyan: number[]; orange: number[] }[];
+          plateSamples: number[][][]; ordered: boolean; coverage: number; full: boolean; samples: number;
+        }> }).probe;
+        return probe(antialias, plates, coats);
+      }, { antialias, plates, coats: winterCoats() });
+      const snow = Math.min(...result.plateSamples[SCULPT_COURT.snow].map(luma));
+      for (const [index, coat] of result.paintedCoats.entries()) {
+        expect(snow - luma(coat), SNOWBALL_SKINS[index]).toBeGreaterThan(45);
+      }
+      expect(result.samples > 0).toBe(antialias);
+      expect(luma(result.light) - luma(result.shade)).toBeGreaterThan(26);
+      expect(result.light[0]).toBeGreaterThan(result.light[2]);
+      expect(result.shade[2]).toBeGreaterThan(result.shade[0]);
+      expect(result.ordered).toBe(true);
+      expect(result.full).toBe(true);
+      expect(result.coverage).toBeGreaterThan(.35);
+      expect(result.coverage).toBeLessThan(.75);
+      for (const [court, grade] of result.grades.entries()) {
+        expect(distance(grade.cyan, grade.orange)).toBeGreaterThan(100);
+        const backgrounds = result.plateSamples[court].map(luma).sort((a, b) => a - b);
+        expect(Math.abs(luma(grade.edge) - backgrounds[1]), `court ${court}, edge ${grade.edge}, floor ${backgrounds[1]}`).toBeGreaterThan(14);
+      }
+      expect(luma(result.grades[SCULPT_COURT.hall].edge)).toBeGreaterThan(luma(result.grades[SCULPT_COURT.snow].edge) + 14);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 15_000);
 
 describe("diorama projectile registration", () => {
   it("draws one ball at the final hand socket or authoritative position with correction coverage", () => {

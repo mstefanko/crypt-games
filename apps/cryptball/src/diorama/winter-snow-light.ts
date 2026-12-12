@@ -5,6 +5,7 @@ import { projectCourt } from "../projection";
 import { ALPINE_LIGHT } from "./lighting";
 import { birchBend } from "./winter-cover-shapes";
 import type { Point } from "./winter-mesh";
+import { lodgePoint } from "./winter-painting";
 
 type Foot = readonly [x: number, y: number];
 type Cover = (typeof SNOW_COVER)[number];
@@ -100,23 +101,19 @@ export class SnowPrints {
 }
 
 export function castFir(shadows: SnowPrints, x: number, y: number, width: number, depth: number, height: number) {
-  shadows.cast([[x - 2, y, 0], [x + 2, y, 0], [x, y, height * .43]], 1.5, .24);
-  // A soft taper from the lowest boughs to the crown. Overlapping
-  // translucent tiers otherwise leave dark, straight bars in the snow.
-  const skirt = Array.from({ length: 9 }, (_, i): Point => {
-    const a = i * 2 * Math.PI / 9;
-    return [x + Math.cos(a) * width * .7, y + Math.sin(a) * depth * .64, height * .24];
-  });
-  shadows.cast([...skirt, [x - width * .07, y, height]], 4, .42);
-  shadows.pool(x, y, width * .4, depth * .5, contact, .4);
+  shadows.cast([[x - 2, y, 0], [x + 2, y, 0], [x - width * .91, y - depth * .24, height * .22],
+    [x + width * .91, y - depth * .24, height * .26], [x + width * .49, y - depth * .13, height * .64],
+    [x, y, height], [x - width * .44, y - depth * .12, height * .65]], 5, .29);
+  shadows.pool(x, y + .3, width * .42, depth * .54, contact, .4);
 }
 
 export function castCover(shadows: SnowPrints, p: Cover) {
   const { x, y, height } = p, w = p.width / 2, d = p.depth / 2;
   switch (p.kind) {
     case "yard-cabin":
-      shadows.cast([...rectangle(x, y, w, d, 0), ...rectangle(x, y, w + 1.8, d + 2.2, 56),
-        [x - w, y, 90], [x + w, y, 90]], 6.6, .40);
+      shadows.cast([...rectangle(x, y, w, d, 0), lodgePoint(p, 6, 495), lodgePoint(p, 1525, 495),
+        lodgePoint(p, 105, 204), lodgePoint(p, 1450, 204), lodgePoint(p, 384, 74)], 7.2, .34);
+      shadows.pool(x, y + d, w * 1.1, 6.5, contact, .42);
       break;
     case "yard-spruce":
       castFir(shadows, x, y, 26, 18, height);

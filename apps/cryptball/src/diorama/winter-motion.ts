@@ -55,12 +55,12 @@ function printGeometry() {
   ] as const;
   for (const [i, [x, z]] of contour.entries()) {
     const [nx, nz] = contour[(i + 1) % contour.length]!;
-    shoe.triangle([0, 0, 0], [x, z, 0], [nx, nz, 0], 0x838bb6,
-      i % 4 === 0 ? 0x8c93bc : 0x757eac, i < 5 ? 0x7c81af : 0x9ca5c9);
+    shoe.triangle([0, 0, 0], [x, z, 0], [nx, nz, 0], 0x7b8fb1,
+      i % 4 === 0 ? 0x9aadc6 : 0x7a91b1, i < 5 ? 0x6e86aa : 0xa5b6ce);
     if (i < 5) {
       const ridge = i === 2 ? .09 : .19;
       shoe.quad([x, z, .016], [nx, nz, .016],
-        [nx * 1.11, nz - ridge, .016], [x * 1.11, z - ridge, .016], 0xd3dff4, 0xebe9f6);
+        [nx * 1.11, nz - ridge, .016], [x * 1.11, z - ridge, .016], 0xc2d6ea, 0xedf3fa);
     }
   }
   const material = winterMaterial();
@@ -163,7 +163,7 @@ export function addTracks(group: Group) {
     prints.forEach((print, i) => {
       artPoint(print.x, print.y, .075, transform.position);
       transform.rotation.y = print.angle;
-      transform.scale.set(print.skid ? 5.6 : 1.86, 1, print.skid ? 2.65 : 1.33);
+      transform.scale.set(print.skid ? 6.2 : 1.86, 1, print.skid ? 2.24 : 1.33);
       transform.updateMatrix();
       mesh.setMatrixAt(i, transform.matrix);
       opacity.setX(i, Math.min(1, (trackLifetime - tick + print.tick) / 56) * (print.skid ? .46 : .54));

@@ -1,23 +1,25 @@
-import { InstancedMesh, Mesh, MeshBasicMaterial, Raycaster, Scene, Vector3, type WebGLRenderer } from "three";
+import { InstancedMesh, Mesh, MeshBasicMaterial, Raycaster, Scene, Texture, Vector3, type WebGLRenderer } from "three";
 import { artPoint, DEPTH_SCALE } from "@onepage/game-runtime-three";
 import { describe, expect, it } from "vitest";
-import { SNOW_COVER } from "../sim/modes/snowball/spec";
+import { SNOW_TEAM_BALL_LIMIT } from "../sim/modes/crypt-dodge/spec";
+import { SNOW_COVER, SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS } from "../sim/modes/snowball/spec";
 import { createCryptballSession } from "../sim/session";
 import type { CourtActor, CourtBall, CourtFrame } from "../src/diorama/types";
 import { PoseBounds } from "../src/diorama/pose-bounds";
 import { createWinter } from "../src/diorama/winter";
 import { projectCourt } from "../src/projection";
 
-function yard(sportId: "snowball" | "snowball-teams" = "snowball") {
+function yard(sportId: "snowball" | "snowball-teams" = "snowball", painted = false) {
   const state = createCryptballSession({ sportId, mode: "practice", seed: 90 }).observe();
   state.phase = "play";
   const scene = new Scene();
   const poses = new Map<string, PoseBounds>();
-  const draw = createWinter(scene, poses);
+  const paint = painted ? { snow: new Texture(), grove: new Texture(), lodge: new Texture() } : undefined;
+  const draw = createWinter(scene, poses, paint);
   scene.updateMatrixWorld(true);
   const frame = (tick: number, actors: CourtActor[] = [], balls: CourtBall[] = [], reduced = false): CourtFrame =>
     ({ state, tick, actors, balls, events: [], reduced });
-  return { scene, draw, frame, poses };
+  return { scene, draw, frame, poses, paint };
 }
 
 function actor(x: number, y: number, properties: Partial<CourtActor> = {}): CourtActor {
@@ -47,12 +49,19 @@ describe("alpine diorama", () => {
   });
 
   it("opens visibility windows for actors and flying snowballs behind cabin geometry", () => {
-    const { scene, draw, frame, poses } = yard();
+    const { scene, draw, frame, poses, paint } = yard("snowball-teams", true);
     const cabin = scene.getObjectByName("yard-cabin") as Mesh;
     const material = cabin.material as MeshBasicMaterial;
-    const shader = { uniforms: {}, fragmentShader: "#include <common>\n#include <color_fragment>",
+    expect(material.map).toBe(paint!.lodge);
+    expect(((scene.getObjectByName("yard-spruce") as Mesh).material as MeshBasicMaterial).map).toBe(paint!.grove);
+    expect(material.depthWrite).toBe(true);
+    const shader = { uniforms: {}, fragmentShader: "#include <common>\n#include <color_fragment>\n#include <opaque_fragment>",
       vertexShader: "#include <common>\n#include <begin_vertex>" } as Parameters<typeof material.onBeforeCompile>[0];
-    material.onBeforeCompile(shader, {} as WebGLRenderer);
+    material.onBeforeCompile(shader, {
+      getContext: () => ({ getContextAttributes: () => ({ antialias: true }) } as WebGL2RenderingContext),
+    } as WebGLRenderer);
+    expect(shader.uniforms.coverMultisampled!.value).toBe(true);
+    expect(shader.fragmentShader).toContain("gl_FragColor.a = coverage");
 
     const behind = projectCourt(-29, -66, "snowball");
     const ahead = projectCourt(-29, -21, "snowball");
@@ -65,8 +74,9 @@ describe("alpine diorama", () => {
     poses.set("front", front);
     const liveBall: CourtBall = { id: "shot", ...behind, lift: 41, radius: 3, holderId: null, alpha: 1 };
     const heldBall = { ...liveBall, id: "held", holderId: "player-0" };
+    const aheadBall = { ...liveBall, ...ahead, lift: liveBall.lift + ahead.y - behind.y, id: "ahead" };
     draw(frame(100, [actor(behind.x, behind.y, { lift: 6 }), actor(ahead.x, ahead.y, { id: "front" })],
-      [liveBall, heldBall]));
+      [liveBall, heldBall, aheadBall]));
     expect(shader.uniforms.maskCount!.value).toBe(2);
     expect(shader.uniforms.masks!.value[0].x).toBeCloseTo(behind.x + 7);
     expect(shader.uniforms.masks!.value[0].y).toBeCloseTo(behind.y - 20);
@@ -77,9 +87,23 @@ describe("alpine diorama", () => {
     draw(frame(101, [actor(behind.x, behind.y, { alpha: 0 })], [heldBall]));
     expect(shader.uniforms.maskCount!.value).toBe(0);
 
-    pose.reset();
-    draw(frame(102, [actor(behind.x, behind.y)]));
+    draw(frame(102, [actor(behind.x, behind.y, { lift: 94 })]));
     expect(shader.uniforms.maskCount!.value).toBe(0);
+
+    pose.reset();
+    draw(frame(103, [actor(behind.x, behind.y)]));
+    expect(shader.uniforms.maskCount!.value).toBe(0);
+
+    pose.held(artPoint(behind.x, behind.y, 28), 10);
+    const actors = Array.from({ length: SNOWBALL_SEATS }, (_, i) => {
+      const id = `behind-${i}`;
+      poses.set(id, pose);
+      return actor(behind.x, behind.y, { id });
+    });
+    const balls = Array.from({ length: Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT) },
+      (_, i) => ({ ...liveBall, id: `shot-${i}` }));
+    draw(frame(103, actors, balls));
+    expect(shader.uniforms.maskCount!.value).toBe(actors.length + balls.length);
   });
 
   it("draws only eligible foot rings in the depth-tested ground pass", () => {

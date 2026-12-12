@@ -29,6 +29,7 @@ export function art(x: number, depth: number, lift = 0): Vector3 {
 export class Batch {
   private readonly positions: number[] = [];
   private readonly colors: number[] = [];
+  private uvs?: number[];
 
   constructor(private readonly vertexAlpha = false) {}
 
@@ -39,6 +40,7 @@ export class Batch {
   gradient(a: Vector3, b: Vector3, c: Vector3, ca: Paint, cb: Paint, cc: Paint,
     alphaA = 1, alphaB = 1, alphaC = 1): void {
     this.positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    this.uvs?.push(-1, 0, -1, 0, -1, 0);
     const paint = (value: Paint, alpha: number) => {
       const color = value instanceof Color ? value : new Color(value);
       this.colors.push(color.r, color.g, color.b);
@@ -54,6 +56,15 @@ export class Batch {
     const [ca, cb, cc, cd] = colors;
     this.gradient(a, b, c, ca, cb, cc);
     this.gradient(a, c, d, ca, cc, cd);
+  }
+
+  paintedQuad(points: readonly [Vector3, Vector3, Vector3, Vector3], colors: readonly [Paint, Paint, Paint, Paint],
+    left: number, top: number, right: number, bottom: number): void {
+    // A negative U keeps neighboring trim and markings untextured in the same draw.
+    this.uvs ??= Array.from({ length: this.positions.length / 3 * 2 }, (_, i) => i % 2 === 0 ? -1 : 0);
+    const offset = this.uvs.length;
+    this.shadedQuad(points, colors);
+    this.uvs.splice(offset, 12, left, top, right, top, right, bottom, left, top, right, bottom, left, bottom);
   }
 
   face(points: readonly Vector3[], paint: Paint): void {
@@ -99,6 +110,7 @@ export class Batch {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute("color", new Float32BufferAttribute(this.colors, this.vertexAlpha ? 4 : 3));
+    if (this.uvs) geometry.setAttribute("uv", new Float32BufferAttribute(this.uvs, 2));
     geometry.computeBoundingSphere();
     const mesh = new Mesh(geometry, material);
     mesh.name = name;

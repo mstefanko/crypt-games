@@ -1,28 +1,11 @@
-import {
-  LinearFilter, LinearMipmapLinearFilter, NearestFilter, Mesh, MirroredRepeatWrapping, PlaneGeometry, ShaderMaterial,
-  SRGBColorSpace, Texture, Vector4, type Scene,
-} from "three";
+import { Mesh, MirroredRepeatWrapping, PlaneGeometry, ShaderMaterial, Vector4, type Scene, type Texture } from "three";
+import { VIEW } from "../projection";
+import { loadPainting } from "./court-paint";
 import type { CourtView } from "./types";
 
 export async function loadVista(winter: boolean, signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  const img = new Image();
-  img.src = `${import.meta.env.BASE_URL}assets/diorama/${winter ? "alpenglow" : "hall"}.webp`;
-  const cancel = () => img.removeAttribute("src");
-  signal?.addEventListener("abort", cancel, { once: true });
-  try {
-    await img.decode();
-    signal?.throwIfAborted();
-  } finally {
-    signal?.removeEventListener("abort", cancel);
-  }
-  const texture = new Texture(img);
-  texture.colorSpace = SRGBColorSpace;
-  texture.minFilter = winter ? LinearMipmapLinearFilter : NearestFilter;
-  texture.magFilter = winter ? LinearFilter : NearestFilter;
-  texture.generateMipmaps = winter;
+  const texture = await loadPainting(winter ? "alpenglow" : "vault", signal);
   if (!winter) texture.wrapS = MirroredRepeatWrapping;
-  texture.needsUpdate = true;
   return texture;
 }
 
@@ -33,7 +16,7 @@ export function addVista(scene: Scene, texture: Texture, winter: boolean) {
   const rect = new Vector4();
   const material = new ShaderMaterial({
     uniforms: { vista: { value: texture }, view: { value: rect } },
-    defines: winter ? { ALPINE: 1 } : {},
+    defines: winter ? { ALPINE: 1 } : { HALL_RAIL: (VIEW.farY - 13).toFixed(1) },
     depthTest: false, depthWrite: false,
     vertexShader: `
       uniform vec4 view;
@@ -65,9 +48,9 @@ export function addVista(scene: Scene, texture: Texture, winter: boolean) {
             edge += vec3(.53, .6, .74) * step(.9986, star) * smoothstep(1., 1.5, point.y);
           }
         #else
-          const float rail = 119.;
-          float span = art.y > rail ? 525. : 292.;
-          point = vec2((art.x + 40.) / 720., .539 + (rail - art.y) / span);
+          // The 44% wall/floor seam sits at the base of the rear stands.
+          float span = mix(292., 675., smoothstep(HALL_RAIL - 5., HALL_RAIL + 5., art.y));
+          point = vec2((art.x + 40.) / 720., .56 + (HALL_RAIL - art.y) / span);
         #endif
         vec2 sampleAt = point;
         #ifdef ALPINE
@@ -94,7 +77,12 @@ export function addVista(scene: Scene, texture: Texture, winter: boolean) {
             paint = mix(paint, ridge, smoothstep(-1.5, .8, depth));
           }
         #else
-          paint = mix(vec3(.008, .019, .047), paint, smoothstep(0., .24, point.y));
+          // Lower the window highlights where high balls cross the gallery.
+          float windowShade = smoothstep(.5, .68, point.y);
+          float luminance = dot(paint, vec3(.2126, .7152, .0722));
+          paint = mix(paint, vec3(luminance), .18 * windowShade) * (1. - .24 * windowShade);
+          float margin = smoothstep(.52, .88, abs(point.x - .5));
+          paint = mix(vec3(.008, .013, .032), paint, smoothstep(-.04, .19, point.y) * (1. - margin));
         #endif
         gl_FragColor = vec4(paint, 1.);
         #include <colorspace_fragment>

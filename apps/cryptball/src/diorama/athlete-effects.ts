@@ -1,6 +1,6 @@
 import {
   ClampToEdgeWrapping, Color, DynamicDrawUsage, Group, InstancedBufferAttribute, Matrix4,
-  MeshBasicMaterial, NearestFilter, PlaneGeometry, SRGBColorSpace, Texture, Vector3,
+  LinearFilter, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, Texture, Vector3,
 } from "three";
 import { artPoint } from "@onepage/game-runtime-three";
 import { PartInstances } from "./athlete-batch";
@@ -51,7 +51,7 @@ export async function loadAthleteAtlas(signal?: AbortSignal) {
   }
   const texture = new Texture(image);
   texture.colorSpace = SRGBColorSpace;
-  texture.minFilter = texture.magFilter = NearestFilter;
+  texture.minFilter = texture.magFilter = LinearFilter;
   texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
   texture.generateMipmaps = false;
   texture.needsUpdate = true;
@@ -72,7 +72,8 @@ function makeShadowBatch(root: Group) {
       .replace("#include <begin_vertex>", "#include <begin_vertex>\ncoverage = partAlpha; point = uv * 2.0 - 1.0;");
     shader.fragmentShader = "varying float coverage; varying vec2 point;\n" + shader.fragmentShader
       .replace("#include <alphatest_fragment>", `float distanceToCentre = dot(point, point);
-        diffuseColor.a *= coverage * (1.0 - smoothstep(0.13, 1.0, distanceToCentre));
+        float penumbra = 1.0 - smoothstep(.05, 1.0, distanceToCentre);
+        diffuseColor.a *= coverage * penumbra * (.65 + .35 * penumbra);
         if (diffuseColor.a < 0.008) discard;
         #include <alphatest_fragment>`);
   };
@@ -101,15 +102,23 @@ export class AthleteEffects {
     const material = new MeshBasicMaterial({ map: texture, depthWrite: false, transparent: true, toneMapped: false });
     material.onBeforeCompile = shader => {
       shader.uniforms.tileSize = { value: { x: atlas.cell / atlas.width, y: atlas.cell / atlas.height } };
-      shader.vertexShader = "uniform vec2 tileSize; attribute vec2 tile; attribute float partAlpha; varying float coverage;\n" +
+      shader.uniforms.halfTexel = { value: { x: .5 / atlas.width, y: .5 / atlas.height } };
+      shader.vertexShader = `uniform vec2 tileSize; attribute vec2 tile; attribute float partAlpha;
+        varying float coverage; varying vec2 tileOrigin;\n` +
         shader.vertexShader.replace("#include <uv_vertex>", `#include <uv_vertex>
           coverage = partAlpha;
+          tileOrigin = tile * tileSize;
           #ifdef USE_MAP
-          vMapUv = (tile + vMapUv) * tileSize;
+          vMapUv = tileOrigin + vMapUv * tileSize;
           #endif`);
-      shader.fragmentShader = "varying float coverage;\n" + shader.fragmentShader.replace(
-        "#include <alphatest_fragment>", "diffuseColor.a *= coverage;\n#include <alphatest_fragment>",
-      );
+      shader.fragmentShader = `uniform vec2 tileSize, halfTexel;
+        varying float coverage; varying vec2 tileOrigin;\n` + shader.fragmentShader
+        .replace("#include <map_fragment>", `#ifdef USE_MAP
+          // Keep linear filtering inside the current cell, including clipped edge pixels.
+          vec2 uv = clamp(vMapUv, tileOrigin + halfTexel, tileOrigin + tileSize - halfTexel);
+          diffuseColor *= texture2D(map, uv);
+        #endif`)
+        .replace("#include <alphatest_fragment>", "diffuseColor.a *= coverage;\n#include <alphatest_fragment>");
     };
     this.sprites = new PartInstances(root, geometry, material, 96);
     this.sprites.mesh.name = "athlete-cue";

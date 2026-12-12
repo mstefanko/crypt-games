@@ -85,7 +85,7 @@ The two views can share a room. The expanded Snowball clearing changes movement 
 
 ## Assets and sound
 
-Original 3D vista textures and the two-row Snowball selection sheet are in `art-src/diorama/` with source prompts in `SOURCES.txt`. Run `sh scripts/game-assets/cryptball-diorama-plates.sh` with cwebp to repack the WebP textures in `public/assets/diorama/`. The alpine clearing and six indoor courts are built from procedural geometry in `src/diorama/`. Articulated athletes use the match pose, facing, team color and held-ball state. Each Snowball outfit has its own headgear and silhouette. The selection screen pairs a portrait with a uniform preview. Regenerate the motion effect sheet and its frame metadata with `python3 scripts/game-assets/cryptball-diorama-motion.py` from the repository root.
+Original court paintings and the two-row Snowball selection sheet are in `art-src/diorama/` with source prompts in `SOURCES.txt`. Run `sh scripts/game-assets/cryptball-diorama-plates.sh` with ImageMagick and cwebp to repack the WebP textures in `public/assets/diorama/`. The alpine clearing and six indoor courts combine painted surfaces, depth-tested scenery and procedural geometry in `src/diorama/`. Articulated athletes use the match pose, facing, team color and held-ball state. Each Snowball outfit has its own headgear and silhouette. The selection screen pairs a portrait with a uniform preview. Run `node scripts/game-assets/export-uniforms.mjs` with Playwright Chromium installed to render those previews from the live rig. Regenerate the motion effect sheet and its frame metadata with `python3 scripts/game-assets/cryptball-diorama-motion.py` from the repository root.
 
 ### Classic art and shared effects
 

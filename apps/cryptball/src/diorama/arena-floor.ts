@@ -1,4 +1,4 @@
-import { Color } from "three";
+import { Color, DoubleSide, MeshBasicMaterial, type Texture } from "three";
 import { COURT } from "../../sim/spec";
 import { projectCourt } from "../projection";
 import { art, Batch, ellipse, mix, variant, type Point } from "./arena-geometry";
@@ -7,9 +7,9 @@ export type HallSport = "cryptball" | "cryptkick" | "cryptcheck" | "rift-volley"
 
 export const HALL_STYLE = {
   cryptball:       { floor: 0x374758, seam: 0x283444, mark: 0xaf9b77, trim: 0xb29158, stone: 0x424059, fire: 0xff9b45, core: 0xffe0a1 },
-  cryptkick:       { floor: 0x31534c, seam: 0x284844, mark: 0xbcd0a9, trim: 0xa8aa7c, stone: 0x334e4b, fire: 0x75e297, core: 0xd6ffd0 },
+  cryptkick:       { floor: 0x376044, seam: 0x294a3c, mark: 0xd3dec0, trim: 0xa8aa7c, stone: 0x334e4b, fire: 0x75e297, core: 0xd6ffd0 },
   cryptcheck:      { floor: 0x638ca5, seam: 0x3d657e, mark: 0xa75776, trim: 0xa3c6d3, stone: 0x364761, fire: 0x73d6fb, core: 0xd9fcff },
-  "rift-volley":   { floor: 0x494362, seam: 0x3c354f, mark: 0xb7c4cf, trim: 0xbc9caf, stone: 0x454369, fire: 0xbd8df7, core: 0xf2daff },
+  "rift-volley":   { floor: 0x62505e, seam: 0x3c354f, mark: 0xcdd3db, trim: 0xbc9caf, stone: 0x454369, fire: 0xbd8df7, core: 0xf2daff },
   "crypt-dodge":   { floor: 0x554551, seam: 0x463944, mark: 0xd9ac7e, trim: 0xc29664, stone: 0x534251, fire: 0xf97b53, core: 0xffdda9 },
   "crypt-guardian":{ floor: 0x293c49, seam: 0x212e39, mark: 0x7b9999, trim: 0x709889, stone: 0x30484e, fire: 0x54dfcf, core: 0xbdf6ed },
 } as const;
@@ -50,20 +50,20 @@ function iceLight(x: number, y: number, paint: Color): Color {
   return color;
 }
 
-export function buildFloor(sport: HallSport): Batch {
+export function buildFloor(sport: HallSport, map?: Texture) {
   const floor = new Batch();
   const style = HALL_STYLE[sport];
   const point = (p: Point, lift = 0) => courtPoint(sport, ...p, lift);
   const patch = (points: readonly Point[], paint: number | Color, level = 0) => {
     floor.face(points.map(p => point(p, level)), paint);
   };
-  const litTile = (corners: [Point, Point, Point, Point], paint: Color, level = 0) => {
+  const litTile = (corners: [Point, Point, Point, Point], paint: Color) => {
     const [a, b, c, d] = corners;
     const tint = ([x, y]: Point) => sport === "cryptcheck" ? iceLight(x, y, paint) : surfaceLight(sport, x, y, paint);
-    floor.shadedQuad([point(a, level), point(b, level), point(c, level), point(d, level)], [tint(a), tint(b), tint(c), tint(d)]);
+    floor.paintedQuad([point(a), point(b), point(c), point(d)], [tint(a), tint(b), tint(c), tint(d)],
+      (a[0] + L) / (2 * L), (W - a[1]) / (2 * W), (c[0] + L) / (2 * L), (W - c[1]) / (2 * W));
   };
-  const line = (points: readonly Point[], width: number, color: number | Color, height = 0.12) => {
-    const projected = points.map(([x, y]) => projectCourt(x, y, sport));
+  const stroke = (projected: readonly { x: number; y: number }[], width: number, color: number, height: number) => {
     for (let i = 1; i < projected.length; i++) {
       const a = projected[i - 1], b = projected[i];
       const magnitude = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -74,6 +74,12 @@ export function buildFloor(sport: HallSport): Batch {
         art(b.x - dx, b.y - dy, height), art(a.x - dx, a.y - dy, height),
       ], color);
     }
+  };
+  const line = (points: readonly Point[], width: number, color: number, outline = sport !== "crypt-guardian") => {
+    const projected = points.map(([x, y]) => projectCourt(x, y, sport));
+    if (outline)
+      stroke(projected, width + 0.9, sport === "cryptcheck" ? 0x41627d : style.seam, 0.095);
+    stroke(projected, width, color, 0.12);
   };
 
   floor.prism(rect(-L - 18, -W - 10, 2 * L + 36, 2 * W + 24).map(p => point(p, -6)),
@@ -169,19 +175,19 @@ export function buildFloor(sport: HallSport): Batch {
       break;
   }
 
-  line([[-L, -W], [L, -W], [L, W], [-L, W], [-L, -W]], 1.25, sport === "cryptcheck" ? 0xc9e1e5 : style.mark);
+  line([[-L, -W], [L, -W], [L, W], [-L, W], [-L, -W]], 1.25, sport === "cryptcheck" ? 0xc9e1e5 : style.mark, true);
   if (sport !== "crypt-guardian") line([[0, -W], [0, W]], sport === "crypt-dodge" ? 2.25 : 1.3, style.mark);
 
   switch (sport) {
     case "cryptball":
-      line(ellipse(0, 0, 23, 23), 1.15, 0x93866f);
+      line(ellipse(0, 0, 23, 23), 1.15, 0xb5a689);
       patch([[0, -7], [6, 0], [0, 7], [-6, 0]], 0x8c806a, 0.18);
       for (const side of [-1, 1]) {
         const inner = side * (L - COURT.creaseDepth);
         const halfWidth = COURT.creaseHalfWidth;
         line([[side * L, -halfWidth], [inner + side * 9, -halfWidth],
           [inner, -halfWidth + 9], [inner, halfWidth - 9],
-          [inner + side * 9, halfWidth], [side * L, halfWidth]], 0.95, 0x9a896f);
+          [inner + side * 9, halfWidth], [side * L, halfWidth]], 1.05, 0xb6a385);
       }
       break;
     case "cryptkick":
@@ -243,5 +249,14 @@ export function buildFloor(sport: HallSport): Batch {
       line([[-16, 9], [-11, -8], [0, -16], [11, -8], [16, 9], [0, 17], [-16, 9]], 0.8, 0x4c6a6d);
       break;
   }
-  return floor;
+  const material = new MeshBasicMaterial({ map: map ?? null, vertexColors: true, side: DoubleSide });
+  if (map) {
+    material.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
+        vec3 surface = texture2D(map, vMapUv).rgb;
+        diffuseColor.rgb *= mix(vec3(1.), .74 + 1.75 * surface, step(-.5, vMapUv.x));
+      `);
+    };
+  }
+  return floor.mesh("registered-floor", material);
 }

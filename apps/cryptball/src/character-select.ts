@@ -36,7 +36,7 @@ export function characterSelect({ skin, color, uniformLabel, onSkin, announce }:
   preview.className = "snow-character-preview";
   const bust = document.createElement("span");
   bust.setAttribute("aria-hidden", "true");
-  bust.style.backgroundImage = `url("${import.meta.env.BASE_URL}assets/diorama/roster.webp")`;
+  bust.style.backgroundImage = `url("${import.meta.env.BASE_URL}assets/diorama/portraits.webp")`;
   const portrait = document.createElement("img");
   portrait.className = "snow-character-portrait";
   portrait.alt = "";
@@ -60,7 +60,7 @@ export function characterSelect({ skin, color, uniformLabel, onSkin, announce }:
     card.dataset.color = color;
     // Two rows of four close-ups, in the same order as SNOWBALL_SKINS.
     bust.style.backgroundPosition = `${(index % 4) * 100 / 3}% ${index >= 4 ? 100 : 0}%`;
-    portrait.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${SNOWBALL_UNIFORMS[color].assetPrefix}.png`;
+    portrait.src = `${import.meta.env.BASE_URL}assets/snowball/select/illustrated/${skin}-${SNOWBALL_UNIFORMS[color].assetPrefix}.png`;
     name.textContent = characterNames[skin];
     position.textContent = `${index + 1} of ${count}`;
     label.textContent = uniformLabel ?? `${SNOWBALL_UNIFORMS[color].name} uniform`;
