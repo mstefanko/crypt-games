@@ -94,6 +94,9 @@ export function snowballThreat(flight: SnowballFlight, target: Point, lookahead:
       dx * vx + dy * vy < -reach * speed ||
       length(dx, dy) > speed * maxSteps / divisor + reach + MUZZLE + 2) return null;
   const muzzle = start === launch ? flight : start;
+  // A target can be a whole player. Keep the stationary circle out of the
+  // substep loop so we never copy player and loadout state for a point test.
+  const targetCircle = { x: target.x, y: target.y, radius: targetRadius };
   for (let step = 1; step <= Math.ceil(maxSteps); step++) {
     const elapsed = Math.min(step, maxSteps);
     const end = {
@@ -103,7 +106,7 @@ export function snowballThreat(flight: SnowballFlight, target: Point, lookahead:
     const motion = { x: end.x - start.x, y: end.y - start.y };
     const before = snowballHeightAt(z, duration, age + (step - 1) / steps);
     const after = snowballHeightAt(z, duration, age + elapsed / steps);
-    const t = circleSweepCircle({ ...start, radius: shotRadius }, motion, { ...target, radius: targetRadius });
+    const t = circleSweepCircle({ x: start.x, y: start.y, radius: shotRadius }, motion, targetCircle);
     const cover = snowballStepCover(start, muzzle, end, before, after, step === 1 && start === launch);
     const stop = Math.min(cover?.time ?? Infinity, snowballBoundaryTime(start, motion, fenceInset));
     if (t !== null && t < stop) {
