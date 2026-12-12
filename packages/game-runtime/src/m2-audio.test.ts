@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import scoreData from "../../../examples/game-m2/score.json";
-import { M2Audio, type M2AudioEngine, type Score } from "./m2-audio";
-const score = scoreData as Score;
+import { createStarter } from "@onepage/project";
+import { M2Audio, type M2AudioEngine } from "./m2-audio";
+const score = createStarter("midnight-delivery");
 function device() {
   return {
     currentTime: 0,

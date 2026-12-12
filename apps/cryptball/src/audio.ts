@@ -102,7 +102,12 @@ export class CourtMixer {
   voice: CueVoice | null = null;
   constructor(private readonly synth = new AudioEngine()) {}
   get currentTime() { return this.synth.currentTime; }
-  get activeVoiceCount() { this.prune(); return this.synth.activeVoiceCount + this.voices.length + Number(!!this.garageMittens.active); }
+  get activeVoiceCount() {
+    const now = this.currentTime;
+    let active = this.synth.activeVoiceCount + Number(!!this.garageMittens.active);
+    for (const voice of this.voices) if (voice.end > now) active++;
+    return active;
+  }
   get diagnostics() {
     const timing = this.garageMittens.timing;
     return {

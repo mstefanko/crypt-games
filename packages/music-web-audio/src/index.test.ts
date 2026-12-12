@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBlankScore } from "@onepage/project";
+import { createBlankScore, createStarter } from "@onepage/project";
 import { AudioEngine, encodeWav, renderScore } from "./index";
 import * as playbackValidation from "../../music-core/src/score-validation";
 import * as authoringValidation from "@onepage/project";
@@ -663,11 +663,10 @@ it("M2 selected playback continues through a real engine context replacement aft
   const { explorationAudio } = await import(
     "../../game-runtime/src/presentation/exploration-audio.ts"
   );
-  const scoreData = await import("../../../examples/game-m2/score.json");
   const engine = new AudioEngine(),
     report = vi.fn();
   const { audio } = explorationAudio(
-    scoreData.default as Parameters<typeof explorationAudio>[0],
+    createStarter("midnight-delivery"),
     report,
     engine,
   );
@@ -720,6 +719,7 @@ describe('track gain automation', () => {
     vi.useFakeTimers(); vi.stubGlobal('AudioContext', Context);
     const engine = new AudioEngine(), score = createBlankScore();
     score.loop = { startTick: 0, endTick: 480 }; score.lengthTicks = 480;
+    score.patterns[0].lengthTicks = score.lengthTicks;
     await engine.play(score, { loop: true });
     for (let i = 0; i < 64; i++) engine.setTrackGain(score.tracks[0].id, .5, i + 10);
     expect(() => engine.setTrackGain(score.tracks[0].id, .5, 100)).toThrow('capacity');

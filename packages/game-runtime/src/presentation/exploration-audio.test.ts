@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
-import scoreData from "../../../../examples/game-m2/score.json";
+import { createStarter } from "@onepage/project";
 import { explorationAudio } from "./exploration-audio.ts";
 import type { M2AudioEngine, Score } from "../m2-audio.ts";
+const scoreData = createStarter("midnight-delivery");
 function fake(enable = async () => {}) {
   return {
     currentTime: 0,
@@ -23,7 +24,7 @@ function fake(enable = async () => {}) {
 it("uses live device gain without transport restarts and retains gesture/mute/disposal", async () => {
   const device = fake(),
     { audio, setVolume } = explorationAudio(
-      scoreData as Score,
+      scoreData,
       vi.fn(),
       device,
     );
@@ -54,7 +55,7 @@ it("pause while unlocking never starts playback after asynchronous completion", 
         resolve = r;
       }),
   );
-  const { audio } = explorationAudio(scoreData as Score, vi.fn(), device);
+  const { audio } = explorationAudio(scoreData, vi.fn(), device);
   await audio.resume();
   const unlock = audio.unlock();
   audio.pause();
@@ -67,7 +68,7 @@ it("pause while unlocking never starts playback after asynchronous completion", 
 it("decoded selected strikes share transient deduplication, capacity, mute and reset ownership", async () => {
   const device = fake();
   const { audio, setVolume } = explorationAudio(
-    scoreData as Score,
+    scoreData,
     vi.fn(),
     device,
   );
@@ -108,7 +109,7 @@ it("late decode after pause never starts music or replays a dropped strike; disp
       }),
   );
   const report = vi.fn(),
-    { audio } = explorationAudio(scoreData as Score, report, device);
+    { audio } = explorationAudio(scoreData, report, device);
   await audio.resume();
   const unlocking = audio.unlock();
   await Promise.resolve();
@@ -126,7 +127,7 @@ it("late decode after pause never starts music or replays a dropped strike; disp
   const failed = fake();
   failed.loadSample.mockRejectedValue(Error("decode failed"));
   const unavailable = explorationAudio(
-    scoreData as Score,
+    scoreData,
     report,
     failed,
   ).audio;
@@ -148,12 +149,12 @@ it("ownership handoff during decode permits loading missing samples on reacquisi
         resolve = r;
       }),
   );
-  const a = explorationAudio(scoreData as Score, vi.fn(), first).audio;
+  const a = explorationAudio(scoreData, vi.fn(), first).audio;
   await a.resume();
   const unlocking = a.unlock();
   await Promise.resolve();
   const second = fake(),
-    b = explorationAudio(scoreData as Score, vi.fn(), second).audio;
+    b = explorationAudio(scoreData, vi.fn(), second).audio;
   await b.unlock();
   resolve(0.12);
   await unlocking;
@@ -177,7 +178,7 @@ it("disposed pending sample failures cannot publish errors or resume the device"
       }),
   );
   const report = vi.fn(),
-    { audio } = explorationAudio(scoreData as Score, report, device);
+    { audio } = explorationAudio(scoreData, report, device);
   await audio.resume();
   const unlocking = audio.unlock();
   await Promise.resolve();
@@ -193,7 +194,7 @@ it("silent cancelled decode and failed loading retain strike fallback without st
   const device = fake();
   device.loadSample.mockResolvedValueOnce(null);
   const report = vi.fn(),
-    { audio } = explorationAudio(scoreData as Score, report, device);
+    { audio } = explorationAudio(scoreData, report, device);
   await audio.resume();
   await audio.unlock();
   expect(report).not.toHaveBeenCalled();
@@ -210,7 +211,7 @@ it("silent cancelled decode and failed loading retain strike fallback without st
 });
 it("device rejected samples and local transient saturation do not consume cue identities", async () => {
   const device = fake(),
-    { audio } = explorationAudio(scoreData as Score, vi.fn(), device);
+    { audio } = explorationAudio(scoreData, vi.fn(), device);
   await audio.resume();
   await audio.unlock();
   device.previewSample.mockReturnValueOnce(null);
@@ -245,7 +246,7 @@ it("pause during native failure silently cancels it and uses fallback until a la
       }),
   );
   const report = vi.fn(),
-    { audio } = explorationAudio(scoreData as Score, report, device);
+    { audio } = explorationAudio(scoreData, report, device);
   await audio.resume();
   const pending = audio.unlock();
   await Promise.resolve();
@@ -271,7 +272,7 @@ it("fallback synthesis also records only explicitly admitted device voices", asy
     ),
   };
   device.loadSample.mockResolvedValue(null);
-  const { audio } = explorationAudio(scoreData as Score, vi.fn(), device);
+  const { audio } = explorationAudio(scoreData, vi.fn(), device);
   await audio.resume();
   await audio.unlock();
   expect(audio.sampleEffect("retry-fallback", "beacon-strike", 1)).toBe(false);
@@ -300,7 +301,7 @@ it("revalidates already decoded selections against a recreated device cache on t
     return 0.12;
   });
   device.previewSample.mockImplementation(() => (cached ? vi.fn() : null));
-  const { audio } = explorationAudio(scoreData as Score, vi.fn(), device);
+  const { audio } = explorationAudio(scoreData, vi.fn(), device);
   await audio.resume();
   await audio.unlock();
   expect(audio.sampleEffect("before-recreation", "beacon-strike", 1)).toBe(
@@ -328,7 +329,7 @@ it("adaptive decisions survive pending enable only as latest intent and queue fa
     queueScore: vi.fn(),
   };
   const report = vi.fn(),
-    { audio } = explorationAudio(scoreData as Score, report, device);
+    { audio } = explorationAudio(scoreData, report, device);
   await audio.resume();
   const pending = audio.unlock();
   audio.music!.request("high");
@@ -361,7 +362,7 @@ it("reconciles the latest arrangement requested while device play is pending", a
         resolve = r;
       }),
   );
-  const { audio } = explorationAudio(scoreData as Score, vi.fn(), device);
+  const { audio } = explorationAudio(scoreData, vi.fn(), device);
   await audio.resume();
   const unlocking = audio.unlock();
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -376,7 +377,7 @@ it("reconciles the latest arrangement requested while device play is pending", a
 
 it("ordinary flow transitions preserve adaptive energy and queue without restarting music", async () => {
   const device = { ...fake(), queueScore: vi.fn() };
-  const { audio } = explorationAudio(scoreData as Score, vi.fn(), device);
+  const { audio } = explorationAudio(scoreData, vi.fn(), device);
   await audio.resume();
   await audio.unlock();
   audio.music!.request("high");

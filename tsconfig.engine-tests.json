@@ -6,6 +6,7 @@
     "packages/game-runtime/src/canvas/portable-presentation.test.ts",
     "packages/game-runtime/src/diagnostics.test.ts",
     "packages/game-runtime/src/gamepad.test.ts",
+    "packages/game-runtime/src/m2-audio.test.ts",
     "packages/game-runtime/src/pixi/atlas-loader.test.ts",
     "packages/game-runtime/src/pixi/camera.test.ts",
     "packages/game-runtime/src/pixi/clip-parity.test.ts",
@@ -13,6 +14,7 @@
     "packages/game-runtime/src/presentation/cues.test.ts",
     "packages/game-runtime/src/presentation/effects.test.ts",
     "packages/game-runtime/src/presentation/event-queue.test.ts",
+    "packages/game-runtime/src/presentation/exploration-audio.test.ts",
     "packages/game-runtime/src/presentation/isometric.test.ts",
     "packages/game-runtime/src/presentation/sprites.test.ts",
     "packages/game-runtime/src/presentation/standalone-camera.test.ts",
@@ -24,6 +26,7 @@
     "packages/game-simulation/src/circle-geometry.test.ts",
     "packages/game-simulation/src/fixed-flight.test.ts",
     "packages/game-simulation/src/rng.test.ts",
-    "packages/game-simulation/src/tick-deadline.test.ts"
+    "packages/game-simulation/src/tick-deadline.test.ts",
+    "packages/music-web-audio/src/index.test.ts"
   ]
 }

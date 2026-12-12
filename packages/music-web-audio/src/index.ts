@@ -399,9 +399,10 @@ export class AudioEngine {
   }
   /** Live/scheduled voices, excluding voices whose audio-clock release has elapsed. */
   get activeVoiceCount() {
-    for (const v of this.voices)
-      if (v.end <= this.currentTime) this.voices.delete(v);
-    return this.voices.size;
+    const now = this.currentTime;
+    let active = 0;
+    for (const v of this.voices) if (v.end > now) active++;
+    return active;
   }
   get currentTime() {
     return this.context?.currentTime ?? 0;
