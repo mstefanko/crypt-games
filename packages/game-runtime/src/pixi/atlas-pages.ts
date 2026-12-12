@@ -4,6 +4,7 @@ type Sampling = "linear" | "nearest";
 
 type PageEntry = {
   url: string;
+  assetUrl: string;
   refs: number;
   ready: Promise<Texture>;
   group?: SourceGroup;
@@ -25,6 +26,17 @@ const sources = new WeakMap<TextureSource, SourceGroup>();
 const pageConcurrency = 4;
 const waiting: (() => void)[] = [];
 let active = 0;
+const timedOut = new Set<string>();
+let retryId = 0;
+
+// Pixi memoizes in-flight requests and has no per-request abort. While a stale
+// URL drains, retry with a distinct cache key so a late unload cannot evict it.
+function assetKey(url: string) {
+  if (!timedOut.has(url)) return url;
+  const [path, fragment] = url.split(/#(.*)/s);
+  return path + (path.includes("?") ? "&" : "?") + "atlasRetry=" + ++retryId
+    + (fragment === undefined ? "" : "#" + fragment);
+}
 
 /** A point-in-time view for opt-in diagnostics. URLs and texture objects stay private. */
 export function atlasPageStats() {
@@ -36,13 +48,46 @@ export function atlasPageStats() {
   };
 }
 
+async function discardLatePage(entry: PageEntry, pending: Promise<Texture>) {
+  const key = entry.assetUrl;
+  const texture = await pending.catch(() => undefined);
+  const group = texture?.source && sources.get(texture.source);
+  if (group) {
+    // A parser may share a source across distinct page URLs. Defer cleanup
+    // until the last live alias releases it, keeping this key quarantined.
+    group.entries.add(entry);
+    return;
+  }
+  try {
+    if (texture) await Assets.unload(key);
+  } catch (error) {
+    console.warn("Late atlas unload failed", error);
+  } finally {
+    timedOut.delete(key);
+  }
+}
+
 async function loadPage(entry: PageEntry) {
   // Reserve the next freed slot for the oldest queued page.
   if (active === pageConcurrency) await new Promise<void>(resolve => waiting.push(resolve));
   else active++;
   try {
     if (!entry.refs) throw new Error(`Atlas page no longer leased: ${entry.url}`);
-    return await Assets.load<Texture>(entry.url);
+    const key = entry.assetUrl;
+    const pending = Assets.load<Texture>(key);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut.add(key);
+        void discardLatePage(entry, pending);
+        reject(new Error(`Atlas page timed out: ${entry.url}`));
+      }, 30_000);
+    });
+    try {
+      return await Promise.race([pending, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   } finally {
     const next = waiting.shift();
     if (next) next();
@@ -60,16 +105,19 @@ function unloadPages(entries: ReadonlySet<PageEntry>) {
   // Publish the barrier before calling Pixi, which removes cache entries
   // and can finish destroying the old texture asynchronously.
   const done = Promise.resolve().then(async () => {
-    await Promise.all(Array.from(entries, async ({ url }) => {
+    await Promise.all(Array.from(entries, async ({ assetUrl: url }) => {
       try {
         await Assets.unload(url);
       } catch (error) {
         console.warn(`Could not unload atlas page: ${url}`, error);
+      } finally {
+        timedOut.delete(url);
       }
     }));
-    for (const { url } of entries) unloading.delete(url);
+    for (const { url } of entries) if (unloading.get(url) === done) unloading.delete(url);
   });
   for (const entry of entries) {
+    if (pages.get(entry.url) !== entry) continue;
     pages.delete(entry.url);
     unloading.set(entry.url, done);
   }
@@ -80,6 +128,7 @@ export function leaseAtlasPage(url: string, sampling: Sampling): PageLease {
   if (!current) {
     const entry: PageEntry = {
       url,
+      assetUrl: assetKey(url),
       refs: 0,
       ready: Promise.resolve(unloading.get(url))
         .then(() => loadPage(entry))

@@ -127,7 +127,8 @@ it("releases stale and queued pages after disposal without publishing a late res
   const replacement = loader();
   const next = replacement.load(atlasOf(["dispose-a"]));
   inFlight.resolve(page());
-  await Promise.all([attempt, next]);
+  await Promise.all([expect(attempt).rejects.toMatchObject({ name: "AbortError" }), next]);
+  await expect(a.load(atlasOf([]))).rejects.toMatchObject({ name: "AbortError" });
   await tick();
 
   expect(a.manifest).toBeUndefined();
@@ -209,7 +210,7 @@ it("unloads a non-texture page result and allows a fresh attempt", async () => {
   expect(a.texture("frame0")).not.toBe(Texture.EMPTY);
 });
 
-it("keeps the published atlas usable through failures and ignores superseded loads", async () => {
+it("keeps the published atlas usable through failures and rejects superseded loads", async () => {
   const slow = deferred<Texture>();
   vi.spyOn(textureAssets, "load").mockImplementation(url => url === "replace-slow" ? slow.promise : Promise.resolve(page()));
   const unload = vi.spyOn(Assets, "unload").mockResolvedValue(undefined);
@@ -231,7 +232,7 @@ it("keeps the published atlas usable through failures and ignores superseded loa
   await a.load(final);
   expect(frame.destroyed).toBe(true);
   slow.resolve(page());
-  await superseded;
+  await expect(superseded).rejects.toMatchObject({ name: "AbortError" });
   await tick();
   expect(a.manifest).toBe(final);
   expect(unload).toHaveBeenCalledWith("replace-slow");
@@ -279,7 +280,7 @@ it("retries failed manifest requests and versions the manifest and page URLs", a
   expect(a.manifest).toBeUndefined();
   await a.loadUrl("pack/manifest.json", "sha");
 
-  expect(fetch.mock.calls).toEqual(Array.from({ length: 2 }, () => ["https://atlas.test/game/pack/manifest.json?v=sha"]));
+  expect(fetch.mock.calls).toEqual(Array.from({ length: 2 }, () => ["https://atlas.test/game/pack/manifest.json?v=sha", { signal: expect.any(AbortSignal) }]));
   expect(load).toHaveBeenCalledWith("https://atlas.test/game/pack/sheet.png?format=custom&v=sha");
 });
 
@@ -302,4 +303,56 @@ it("resets a missing clip's visual state while preserving marker progress", () =
   expect([player.sprite.scale.x, player.sprite.scale.y]).toEqual([2, 3]);
   expect(player.sample(clip, 0, "next run")).toEqual(["start"]);
   player.sprite.destroy();
+});
+
+it("frees hung slots and isolates a retry from the late Pixi cache entry", async () => {
+  vi.useFakeTimers();
+  try {
+    const stalled = deferred<Texture>();
+    const load = vi.spyOn(textureAssets, "load").mockReturnValue(stalled.promise);
+    const unload = vi.spyOn(Assets, "unload").mockResolvedValue(undefined);
+    const a = loader();
+    const urls = ["slow.png?v=1", "b.png", "c.png", "d.png"];
+    const failed = expect(a.load(atlasOf(urls))).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(0);
+    load.mockImplementation(async () => page());
+    const queued = loader().load(atlasOf(["queued.png"]));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await Promise.all([failed, queued]);
+    await a.load(atlasOf([urls[0]]));
+    expect(load).toHaveBeenCalledWith(expect.stringMatching(/^slow\.png\?v=1&atlasRetry=\d+$/));
+    stalled.resolve(page());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unload).toHaveBeenCalledWith(urls[0]);
+    expect(unload).toHaveBeenCalledTimes(4);
+    expect(a.texture("frame0").destroyed).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a late decoder alias alive until the replacement releases the source", async () => {
+  vi.useFakeTimers();
+  try {
+    const slow = deferred<Texture>();
+    const shared = page();
+    vi.spyOn(textureAssets, "load").mockReturnValueOnce(slow.promise).mockResolvedValue(shared);
+    const unload = vi.spyOn(Assets, "unload").mockResolvedValue(undefined);
+    const a = loader();
+    const manifest = atlasOf(["alias.png"]);
+    const failed = expect(a.load(manifest)).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await failed;
+    await a.load(manifest);
+    slow.resolve(shared);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unload).not.toHaveBeenCalled();
+    a.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unload).toHaveBeenCalledTimes(2);
+    expect(unload).toHaveBeenCalledWith("alias.png");
+    expect(unload).toHaveBeenCalledWith(expect.stringMatching(/^alias\.png\?atlasRetry=/));
+  } finally {
+    vi.useRealTimers();
+  }
 });

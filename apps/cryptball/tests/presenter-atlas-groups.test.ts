@@ -95,10 +95,14 @@ it("warms selected page lists after a mode switch and cleans up temporary sprite
     await presenter.prewarm(createCryptballSession({ sportId: "snowball" }).observe());
     await presenter.prewarm(createCryptballSession({ sportId: "cryptcheck" }).observe());
     await presenter.prewarm(createCryptballSession({ sportId: "rift-volley" }).observe());
+    await presenter.prewarm(createCryptballSession({ sportId: "crypt-dodge" }).observe());
+    await presenter.prewarm(createCryptballSession({ sportId: "crypt-guardian" }).observe());
     expect(warmed.filter(textures => textures.length)).toEqual([
       [internals.atlas, internals.newAtlas, internals.winterAtlas].map(atlas => textureFor.get(atlas)),
-      [internals.atlas, internals.bannerAtlas, internals.hockeyAtlas].map(atlas => textureFor.get(atlas)),
+      [internals.atlas, internals.bannerAtlas, internals.sportAtlas, internals.hockeyAtlas].map(atlas => textureFor.get(atlas)),
       [internals.atlas, internals.bannerAtlas, internals.sportAtlas, internals.ballAtlas].map(atlas => textureFor.get(atlas)),
+      [internals.atlas, internals.bannerAtlas, internals.sportAtlas, internals.newAtlas].map(atlas => textureFor.get(atlas)),
+      [internals.atlas, internals.bannerAtlas, internals.sportAtlas, internals.newAtlas].map(atlas => textureFor.get(atlas)),
     ]);
     vi.mocked(stage.render).mockImplementationOnce(() => { throw new Error("render failure"); });
     await expect(presenter.prewarm(createCryptballSession().observe())).rejects.toThrow("render failure");

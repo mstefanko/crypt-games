@@ -670,7 +670,9 @@ export class CryptballPresenter {
     if (this.disposed) return;
     const atlases = [this.atlas];
     if (!isSnowballSport(sport)) atlases.push(this.bannerAtlas);
-    if (sport === "cryptkick" || sport === "rift-volley") atlases.push(this.sportAtlas, this.ballAtlas);
+    // Hockey recovery and Dodge/Guardian movement also use sports poses.
+    if (!isSnowballSport(sport) && sport !== "cryptball") atlases.push(this.sportAtlas);
+    if (sport === "cryptkick" || sport === "rift-volley") atlases.push(this.ballAtlas);
     if (sport === "cryptcheck") atlases.push(this.hockeyAtlas);
     if (isNewMode(sport)) atlases.push(this.newAtlas);
     if (isSnowballSport(sport)) atlases.push(this.winterAtlas);

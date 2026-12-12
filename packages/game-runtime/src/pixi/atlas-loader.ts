@@ -111,7 +111,10 @@ function release(leases: PageLease[]) {
   leases.length = 0;
 }
 
-/** Per-scene leases keep decoded pages alive until the last presenter releases them. */
+/** Per-scene leases keep decoded pages alive until the last presenter releases them.
+ * Frame textures are borrowed until the next successful load or dispose. Use
+ * separate loaders when an old scene must remain visible during a transition.
+ * A superseded candidate rejects with AbortError and never replaces the scene. */
 export class AtlasLoader {
   private attempt?: Attempt;
   private loaded: Attempt = { leases: [] };
@@ -134,7 +137,7 @@ export class AtlasLoader {
         return address.href;
       };
       const manifestUrl = new URL(url, document.baseURI);
-      const response = await fetch(versioned(manifestUrl));
+      const response = await fetch(versioned(manifestUrl), { signal: AbortSignal.timeout(30_000) });
       if (!response.ok) throw new Error(`Atlas could not load: ${url}`);
       const manifest = (await response.json()) as AtlasManifest;
       if (!record(manifest) || !record(manifest.pages)) throw new Error("Invalid atlas manifest pages");
@@ -161,10 +164,11 @@ export class AtlasLoader {
   }
 
   private begin(): Attempt {
+    if (this.disposed) throw new DOMException("Atlas disposed", "AbortError");
     // A new request supersedes the pending candidate and keeps the published leases.
     if (this.attempt) release(this.attempt.leases);
     const attempt = { leases: [] };
-    if (!this.disposed) this.attempt = attempt;
+    this.attempt = attempt;
     return attempt;
   }
 
@@ -174,7 +178,7 @@ export class AtlasLoader {
   }
 
   private async stage(attempt: Attempt, manifest: AtlasManifest) {
-    if (this.attempt !== attempt) return;
+    if (this.attempt !== attempt) throw new DOMException("Atlas load cancelled", "AbortError");
     const groups = groupFrames(manifest);
     const frames = new Map<string, Texture>();
     const warmedSources = new Set<Texture["source"]>();
@@ -191,7 +195,7 @@ export class AtlasLoader {
         }
         return { page, entries };
       }));
-      if (this.attempt !== attempt) return;
+      if (this.attempt !== attempt) throw new DOMException("Atlas load cancelled", "AbortError");
       for (const { page, entries } of pages) {
         for (const [name, rect] of entries) {
           const frame = new Texture({
@@ -207,8 +211,8 @@ export class AtlasLoader {
       }
     } catch (error) {
       for (const frame of frames.values()) frame.destroy();
-      if (this.attempt === attempt) throw error;
-      return;
+      if (this.attempt !== attempt) throw new DOMException("Atlas load cancelled", "AbortError");
+      throw error;
     }
     for (const frame of this.frames.values()) frame.destroy();
     for (const name of frames.keys()) {
