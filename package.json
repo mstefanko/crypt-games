@@ -30,7 +30,12 @@
     "build": "npm run build:cryptball && npm run build:cryptball:server",
     "test": "npm run test:cryptball && npm run test:cryptball:network",
     "start": "node dist/cryptball-server/main.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "typecheck:engine": "node scripts/engine-contracts/check-types.mjs",
+    "test:engine": "vitest run --config vitest.engine.config.ts",
+    "check:engine:contracts": "node scripts/engine-contracts/check.mjs",
+    "check:cryptball:identity": "node apps/cryptball-server/identity.mjs --check && npm run build && node scripts/check-cryptball-build-identity.mjs",
+    "check:engine": "npm run typecheck:engine && npm run test:engine && npm run check:engine:contracts && npm run check:cryptball:identity"
   },
   "repository": {
     "type": "git",

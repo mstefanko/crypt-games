@@ -43,5 +43,12 @@ const identity = `cryptball-v1-${hash.digest("hex").slice(0, 24)}`;
 const generated = `// Generated from game authority, protocol, and transitive engine sources.\nexport const BUILD = ${JSON.stringify(identity)};\n`;
 let previous = "";
 try { previous = await readFile(output, "utf8"); } catch {}
-if (previous !== generated) await writeFile(output, generated);
+if (previous !== generated) {
+  if (process.argv.includes("--check")) {
+    throw new Error(
+      "Cryptball authority identity is stale. Run node apps/cryptball-server/identity.mjs and commit apps/cryptball/build-identity.ts.",
+    );
+  }
+  await writeFile(output, generated);
+}
 console.log(`Cryptball authority: ${identity} (${sources.size} source files)`);

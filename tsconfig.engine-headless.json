@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.engine.json",
+  "compilerOptions": {
+    "lib": ["ES2022"]
+  },
+  "include": ["scripts/engine-contracts/headless.ts"]
+}

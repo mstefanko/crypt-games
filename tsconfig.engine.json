@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": [
+    "scripts/engine-contracts/browser.ts",
+    "scripts/engine-contracts/canvas.ts"
+  ]
+}
