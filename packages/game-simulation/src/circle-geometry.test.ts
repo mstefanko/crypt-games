@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CIRCLE_LIMITS, circleOverlapsCircle, circleOverlapsRect, circleSegment,
-  circleSweepCircle, circleSweepRect, prepareCircleGeometry, queryCircleGeometry,
+  circleSweepCircle, circleSweepRect, prepareCircleGeometry, queryCircleGeometry, verticalCircleClearsRect,
 } from "./circle-geometry";
 import type { CircleGeometryShape, GeometryCircle } from "./circle-geometry";
 import { compareGeometryTime, type GeometryFilter, type GeometryRect, type GeometryVector } from "./geometry";
@@ -252,5 +252,24 @@ describe("prepared circle sweep contacts", () => {
     expect(() => prepared.sweepContacts(unit, { x: 8192, y: 1 }, [], omitted)).toThrow(/cap/);
     expect(() => prepared.sweepContacts({ x: 262143, y: 0, radius: 1 }, { x: 1, y: 0 }, [], omitted)).toThrow(/bounds/);
     expect(prepareCircleGeometry([]).sweepContacts(unit, zero)).toEqual([]);
+  });
+});
+
+describe("constant-x circle clearance", () => {
+  const target = { x: 0, y: 0, width: 10, height: 10 };
+
+  it("blocks side and endpoint tangencies in both directions, including a stationary disc", () => {
+    expect(verticalCircleClearsRect(-5, -12, 12, 5, target)).toBe(false);
+    expect(verticalCircleClearsRect(-6, 12, -12, 5, target)).toBe(true);
+    expect(verticalCircleClearsRect(-3, -4, -12, 5, target)).toBe(false);
+    expect(verticalCircleClearsRect(-3, -5, -12, 5, target)).toBe(true);
+    expect(verticalCircleClearsRect(-3, -4, -4, 5, target)).toBe(false);
+  });
+
+  it("handles paths beyond the general sweep cap and rejects overflows", () => {
+    expect(verticalCircleClearsRect(5, -20000, 20000, 5, target)).toBe(false);
+    expect(verticalCircleClearsRect(16, 20000, -20000, 5, target)).toBe(true);
+    expect(() => verticalCircleClearsRect(5, -20000, 262144, 5, target)).toThrow(/bounds/);
+    expect(() => verticalCircleClearsRect(5, 0, 20, 5, { ...target, width: 0 })).toThrow(/bounds/);
   });
 });

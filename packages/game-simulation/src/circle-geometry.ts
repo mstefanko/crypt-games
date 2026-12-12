@@ -78,6 +78,24 @@ export function circleOverlapsRect(c: GeometryCircle, r: GeometryRect): boolean 
   const p = nearest(c, r);
   return squared(c.x - p.x, c.y - p.y) <= c.radius * c.radius;
 }
+/** Closed clearance for a circle moving along a constant x. The whole interval
+ * is tested at once, even when its length exceeds the general sweep cap.
+ * Touching anywhere along the interval, including at either bank, blocks it. */
+export function verticalCircleClearsRect(
+  x: number,
+  startY: number,
+  endY: number,
+  radius: number,
+  target: GeometryRect,
+): boolean {
+  validateGeometryCircle({ x, y: startY, radius });
+  validateGeometryCircle({ x, y: endY, radius });
+  rect(target);
+  const minY = Math.min(startY, endY), maxY = Math.max(startY, endY);
+  const dx = Math.max(target.x - x, x - target.x - target.width, 0);
+  const dy = Math.max(target.y - maxY, minY - target.y - target.height, 0);
+  return squared(dx, dy) > radius * radius;
+}
 function integerSqrt(n: bigint): bigint {
   let lo = 0n, hi = n + 1n;
   while (hi - lo > 1n) {
