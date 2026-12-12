@@ -89,6 +89,7 @@ export class CryptballPresenter {
   private duckTransitions = new Map<string, { ducking: boolean; tick: number }>();
   private stadiumForeground = new Container();
   private hockeyAtlas = new AtlasLoader();
+  private hockeyCandidate?: AtlasLoader;
   private hockeyReady?: Promise<void>;
   private hockeyLoaded = false;
   private bannerAtlas = new AtlasLoader();
@@ -544,24 +545,52 @@ export class CryptballPresenter {
       return;
     }
     if (sport !== "cryptcheck") return;
-    this.hockeyReady ??= this.hockeyAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-hockey/manifest.json`, atlasRevision).then(() => {
-      if (this.disposed) return;
+    if (this.hockeyReady) return this.hockeyReady;
+    const candidate = new AtlasLoader();
+    this.hockeyCandidate = candidate;
+    const ready = candidate.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-hockey/manifest.json`, atlasRevision).then(() => {
+      if (this.disposed || this.hockeyCandidate !== candidate) return;
+      const clips = new Map<string, ReturnType<AtlasLoader["clip"]>>();
       for (const team of assetPrefixes)
         for (const action of ["idle", "glide", "skate", "burst", "stickhandle", "wrist", "pass", "slap", "slap-hold", "poke", "shoulder", "stop", "recover", "receive", "recoil"])
-          for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"])
-            if (!this.getClip(`hockey.${team}.${action}.${heading}`).frames.length)
-              throw Error(`Missing hockey clip: ${team}.${action}.${heading}`);
+          for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]) {
+            const id = `hockey.${team}.${action}.${heading}`;
+            const clip = candidate.clip(id);
+            if (!clip.frames.length) throw Error(`Missing hockey clip: ${team}.${action}.${heading}`);
+            clips.set(id, clip);
+          }
       for (let i = 0; i < 4; i++)
-        if (this.hockeyAtlas.texture(`hockey.puck.${i}`) === Texture.EMPTY)
+        if (candidate.texture(`hockey.puck.${i}`) === Texture.EMPTY)
           throw Error(`Missing rigid puck frame: ${i}`);
-      const floor = this.image("hockey.floor", "hockey.floor", this.ground, 0, 0);
+      const floorIndex = this.ground.getChildIndex(this.sprites.get("arena.polished")!) + 1;
+      const meta = candidate.manifest?.frames["hockey.floor"];
+      const floor = new Sprite(candidate.texture("hockey.floor"));
+      floor.pivot.set(
+        (meta?.pivot?.x ?? 0) - (meta?.trim?.x ?? 0),
+        (meta?.pivot?.y ?? 0) - (meta?.trim?.y ?? 0),
+      );
       floor.visible = false;
-      this.ground.setChildIndex(floor, this.ground.getChildIndex(this.sprites.get("arena.polished")!) + 1);
+      this.ground.addChildAt(floor, floorIndex);
+      this.sprites.set("hockey.floor", floor);
+      this.hockeyAtlas.dispose();
+      this.hockeyAtlas = candidate;
+      this.hockeyCandidate = undefined;
+      for (const id of this.clipCache.keys())
+        if (id.startsWith("hockey.")) this.clipCache.delete(id);
+      for (const [id, clip] of clips) this.clipCache.set(id, clip);
       this.hockeyLoaded = true;
       this.sport = null;
       this.stage.canvas.dataset.hockeyAtlasReady = "true";
+    }).catch(error => {
+      if (this.hockeyCandidate === candidate) {
+        this.hockeyCandidate = undefined;
+        candidate.dispose();
+      }
+      if (this.hockeyReady === ready) this.hockeyReady = undefined;
+      throw error;
     });
-    return this.hockeyReady;
+    this.hockeyReady = ready;
+    return ready;
   }
   /** Upload every team/effect variant while loading, before semantic time starts. */
   async prewarm(observation: Observation): Promise<void> {
@@ -1816,6 +1845,8 @@ export class CryptballPresenter {
     this.sportAtlas.dispose();
     this.ballAtlas.dispose();
     this.hockeyAtlas.dispose();
+    this.hockeyCandidate?.dispose();
+    this.hockeyCandidate = undefined;
     this.perimeter?.dispose();
     this.newAtlas.dispose();
     this.winterAtlas.dispose();
