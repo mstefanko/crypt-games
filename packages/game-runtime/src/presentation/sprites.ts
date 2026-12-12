@@ -1,4 +1,4 @@
-import { createClipTimeline, sampleClipTime } from "./clip-timeline";
+import { clipTimelineCache, sampleClipTime } from "./clip-timeline";
 
 /** Stable total ordering independent of asynchronous texture creation/insertion. */
 export interface PresentationDepth {
@@ -42,6 +42,9 @@ export interface AtlasAnimationFrame {
   id: string;
   durationTicks: number;
 }
+const atlasTimeline = clipTimelineCache<AtlasAnimationFrame>(({ durationTicks }) =>
+  Number.isSafeInteger(durationTicks) && durationTicks >= 1 && durationTicks <= 36000 ? durationTicks : NaN);
+
 /** Samples authored durations without owning or advancing a gameplay/render clock. */
 export function sampleAtlasAnimation<T extends AtlasAnimationFrame>(
   frames: readonly T[],
@@ -50,8 +53,7 @@ export function sampleAtlasAnimation<T extends AtlasAnimationFrame>(
 ): T | undefined {
   if (!Number.isFinite(tick) || frames.length < 1 || frames.length > 256)
     return undefined;
-  const clip = createClipTimeline(frames, ({ durationTicks }) =>
-    Number.isSafeInteger(durationTicks) && durationTicks >= 1 && durationTicks <= 36000 ? durationTicks : NaN);
+  const clip = atlasTimeline(frames);
   const index = clip && sampleClipTime(clip, tick, loop);
   return index === undefined ? undefined : frames[index];
 }

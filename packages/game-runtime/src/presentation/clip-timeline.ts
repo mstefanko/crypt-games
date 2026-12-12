@@ -19,13 +19,34 @@ export function createClipTimeline<T>(frames: Iterable<T>, durationOf?: (frame: 
   return ends.length ? { ends, duration } : undefined;
 }
 
+/** Reuse the time table without retaining discarded atlases. Legacy editors
+ * can retime frames in place, so array identity alone is insufficient. */
+export function clipTimelineCache<T>(durationOf: (frame: T) => number) {
+  const cache = new WeakMap<readonly T[], ClipTimeline>();
+  return (frames: readonly T[]): ClipTimeline | undefined => {
+    const cached = cache.get(frames);
+    if (cached && cached.ends.length === frames.length) {
+      let elapsed = 0;
+      let i = 0;
+      for (; i < frames.length; i++) {
+        elapsed += durationOf(frames[i]);
+        if (elapsed !== cached.ends[i]) break;
+      }
+      if (i === frames.length) return cached;
+    }
+    const clip = createClipTimeline(frames, durationOf);
+    if (clip) cache.set(frames, clip);
+    return clip;
+  };
+}
+
 /** Time-driven art floors elapsed ticks or milliseconds before sampling. */
 export function sampleClipTime(clip: ClipTimeline, time: number, loop = true): number | undefined {
   if (!Number.isFinite(time)) return undefined;
   const tick = Math.floor(time);
   const local = loop ? ((tick % clip.duration) + clip.duration) % clip.duration : Math.max(0, tick);
-  const index = clip.ends.findIndex(end => local < end);
-  return index < 0 ? clip.ends.length - 1 : index;
+  for (let i = 0; i < clip.ends.length; i++) if (local < clip.ends[i]) return i;
+  return clip.ends.length - 1;
 }
 
 /** Continuous, clamped phase. An initial previousPhase of -1 includes the first frame's markers. */

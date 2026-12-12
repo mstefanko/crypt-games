@@ -30,3 +30,22 @@ it("matches Canvas holds at every phase boundary and emits the skipped markers o
   expect(player.sample(clip, 1, "another")).toEqual([]);
   player.sprite.destroy();
 });
+
+it("refreshes both time tables when an author retimes a frame in place", () => {
+  const frames = [1, 1].map((durationTicks, i) => ({
+    id: String(i), texture: Texture.WHITE, durationTicks, duration: durationTicks,
+    pivot: { x: i, y: 0 },
+  }));
+  const player = new ClipPlayer();
+  const clip = { frames };
+  player.sample(clip, 0.5, "preview");
+  expect(player.sampledPivot.x).toBe(1);
+  expect(sampleAtlasAnimation(frames, 1)).toBe(frames[1]);
+  frames[0].duration = frames[0].durationTicks = 3;
+  player.sample(clip, 0.5, "preview");
+  expect(player.sampledPivot.x).toBe(0);
+  expect(sampleAtlasAnimation(frames, 1)).toBe(frames[0]);
+  frames[0].durationTicks = 0;
+  expect(sampleAtlasAnimation(frames, 1)).toBeUndefined();
+  player.sprite.destroy();
+});

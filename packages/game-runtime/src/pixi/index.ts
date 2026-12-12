@@ -1,4 +1,4 @@
-import { createClipTimeline, sampleClipPhase, type ClipTimeline } from "../presentation/clip-timeline";
+import { clipTimelineCache, sampleClipPhase } from "../presentation/clip-timeline";
 import { trimmedSpritePivot } from "../presentation/sprite-transform";
 export { atlasPageStats } from "./atlas-pages";
 import { Camera2D, type CameraTransform } from "../presentation/camera";
@@ -316,8 +316,7 @@ export class LegacyCanvasPresenter implements PixiPresenter {
     this.overlay?.destroy(true);
   }
 }
-// Compiled atlas frames are immutable and may be shared between players.
-const clipTimelines = new WeakMap<PhaseClip["frames"], ClipTimeline>();
+const phaseTimeline = clipTimelineCache<PhaseClip["frames"][number]>(frame => frame.duration ?? 1);
 
 export class ClipPlayer {
   readonly sprite = new Sprite();
@@ -335,11 +334,7 @@ export class ClipPlayer {
     mirror = false,
   ): string[] {
     const p = Number.isFinite(phase) ? Math.max(0, Math.min(0.999999, phase)) : 0;
-    let timeline = clipTimelines.get(clip.frames);
-    if (!timeline) {
-      timeline = createClipTimeline(clip.frames, frame => frame.duration ?? 1);
-      if (timeline) clipTimelines.set(clip.frames, timeline);
-    }
+    const timeline = phaseTimeline(clip.frames);
     const pose = timeline && sampleClipPhase(timeline, p, instance === this.instance ? this.phase : -1);
     const selected = pose && clip.frames[pose.index];
     const markers: string[] = [];
