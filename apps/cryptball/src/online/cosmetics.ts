@@ -1,14 +1,7 @@
 import type { CryptballEvent } from "../../sim/contract";
-type Origin = {
-  epoch: number;
-  generation: number;
-  participantId: string;
-  seq: number;
-  eventKind: string;
-  ordinal: number;
-};
-const keyOf = (event: CryptballEvent) => {
-  const origin = event.origin as Origin | undefined;
+
+export const cosmeticOriginKey = (event: CryptballEvent) => {
+  const origin = event.origin;
   return origin
     ? `${origin.epoch}:${origin.generation}:${origin.participantId}:${origin.seq}:${origin.eventKind}:${origin.ordinal}`
     : undefined;
@@ -25,14 +18,14 @@ export class CosmeticLedger {
     this.entries.clear();
   }
   predict(event: CryptballEvent, participantId: string, now: number, winter = false) {
-    const origin = event.origin as Origin | undefined;
+    const origin = event.origin;
     if (
       !origin ||
       origin.participantId !== participantId ||
-      !(winter ? ["slide", "snowball-gather"] : ["swing", "dash"]).includes(event.type)
+      !(winter ? ["slide", "snowball-gather", "snowball-fake"] : ["swing", "dash"]).includes(event.type)
     )
       return false;
-    const key = keyOf(event)!;
+    const key = cosmeticOriginKey(event)!;
     if (this.entries.has(key)) return false;
     this.entries.set(key, { seq: origin.seq, at: now, confirmed: false });
     this.prune(now);
@@ -40,7 +33,7 @@ export class CosmeticLedger {
   }
   /** A successful action-start origin confirms prediction; transport acceptance alone cannot. */
   authority(event: CryptballEvent, now: number) {
-    const key = keyOf(event),
+    const key = cosmeticOriginKey(event),
       entry = key ? this.entries.get(key) : undefined;
     this.prune(now);
     if (!entry) return true;

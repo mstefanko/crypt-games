@@ -118,7 +118,7 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   }
   // Close the distance in the final duel so repeated long-range exchanges
   // cannot keep both players retreating to the same refuges.
-  if (open && distance < (duel ? 85 + rank * 4 : 132 + rank * 7) * F)
+  if (s.tick >= p.actionReady && open && distance < (duel ? 85 + rank * 4 : 132 + rank * 7) * F)
     return { aim, duckHeld, strikePressed: true, strikeHeld: true };
   return { waypoint: routeSnowball(p, { x: target.x, y: target.y }) };
 }

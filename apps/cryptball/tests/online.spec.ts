@@ -225,6 +225,38 @@ async function enterOnlineCourt(page: Page, sportId: string, label: string) {
   );
 }
 
+// A fake is shorter than a typical Playwright polling interval. Observe the
+// actual pose transitions on each screen, including the confirmation window.
+async function checkFake(actor: Page, peer: Page, trigger: () => Promise<void>) {
+  const game = actor.locator("#game");
+  await expect(game).toHaveAttribute("data-charging", "true");
+  const id = (await game.getAttribute("data-controlled-id"))!;
+  const observers = await Promise.all([actor, peer].map(page =>
+    page.locator("canvas").evaluateHandle((canvas, id) => {
+      const sample = { starts: 0, active: false, keptBall: true };
+      const observer = new MutationObserver(() => {
+        const active = canvas.dataset.snowballFakes?.split(",").includes(id) ?? false;
+        if (active && !sample.active) sample.starts++;
+        sample.active = active;
+        const balls = JSON.parse(canvas.dataset.ballPositions ?? "[]") as { holder: string | null }[];
+        sample.keptBall &&= balls.some(b => b.holder === id);
+      });
+      observer.observe(canvas, { attributes: true, attributeFilter: ["data-snowball-fakes", "data-ball-positions"] });
+      return { sample, observer };
+    }, id),
+  ));
+  try {
+    await trigger();
+    await expect(game).toHaveAttribute("data-charging", "false");
+    const tick = Number(await game.getAttribute("data-tick"));
+    await expect.poll(async () => Number(await game.getAttribute("data-tick"))).toBeGreaterThan(tick + 15);
+    for (const view of observers)
+      expect(await view.evaluate(v => v.sample)).toEqual({ starts: 1, active: false, keptBall: true });
+  } finally {
+    await Promise.all(observers.map(view => view.evaluate(v => v.observer.disconnect())));
+  }
+}
+
 for (const [sportId, label] of [
   ["cryptkick", "Cryptkick"],
   ["rift-volley", "Rift Volley"],
@@ -376,6 +408,23 @@ for (const [sportId, label] of [
       }
       for (const page of [creator, returning])
         await enterOnlineCourt(page, sportId, label);
+      if (winter) {
+        const touch = await returning.context().newCDPSession(returning);
+        await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        const primary = { id: 1, x: 585, y: 200 };
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [primary] });
+        await checkFake(returning, creator, async () => {
+          const fake = returning.getByRole("button", { name: "Fake", exact: true });
+          await expect(fake).toBeVisible();
+          const box = (await fake.boundingBox())!;
+          await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [
+            primary, { id: 2, x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          ] });
+          await expect(fake).toBeHidden();
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        });
+        await touch.detach();
+      }
       if (sportId === "snowball") {
         await expect(creator.locator("#game")).toHaveAttribute("data-phase", "play");
         await enterOnlineCourt(creator, sportId, label);
@@ -620,6 +669,12 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     }
     const actor = pages[1];
     await expect(actor.locator("#game")).toHaveAttribute("data-phase", "play");
+    await actor.keyboard.down("j");
+    await checkFake(actor, pages[0], async () => {
+      await actor.keyboard.press("f");
+      await expect(actor.locator("#game")).toHaveAttribute("data-charging", "false");
+      await actor.keyboard.up("j");
+    });
     await actor.keyboard.down("j");
     await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "charge");
     await actor.keyboard.up("j");

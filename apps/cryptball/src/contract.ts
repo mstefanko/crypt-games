@@ -6,4 +6,6 @@ export * from "../sim/contract";
 export interface Observation extends SimObservation {
   /** Drawing samples can be between simulation ticks or use an older confirmed pose. */
   snowballAges?: Readonly<Record<string, number>>;
+  /** Local render context for rejecting old cues and reconciling the predicted fake. */
+  snowballFakeView?: { key: string; prediction?: { origin: string; tick: number } };
 }

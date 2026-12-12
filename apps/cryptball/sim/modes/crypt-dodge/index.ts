@@ -25,6 +25,7 @@ import {
   SNOW_TEAM_BALL_LIMIT,
 } from "./spec";
 import { sportTeamSize, usesDodgeRules } from "../../sports-spec";
+import { abandonSnowballCharge, isSnowballFakeCommand } from "../snowball/actions";
 import {
   SNOWBALL_CHARGE_TICKS, SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_GATHER_TICKS, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_RECOVERY_TICKS,
@@ -605,8 +606,12 @@ function release(
   }
 }
 function input(s: State, p: Player, c: CommandFrame) {
-  const a = s.dodge!.athletes[p.id];
+  const d = s.dodge!;
+  const a = d.athletes[p.id];
   const snow = snowTeams(s);
+  const wasDucking = a.ducking;
+  let fake = false;
+  let abandonsCharge = false;
   if (c.cancel) c = { cancel: true };
   if (!living(s, p)) {
     p.vx = p.vy = 0;
@@ -614,7 +619,7 @@ function input(s: State, p: Player, c: CommandFrame) {
   }
   // A primary action requires a fresh press even after the athlete receives a ball.
   const pressed = !!c.strikePressed && !a.primaryHeld;
-  if (!c.strikeHeld && !c.strikePressed) {
+  if ((!c.strikeHeld && !c.strikePressed) || (snow && c.strikeReleased)) {
     a.primaryHeld = false;
     a.needsRelease = false;
   } else if (c.strikeHeld || c.strikePressed) a.primaryHeld = true;
@@ -627,7 +632,7 @@ function input(s: State, p: Player, c: CommandFrame) {
   if (c.aim !== undefined) p.heading = ((Math.round(c.aim) % 256) + 256) % 256;
   else if (moving) p.heading = aimHeading(x, y);
   const held =
-    s.dodge!.ball.state === "held" && s.dodge!.ball.holderId === p.id;
+    d.ball.state === "held" && d.ball.holderId === p.id;
   if (c.cancel) {
     if (snow) clearSnowTeamInput(s, p);
     else {
@@ -676,6 +681,7 @@ function input(s: State, p: Player, c: CommandFrame) {
   }
   if (snow) {
     a.ducking = !!c.duckHeld && !p.slideTicks && !p.slideRecovery && !p.staggerTicks;
+    if (a.ducking && !wasDucking && s.tick < p.actionReady) event(s, "snowball-fake-interrupt", p);
     const interrupted = c.cancel || moving || a.ducking ||
       p.slideTicks || p.slideRecovery || p.staggerTicks;
     if (interrupted) a.packUntil = 0;
@@ -693,10 +699,16 @@ function input(s: State, p: Player, c: CommandFrame) {
       a.catchReady =
         s.tick + DODGE.catchTell + DODGE.catchActive + DODGE.catchRecovery;
       ballEvent(s, "dodge-catch-ready", p, { origin: c.origin });
-    } else if (held && !a.needsRelease && s.dodge!.subphase !== "settling") {
-      if (c.pass && !snowTeams(s)) release(s, p, true, p.heading, 0, c.origin);
-      else {
-        if (pressed) {
+    } else if (held && !a.needsRelease && d.subphase !== "settling") {
+      if (c.pass && !snow) release(s, p, true, p.heading, 0, c.origin);
+      else if (snow && p.charging && (c.strikePressed || (!c.strikeHeld && !c.strikeReleased))) {
+        abandonsCharge = true;
+        fake = (d.subphase === "live" || d.subphase === "sudden-death") &&
+          !wasDucking && !a.ducking && !a.packUntil && isSnowballFakeCommand(c);
+        // Keep the live charge until contact has had a chance to interrupt the fake.
+        if (!fake) abandonSnowballCharge(p, s.tick);
+      } else {
+        if (pressed && (!snow || s.tick >= p.actionReady)) {
           p.charging = true;
           p.chargeTicks = 0;
           p.chargeOrigin = c.origin;
@@ -704,7 +716,7 @@ function input(s: State, p: Player, c: CommandFrame) {
         if (p.charging) {
           if (snow ? !pressed : c.strikeHeld)
             p.chargeTicks = Math.min(snow ? SNOWBALL_CHARGE_TICKS : DODGE.chargeTicks, p.chargeTicks + 1);
-          if (c.strikeReleased || !c.strikeHeld) {
+          if (c.strikeReleased || (!snow && !c.strikeHeld)) {
             a.pendingThrow = {
               releaseTick:
                 s.tick +
@@ -727,7 +739,7 @@ function input(s: State, p: Player, c: CommandFrame) {
   if (!snow) releasePendingThrow(s, p);
   const n = moving ? normalized(x, y) : { x: 0, y: 0 };
   const actionScale = snow && a.ducking ? SNOWBALL_CROUCH_SCALE
-    : p.charging || a.pendingThrow ? (snow ? 0.65 : 0.7) : 1;
+    : p.charging || a.pendingThrow || abandonsCharge ? (snow ? 0.65 : 0.7) : 1;
   let speed = actionScale * 96 * F;
   let v = n;
   if (p.staggerTicks) speed *= snow ? 0 : 0.35;
@@ -743,6 +755,7 @@ function input(s: State, p: Player, c: CommandFrame) {
   } else if (p.slideRecovery) speed *= snow ? SNOWBALL_DIVE_RECOVERY_SCALE : 0.4;
   p.vx = Math.round(v.x * speed);
   p.vy = Math.round(v.y * speed);
+  return fake;
 }
 function releasePendingThrow(s: State, p: Player) {
   const a = s.dodge!.athletes[p.id];
@@ -837,6 +850,7 @@ function ding(s: State, p: Player) {
     if (snowTeams(s)) {
       a.packUntil = 0;
       a.ducking = false;
+      delete p.chargeOrigin;
       p.vx = p.vy = p.rx = p.ry = 0;
     } else a.collectAfter = s.tick + DODGE.collectionLockout;
     p.charging = false;
@@ -1227,9 +1241,12 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
     } else if (p.charging && !open) {
       c.cancel = true;
     } else if (held && open && !a.needsRelease && !a.pendingThrow && d.subphase !== "settling") {
-      if (!p.charging) c.strikePressed = true;
-      c.strikeHeld = !p.charging || p.chargeTicks + 1 < charge;
-      c.strikeReleased = p.charging && !c.strikeHeld;
+      if (p.charging) {
+        c.strikeHeld = p.chargeTicks + 1 < charge;
+        c.strikeReleased = !c.strikeHeld;
+      } else if (!a.primaryHeld && !p.staggerTicks && !p.slideTicks && !p.slideRecovery && s.tick >= p.actionReady) {
+        c.strikePressed = c.strikeHeld = true;
+      }
     }
     if (!held && !threat && !a.packUntil && !p.slideTicks &&
       !p.slideRecovery && !p.staggerTicks && d.subphase !== "settling") c.pack = true;
@@ -1407,6 +1424,7 @@ export function stepDodge(
   }
   const commands = d.humanOnly ? humans : dodgeAI(s, humans);
   if (!d.humanOnly) for (const [id, c] of humans) commands.set(id, c);
+  let fakes: Map<Player, CommandFrame> | undefined;
   for (const p of s.players) {
     const a = d.athletes[p.id];
     if (s.tick >= a.fireReturnUntil) a.fireReturnUntil = 0;
@@ -1416,7 +1434,8 @@ export function stepDodge(
     }
     const b = d.balls.find(b => !b.retired && b.mode.holderId === p.id) ?? d.balls[0];
     if (b) bind(s, b);
-    input(s, p, commands.get(p.id) ?? {});
+    const c = commands.get(p.id) ?? {};
+    if (input(s, p, c)) (fakes ??= new Map()).set(p, c);
     if (b) save(s, b);
   }
   for (let sub = 0; sub < 4 && s.phase === "play"; sub++) {
@@ -1469,6 +1488,10 @@ export function stepDodge(
     return;
   }
   if (snow) {
+    if (fakes) for (const p of fakes.keys()) {
+      if (p.charging && occupied(s, p.id)) abandonSnowballCharge(p, s.tick);
+      else fakes.delete(p);
+    }
     for (const record of d.balls) {
       if (record.mode.state !== "held") continue;
       const holder = s.players.find(p => p.id === record.mode.holderId)!;
@@ -1532,8 +1555,16 @@ export function stepDodge(
     }
   }
   if (!snow) primary(s);
+  if (s.mode !== "practice") advanceDodgeClock(s);
+  if (s.phase === "play" && fakes) {
+    for (const [p, c] of fakes) event(s, "snowball-fake", p, { heading: p.heading, origin: c.origin });
+  }
+}
+
+function advanceDodgeClock(s: State) {
+  const d = s.dodge!;
+  const snow = snowTeams(s);
   const hostile = () => d.balls.some(b => !b.retired && b.mode.state === "hostile-flight");
-  if (s.mode === "practice") return;
   if (d.subphase === "live") {
     s.remainingTicks = Math.max(0, s.remainingTicks - 1);
     if (!s.remainingTicks) {

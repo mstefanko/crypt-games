@@ -63,8 +63,11 @@ export function runSportsDeterminism() {
       for (let tick = 0; tick < duration; tick++) {
         if (humans && tick === 700) session.setParticipantActive(participants[0].id, false);
         if (humans && tick === 850) session.setParticipantActive(participants[0].id, true);
+        // First standing charge, then restore inside its fake recovery.
+        const fake = isSnowballSport(sportId) && tick === 95;
         session.stepParticipants(
           roster ? Object.fromEntries(participants.map(({ id, team }, i) => {
+            if (fake && i === 0) return [id, { fake: true }];
             const t = tick + i * 11;
             const c = command(t);
             return [id, {
@@ -73,7 +76,7 @@ export function runSportsDeterminism() {
               strikeReleased: c.strikeReleased, slide: c.slide, duckHeld: t % 71 < 10,
             }];
           })) : humans ? {
-            a: { ...command(tick), ...(isSnowballSport(sportId) ? { duckHeld: tick % 71 < 18 } : {}) },
+            a: fake ? { fake: true } : { ...command(tick), ...(isSnowballSport(sportId) ? { duckHeld: tick % 71 < 18 } : {}) },
             b: command(tick, 41),
           } : {},
         );
@@ -87,7 +90,7 @@ export function runSportsDeterminism() {
         const checkpoint = session.capture();
         maximumHeight = Math.max(maximumHeight, checkpoint.state.ball.z, ...(checkpoint.state.snowball?.shots.map((shot) => shot.z) ?? []));
         // Restore real mid-rally/mid-possession states, not just initial fixtures.
-        if (tick === 333 || tick === 1100 || (roster && tick === 775)) session.restore(checkpoint);
+        if ((humans && fake) || tick === 333 || tick === 1100 || (roster && tick === 775)) session.restore(checkpoint);
         hashes.push(hash({ checkpoint, events }));
         if (checkpoint.state.phase === "results") break;
       }

@@ -16,6 +16,9 @@ const EDGE_KEYS = [
   "cancel",
   "check",
 ] as const;
+const hasOtherEdge = (command: CommandFrame) => !!command.slide || EDGE_KEYS.some(key => command[key]);
+const isOnlyFake = (command: CommandFrame) => !!command.fake && !hasOtherEdge(command);
+
 /** Captures ordered intentions independently of host/render cadence and network slots. */
 export class InputScheduler {
   private edges: { command: CommandFrame; at: number }[] = [];
@@ -58,24 +61,45 @@ export class InputScheduler {
     this.held = heldCommand(command, sportId);
     if (!slideIsEdge) this.held.slide = command.slide;
     else delete this.held.slide;
-    if (EDGE_KEYS.some((k) => command[k]) || (slideIsEdge ? command.slide : slidePressed)) {
+    if (command.fake || EDGE_KEYS.some((k) => command[k]) || (slideIsEdge ? command.slide : slidePressed)) {
       if (this.edges.length >= NETWORK_LIMITS.unsentEdges) {
         this.overflow++;
-        this.edges = [];
-        this.held = {};
-        this.safetyCancel = true;
-      } else this.edges.push({ command: { ...command }, at: now });
+        if (isOnlyFake(command)) {
+          this.expire(now);
+          return;
+        }
+        const fakeIndex = this.edges.findIndex(edge => isOnlyFake(edge.command));
+        if (fakeIndex >= 0) this.edges.splice(fakeIndex, 1);
+        else {
+          this.edges = [];
+          this.held = {};
+          this.safetyCancel = true;
+          return;
+        }
+      }
+      this.edges.push({ command: { ...command }, at: now });
     }
+    this.expire(now);
+  }
+  private expire(now: number) {
     while (
       this.edges.length &&
       now - this.edges[0].at > NETWORK_LIMITS.captureAgeMs
     ) {
-      this.edges.shift();
+      const { command } = this.edges.shift()!;
       this.expired++;
+      if (isOnlyFake(command)) continue;
       this.held = { ...this.held, strikeHeld: false, passHeld: false };
       delete this.held.duckHeld;
       this.safetyCancel = true;
     }
+  }
+  private dropFakes() {
+    this.edges = this.edges.filter(({ command }) => {
+      if (!command.fake) return true;
+      delete command.fake;
+      return hasOtherEdge(command);
+    });
   }
   feedback(
     sampleSeq: number,
@@ -113,9 +137,10 @@ export class InputScheduler {
   allocate(
     serverTick: number,
     checkpointTick: number,
-    _now: number,
+    now: number,
     predictionTick = -1,
   ): { tick: number; command: CommandFrame } | null {
+    this.expire(now);
     // The host fixed-step accumulator owns cadence. A second elapsed-time gate
     // loses alternate inputs on ordinary 16/17ms RAF schedules and catch-up.
     // A clock correction must restore the configured arrival margin immediately,
@@ -132,12 +157,15 @@ export class InputScheduler {
       tick <= this.lastTick ||
       tick > checkpointTick + NETWORK_LIMITS.replayTicks ||
       tick > serverTick + NETWORK_LIMITS.maxFutureTicks
-    )
+    ) {
+      this.dropFakes();
       return null;
+    }
     this.lastTick = tick;
     this.allocatedLead = this.lead;
     if (this.safetyCancel) {
       this.safetyCancel = false;
+      this.dropFakes();
       return {
         tick,
         command: { ...this.held, strikeHeld: false, passHeld: false, cancel: true },
@@ -147,6 +175,7 @@ export class InputScheduler {
     const command = edge?.command ?? { ...this.held };
     if (this.held.duckHeld === undefined) delete command.duckHeld;
     else command.duckHeld = this.held.duckHeld;
+    if (command.duckHeld) delete command.fake;
     delete this.held.cancel;
     return { tick, command };
   }

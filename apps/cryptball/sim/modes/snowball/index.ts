@@ -3,6 +3,7 @@ import { event } from "../../actions";
 import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, headingVector, length, normalized, RULES } from "../../rules";
 import { snowballBot, type SnowballCommand } from "./ai";
+import { abandonSnowballCharge, isSnowballFakeCommand } from "./actions";
 import { rankSnowball } from "./results";
 import { coverContact, movePastCover, snowballShelterContact, type Point } from "./geometry";
 import {
@@ -51,6 +52,7 @@ export function resetSnowball(s: State, seed = 0xc7ba11) {
     p.y = starts[i].y * F;
     p.heading = aimHeading(-p.x, -p.y);
     p.dashTicks = p.dashCooldown = p.slideTicks = p.slideRecovery = p.slideReady = p.slideHeading = 0;
+    p.actionReady = 0;
     delete p.motionOrigin;
     return [p.id, {
       health: SNOWBALL_HEALTH, hits: 0, phase: "ready", actionStart: s.tick,
@@ -111,7 +113,10 @@ function move(s: State, p: Player, c: SnowballCommand, a: SnowballAthlete) {
     event(s, "slide", p, { origin: p.motionOrigin });
   }
 
-  a.ducking = !!c.duckHeld && !snowballDodgePhase(p) && !p.staggerTicks;
+  const ducking = !!c.duckHeld && !snowballDodgePhase(p) && !p.staggerTicks;
+  // Even a one-tick crouch between snapshots ends the pump pose.
+  if (ducking && !a.ducking && s.tick < p.actionReady) event(s, "snowball-fake-interrupt", p);
+  a.ducking = ducking;
   if (a.phase === "gather" && (moving || a.ducking)) phase(a, "empty", s.tick);
   const direction = p.slideTicks ? headingVector(p.slideHeading) : null;
   const scale = p.staggerTicks || a.phase === "gather" ? 0 : p.slideRecovery ? SNOWBALL_DIVE_RECOVERY_SCALE :
@@ -265,7 +270,9 @@ function launch(s: State, p: Player, a: SnowballAthlete) {
   phase(a, "empty", s.tick);
 }
 
-function updateAction(s: State, p: Player, a: SnowballAthlete, c: CommandFrame, moving: boolean, hit: boolean) {
+function updateAction(
+  s: State, p: Player, a: SnowballAthlete, c: CommandFrame, moving: boolean, hit: boolean, wasDucking: boolean,
+) {
   const fresh = !!c.strikePressed && !a.primaryHeld;
   if (c.strikeReleased || c.cancel) a.primaryHeld = false;
   else if (c.strikePressed || c.strikeHeld) a.primaryHeld = true;
@@ -283,11 +290,19 @@ function updateAction(s: State, p: Player, a: SnowballAthlete, c: CommandFrame, 
     return;
   }
   if (p.staggerTicks || snowballDodgePhase(p) || c.cancel) return;
+  if (a.phase === "charge" && (c.strikePressed || (!c.strikeHeld && !c.strikeReleased))) {
+    phase(a, "ready", s.tick);
+    a.charge = 0;
+    abandonSnowballCharge(p, s.tick);
+    if (!wasDucking && !a.ducking && isSnowballFakeCommand(c))
+      event(s, "snowball-fake", p, { heading: p.heading, origin: c.origin });
+    return;
+  }
   if ((fresh || c.pack) && a.phase === "empty" && !moving && !a.ducking) {
     phase(a, "gather", s.tick, SNOWBALL_GATHER_TICKS);
     p.vx = p.vy = p.rx = p.ry = 0;
     event(s, "snowball-gather", p, { origin: c.origin });
-  } else if (fresh && a.phase === "ready") {
+  } else if (fresh && a.phase === "ready" && s.tick >= p.actionReady) {
     phase(a, "charge", s.tick);
   }
   if (a.phase !== "charge") {
@@ -333,14 +348,16 @@ export function stepSnowball(s: State, humans: Map<string, CommandFrame>) {
   const snow = s.snowball!;
   const active = s.players.filter((p) => snow.athletes[p.id].health);
   const start = new Map(active.map((p) => [p.id, { x: p.x, y: p.y }]));
-  const frames = active.map((p) => ({ p, c: humans.get(p.id) ?? snowballBot(s, p) }));
+  const frames = active.map((p) => ({
+    p, c: humans.get(p.id) ?? snowballBot(s, p), wasDucking: snow.athletes[p.id].ducking,
+  }));
   const moved = frames.map(({ p, c }) => move(s, p, c, snow.athletes[p.id]));
   const hit = resolveShots(s, start);
   s.remainingTicks = --snow.clock;
   if (finish(s)) return;
-  for (const [i, { p, c }] of frames.entries()) {
+  for (const [i, { p, c, wasDucking }] of frames.entries()) {
     if (snow.athletes[p.id].health) {
-      updateAction(s, p, snow.athletes[p.id], c, moved[i], hit.has(p.id));
+      updateAction(s, p, snow.athletes[p.id], c, moved[i], hit.has(p.id), wasDucking);
       if (advanceSnowballDive(p)) event(s, "slide-recover", p);
     }
   }

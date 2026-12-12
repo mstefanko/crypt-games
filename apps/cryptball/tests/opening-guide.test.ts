@@ -24,8 +24,11 @@ describe("multiplayer opening guide placement", () => {
 it("teaches tap and charge, controller trigger and the swapped touch halves", () => {
   expect(snowballHints("gamepad", false)).toContainEqual(["Tap to throw. Hold and release for speed.", "A", "RT"]);
   expect(snowballHints("gamepad", false)).toContainEqual(["Press as you stop to pack", "A", "RT", "X"]);
+  expect(snowballHints("gamepad", false)).toContainEqual(["Fake while charging", "Y"]);
+  expect(snowballHints("keyboard", false)).toContainEqual(["Fake while charging", "F"]);
   expect(snowballHints("touch", true)).toContainEqual(["Drag to run", "Right half"]);
   expect(snowballHints("touch", true)).toContainEqual(["Tap to throw. Hold and release for speed.", "Left half"]);
   expect(snowballHints("touch", true)).toContainEqual(["Hold to crouch behind low cover", "Duck"]);
   expect(snowballHints("touch", true)).toContainEqual(["Tap to dive", "Dive"]);
+  expect(snowballHints("touch", true)).toContainEqual(["Fake while charging", "Fake"]);
 });

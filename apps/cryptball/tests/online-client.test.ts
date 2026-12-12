@@ -51,8 +51,9 @@ vi.mock("@colyseus/sdk", () => {
 import { createOnlineSession } from "../src/online/session";
 import { FrameInterpolation } from "../src/online/frame-interpolation";
 import { MatchAuthority } from "../../cryptball-server/src/model";
-import { encodeSnapshot, PROTOCOL, REMATCH_EXPIRED, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS, TICK_MS } from "../protocol";
+import { encodeSnapshot, PROTOCOL, REMATCH_EXPIRED, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS, TICK_MS, type InputPacket } from "../protocol";
 import { createCryptballSession, SPORT_IDS } from "../sim/session";
+import { WinterFakes } from "../src/snowball-visuals";
 function advanceToPlay(match: MatchAuthority) {
   for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) match.advance();
 }
@@ -1938,4 +1939,136 @@ it("sends side selections only in a waiting Snowball team room", async () => {
   const before = fake.sent.length;
   client.selectSide(0);
   expect(fake.sent).toHaveLength(before);
+});
+
+for (const sportId of ["snowball", "snowball-teams"] as const) {
+  it.each(["receipt", "rescheduled receipt", "restored charge", "terminal without receipt"] as const)(`${sportId} reconciles a predicted fake after %s`, async outcome => {
+    const match = new MatchAuthority("room", true, sportId);
+    for (let i = 0; i < match.capacity; i++) {
+      match.join(`p${i}`, "Player");
+      match.ready(`p${i}`);
+    }
+    match.start();
+    advanceToPlay(match);
+    match.session.drainEvents();
+    const client = createOnlineSession({ endpoint: "ws://test", sportId });
+    await client.connect("quick");
+    fake.messages.get("lobby")!(match.lobby());
+    const deliver = (events = match.session.drainEvents()) =>
+      fake.messages.get("snapshot")!(encodeSnapshot(match.snapshot("p0", events)));
+    deliver();
+    const sent = () => fake.sent.filter(([type]) => type === "input").map(([, packet]) => packet as InputPacket);
+    client.step({ fake: true });
+    expect(sent()).toHaveLength(0);
+    expect(client.inputNeutralPending).toBe(true);
+    expect(client.inputAuthority()?.tick).toBe(match.session.getTick());
+    client.step({});
+    now += TICK_MS;
+    client.step({ strikePressed: true, strikeHeld: true });
+    now += TICK_MS;
+    client.step({ fake: true, aim: 48 });
+    const [neutral, charge, pump] = sent();
+    expect(pump.command.fake).toBe(true);
+    expect(client.inputAuthority()?.players.find(p => p.id === client.rawObserve().controlledId)?.charging).toBe(false);
+
+    const fakes = new WinterFakes();
+    const drawn = () => client.presentFrame(client.observe());
+    const sample = (events = client.drainEvents()) => {
+      const scene = drawn();
+      fakes.ingest(scene, events, now);
+      return fakes.sample(scene, scene.players.find(p => p.id === scene.controlledId)!, now, true);
+    };
+    const predicted = client.drainEvents();
+    expect(predicted).toEqual([expect.objectContaining({ type: "snowball-fake", predicted: true, tick: pump.tick, heading: 48 })]);
+    expect(sample(predicted)?.age).toBe(0);
+
+    expect(match.receive("p0", neutral)).toBe(true);
+    expect(match.receive("p0", charge)).toBe(true);
+    // Arrive one tick late. The accepted execution slot is now beyond the last predicted tick.
+    if (outcome === "rescheduled receipt")
+      while (match.session.getTick() < pump.tick) match.advance();
+    if (outcome !== "restored charge") expect(match.receive("p0", pump)).toBe(true);
+    while (match.session.getTick() < pump.tick - 1) match.advance();
+    now += TICK_MS;
+    deliver();
+    expect(client.drainEvents()).toEqual([]);
+    expect(sample([])?.age).toBeCloseTo(1);
+    expect(client.inputAuthority()?.players.find(p => p.id === client.rawObserve().controlledId)?.charging).toBe(true);
+
+    match.advance();
+    now += TICK_MS;
+    const authoritative = match.session.drainEvents();
+    expect(authoritative.some(event => event.type === "snowball-fake")).toBe(outcome !== "restored charge");
+    deliver(outcome === "terminal without receipt" ? [] : authoritative);
+    expect(client.drainEvents()).toEqual([]);
+    if (outcome === "receipt" || outcome === "rescheduled receipt") {
+      expect(sample([])?.age).toBeCloseTo(2);
+      expect(client.diagnostics.cosmeticConfirmed).toBe(1);
+    } else {
+      expect(sample([])).toBeUndefined();
+      expect(client.rawObserve().players.find(p => p.id === client.rawObserve().controlledId)?.charging)
+        .toBe(outcome === "restored charge");
+      expect(client.diagnostics.cosmeticExpired).toBe(1);
+    }
+    deliver(authoritative);
+    expect(client.drainEvents()).toEqual([]);
+    client.suspend();
+    expect(client.inputAuthority()).toBeNull();
+    expect(sample([])).toBeUndefined();
+  });
+}
+
+it("delivers fresh Snowball fakes to the delayed spectator view and ignores a stalled backlog", async () => {
+  const match = new MatchAuthority("room", true, "snowball", false, true);
+  for (let i = 1; i <= match.capacity; i++) {
+    match.join(`p${i}`, "Player");
+    match.ready(`p${i}`);
+  }
+  match.start();
+  advanceToPlay(match);
+  match.admit("p0", "Viewer", undefined, "watch");
+  const client = createOnlineSession({ endpoint: "ws://test", sportId: "snowball" });
+  await client.connect("join", "room");
+  fake.messages.get("lobby")!(match.lobby());
+  const deliver = (events = match.session.drainEvents()) =>
+    fake.messages.get("snapshot")!(encodeSnapshot(match.observerSnapshot(events)));
+  deliver();
+  client.drainEvents();
+  expect(client.spectator).toBe(true);
+  expect(client.inputAuthority()).toBeNull();
+
+  const p1 = match.peers.get("p1")!;
+  const send = (command: InputPacket["command"]) => expect(match.receive("p1", {
+    epoch: match.epoch, generation: p1.generation, revision: match.session.getControllerRevision("p1"),
+    seq: p1.lastSeq + 1, tick: match.session.getTick() + 1, command,
+  })).toBe(true);
+  send({ strikePressed: true, strikeHeld: true });
+  match.advance();
+  now += TICK_MS;
+  send({ fake: true });
+  match.advance();
+  now += TICK_MS;
+  const authoritative = match.session.drainEvents();
+  deliver(authoritative);
+  const event = client.drainEvents().find(e => e.type === "snowball-fake")!;
+  expect(event).toMatchObject({ type: "snowball-fake", playerId: p1.playerId });
+  expect(client.coveredObservation(now)?.tick).toBeLessThan(event.tick);
+  now += 100;
+  const covered = client.coveredObservation(now)!;
+  expect(covered.tick).toBe(event.tick);
+  const fakes = new WinterFakes();
+  fakes.ingest(covered.state, [event], now);
+  expect(fakes.sample(covered.state, covered.state.players.find(p => p.id === p1.playerId)!, now, true)?.age).toBe(0);
+
+  const resync = match.observerSnapshot([{ ...event, counter: Number(event.counter) + 1 }]);
+  resync.resyncId = 1;
+  fake.messages.get("snapshot")!(encodeSnapshot(resync));
+  expect(client.drainEvents()).toEqual([]);
+  const resynced = client.coveredObservation(now)!;
+  fakes.ingest(resynced.state, [event], now);
+  expect(fakes.sample(resynced.state, resynced.state.players.find(p => p.id === p1.playerId)!, now, true)).toBeUndefined();
+
+  now += 250;
+  deliver(authoritative.map(e => ({ ...e, counter: Number(e.counter) + 100 })));
+  expect(client.drainEvents()).toEqual([]);
 });

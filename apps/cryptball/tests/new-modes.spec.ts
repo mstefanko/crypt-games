@@ -231,6 +231,13 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     const game = page.locator('#game'), prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
 
     await setButton(0, true);
+    await expect(game).toHaveAttribute('data-charging', 'true');
+    await setButton(3, true);
+    await expect(game).toHaveAttribute('data-charging', 'false');
+    await setButton(3, false);
+    await setButton(0, false);
+    await expect(prompt).toContainText('A / RT · TAP TO THROW');
+    await setButton(0, true);
     await expect(prompt).toHaveText(/RELEASE TO THROW$/);
     await setButton(0, false);
     await expect(prompt).toContainText('STAND STILL · A / RT / X TO PACK');
@@ -476,6 +483,7 @@ test('Snowball practice fake keeps the packed ball through mouse release', async
   await expect(game).toHaveAttribute('data-charging', 'false');
   await page.mouse.up();
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
+  await expect(page.locator('#mode-hud [role=status]')).toContainText('TAP TO THROW');
   await page.mouse.click(770, 380);
   await expect(game).toHaveAttribute('data-controlled-action', 'empty');
 });

@@ -3,7 +3,10 @@ import { createCryptballSession } from "../sim/session";
 import { FIXED, headingVector } from "../sim/rules";
 import { projectCourt } from "../src/projection";
 import { snowballPointerHeading } from "../src/snowball-input";
-import { footprintAim, winterContacts, WinterReleases } from "../src/snowball-visuals";
+import { footprintAim, winterContacts, WinterFakes, WinterReleases } from "../src/snowball-visuals";
+import { snowballFakePose } from "../src/animation";
+import { TICK_MS } from "../protocol";
+import { SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
 import { cryptballViewport, followCryptballOrigin } from "../src/viewport";
 
 for (const mode of ["snowball", "snowball-teams"] as const) describe(mode, () => {
@@ -64,4 +67,65 @@ it("starts release once on visible flight and honors a new point-blank throw wit
   expect(releases.sample(scene, [{ ...receipt, tick: 90, sequence: 2 }]).get(playerId)?.presentationTick).toBe(90);
   releases.clear();
   expect(releases.sample(scene, []).size).toBe(0);
+});
+
+function fakeScene() {
+  const scene = createCryptballSession({ sportId: "snowball", mode: "match" }).observe();
+  scene.phase = "play";
+  scene.tick = 70;
+  const players = scene.players.slice(0, 2);
+  const events = players.map((p, i) => {
+    p.actionReady = 45 + SNOWBALL_FAKE_RESET_TICKS;
+    return { type: "snowball-fake", playerId: p.id, tick: 45, heading: i * 128,
+      fakeViewKey: "court", fakeExpiresAt: 130 };
+  });
+  return { scene: { ...scene, snowballFakeView: { key: "court" } }, players, events };
+}
+
+it("starts independent fakes on the first visible frame even when prediction already leads by 25 ticks", () => {
+  const { scene, players: [a, b], events } = fakeScene();
+  const fakes = new WinterFakes();
+  fakes.ingest(scene, events, 100);
+  expect(fakes.sample(scene, a, 100, true)).toMatchObject({ age: 0, heading: 0 });
+  expect(fakes.sample(scene, b, 100, false)).toBeUndefined();
+  fakes.ingest(scene, events, 117); // A duplicate packet does not rewind A.
+  expect(fakes.sample(scene, a, 117, true)?.age).toBeCloseTo(1.02);
+  expect(fakes.sample(scene, b, 117, true)).toMatchObject({ age: 0, heading: 128 });
+  expect(fakes.sample(scene, a, 251, true)).toBeUndefined();
+  expect(fakes.sample(scene, b, 251, true)?.age).toBeCloseTo(8.04);
+});
+
+it("waits for the delayed scene, drops old presentation events and stops on a newer hit or charge", () => {
+  const { scene, players: [a, b], events } = fakeScene();
+  const fakes = new WinterFakes();
+  scene.tick = 44;
+  fakes.ingest(scene, events, 100);
+  expect(fakes.sample(scene, a, 100, true)).toBeUndefined();
+  expect(fakes.sample(scene, b, 100, true)).toBeUndefined();
+  scene.tick = 45;
+  expect(fakes.sample(scene, a, 112, true)?.age).toBe(0);
+  expect(fakes.sample(scene, b, 112, true)?.age).toBe(0);
+  fakes.ingest(scene, [{ type: "snowball-hit", playerId: a.id, tick: 46 }], 116);
+  b.charging = true;
+  expect(fakes.sample(scene, a, 116, true)).toBeUndefined();
+  expect(fakes.sample(scene, b, 116, true)).toBeUndefined();
+  b.charging = false;
+  fakes.ingest(scene, events, 131);
+  expect(fakes.sample(scene, b, 131, true)).toBeUndefined();
+  scene.snowballFakeView.key = "resynced";
+  fakes.ingest(scene, events, 120);
+  expect(fakes.sample(scene, a, 120, true)).toBeUndefined();
+});
+
+it("uses the standing release silhouette, retracts the ball and holds a readable reduced-motion pose", () => {
+  for (const [age, clip] of [[0, "throw-release"], [3, "throw-windup"], [6, "carry"]] as const) {
+    expect(snowballFakePose(age, 45, false).clip).toBe(clip);
+    expect(snowballFakePose(age, 45, true)).toMatchObject({ clip: "throw-release", phase: 0 });
+  }
+  const { scene, players: [a], events: [e] } = fakeScene();
+  const fakes = new WinterFakes();
+  fakes.ingest(scene, [e], 0);
+  fakes.sample(scene, a, 0, true);
+  scene.snowball!.athletes[a.id].phase = "empty";
+  expect(fakes.sample(scene, a, TICK_MS, true)).toBeUndefined();
 });

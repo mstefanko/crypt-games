@@ -21,6 +21,7 @@ function keyboardHints(sport: SportId): Hint[] {
 
 export function snowballHints(device: ControlDevice, leftHanded: boolean): Hint[] {
   const throwing = "Tap to throw. Hold and release for speed.";
+  const fake = "Fake while charging";
   if (device === "touch") {
     const move = leftHanded ? "Right half" : "Left half";
     const action = leftHanded ? "Left half" : "Right half";
@@ -28,6 +29,7 @@ export function snowballHints(device: ControlDevice, leftHanded: boolean): Hint[
       ["Drag to run", move], ["Drag to aim", action],
       ["Tap as you stop to pack", action],
       [throwing, action],
+      [fake, "Fake"],
       ["Hold to crouch behind low cover", "Duck"], ["Tap to dive", "Dive"],
     ];
   }
@@ -37,6 +39,7 @@ export function snowballHints(device: ControlDevice, leftHanded: boolean): Hint[
     ["Aim", pad ? "Right stick" : "Mouse"],
     ["Press as you stop to pack", ...(pad ? ["A", "RT", "X"] : ["J", "Left click", "E"])],
     [throwing, ...(pad ? ["A", "RT"] : ["J", "Left click"])],
+    [fake, pad ? "Y" : "F"],
     ["Hold to crouch behind low cover", pad ? "LB" : "C"],
     ["Dive", ...(pad ? ["RB"] : ["Right click", "Space"])],
   ];

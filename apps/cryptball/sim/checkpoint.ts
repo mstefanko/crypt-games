@@ -12,7 +12,7 @@ import { SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster } from "./modes/crypt-dodge/s
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
 import { validateSnowball } from "./modes/snowball/checkpoint";
-import { isSnowballId } from "./modes/snowball/spec";
+import { isSnowballId, SNOWBALL_FAKE_RESET_TICKS } from "./modes/snowball/spec";
 import { HOCKEY } from "./modes/cryptcheck/spec";
 import {
   DeterministicRandom,
@@ -166,7 +166,7 @@ export function validateCheckpoint(
     bounded(p.slideTicks, 0, 24);
     bounded(p.slideRecovery, 0, 15);
     bounded(p.slideReady, 0, 10_000_100);
-    bounded(p.actionReady, 0, 10_000_100);
+    bounded(p.actionReady, 0, stableSeatIds ? s.tick + SNOWBALL_FAKE_RESET_TICKS : 10_000_100);
     bounded(p.distance, 0, 1_000_000_000);
     bounded(p.roleTouch, -100, 10_000_000);
     bounded(p.heading, 0, 255);

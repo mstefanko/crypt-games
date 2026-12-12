@@ -111,6 +111,8 @@ test("new sports preserve complete match and takeover hashes across runtimes", a
       `${scenario} first divergent tick ${mismatch + 1}`,
     ).toBe(-1);
     expect(result.eventCounts).toEqual(source.eventCounts);
+    if (result.humans && (result.sportId === "snowball" || result.sportId === "snowball-teams"))
+      expect(result.eventCounts["snowball-fake"], scenario).toBe(1);
     expect(result.score).toEqual(source.score);
     if ("snowTeamSize" in source && source.snowTeamSize)
       expect(result.eventCounts["dodge-throw"], scenario).toBeGreaterThan(0);

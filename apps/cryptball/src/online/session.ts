@@ -8,7 +8,9 @@ import { NetworkClock } from "./clock";
 import { InputScheduler, replaySchedule } from "./input-scheduler";
 import { Recovery } from "./recovery";
 import { confirmedCombatPresentation, DodgeFlightPresentation } from "./confirmed-combat";
-import { CosmeticLedger } from "./cosmetics";
+import { CosmeticLedger, cosmeticOriginKey } from "./cosmetics";
+import { canShowSnowballFake, SNOWBALL_FAKE_MAX_AGE } from "../snowball-visuals";
+import type { Observation as PresentedObservation } from "../contract";
 import {
   createCryptballSession,
   SPORT_IDS,
@@ -23,6 +25,7 @@ import {
 import {
   BUILD,
   PROTOCOL,
+  TICK_MS,
   REMATCH_EXPIRED,
   HISTORY_LIMIT,
   NETWORK_LIMITS,
@@ -105,6 +108,26 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     key: string;
   } | null = null;
   const cosmetics = new CosmeticLedger();
+  let fakeViewRevision = 0;
+  let predictedFake: { event: CryptballEvent; confirmed: boolean } | undefined;
+  const fakeViewKey = () => `${room?.roomId ?? ""}:${epoch}:${generation}:${id}:${fakeViewRevision}`;
+  function resetFakeView() {
+    fakeViewRevision++;
+    predictedFake = undefined;
+  }
+  function withFakeView(state: Observation): PresentedObservation {
+    if (!isSnowballSport(state.sportId)) return state;
+    return {
+      ...state,
+      snowballFakeView: {
+        key: fakeViewKey(),
+        prediction: predictedFake && {
+          origin: cosmeticOriginKey(predictedFake.event)!,
+          tick: predictedFake.event.tick,
+        },
+      },
+    };
+  }
   let previousPrediction: Observation | null = null;
   let lastPresentedState: Observation | null = null;
   const pendingTransitions = new WeakSet<Observation>();
@@ -114,6 +137,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   let heldPoint: Observation | null = null;
   let rejectedPointFade: { started: number; scene: Observation } | null = null;
   function resetPresented() {
+    resetFakeView();
     snowballMotion.reset();
     lastPresentedState = null;
     heldPoint = null;
@@ -193,6 +217,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     options.onStatus?.(s);
   };
   const fail = (message: string) => {
+    resetFakeView();
     setStatus("interrupted");
     options.onError?.(message);
   };
@@ -212,7 +237,6 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   }
   function adopt(snapshot: Snapshot) {
     if (snapshot.epoch < Math.max(epoch, lobby?.epoch ?? 0)) return;
-    observer = snapshot.observer === true;
     acceptSport(snapshot.sportId);
     const hadAuthority = epoch > 0;
     const reset =
@@ -220,6 +244,9 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     const controlCheckpoint = reset || snapshot.phase !== lastCheckpointPhase;
     if (!reset && snapshot.snapshotSeq <= lastSnapshotSeq) return;
     if (!reset && snapshot.tick < lastTick) return;
+    const previousObserver = observer;
+    const previousCovered = authorityCovered;
+    observer = snapshot.observer === true;
     previousPrediction = null;
     const started = performance.now();
     const launchCandidate = !reset && !observer && lateLaunch.candidate(lastPresentedState);
@@ -251,7 +278,10 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       if (hadAuthority) scheduler.seed(diagnostics.rttMs);
       recovery.reset();
     }
+    // Retain the previous clock estimate through a stalled snapshot backlog.
+    const priorClockTick = !reset && playingCheckpoint ? clock.fractionalTick : snapshot.tick;
     clock.checkpoint(snapshot.tick, snapshot.serverTime, snapshot.phase);
+    const fakeServerTick = Math.max(priorClockTick, clock.fractionalTick, snapshot.tick);
     recovery.satisfy(snapshot.snapshotSeq);
     playingCheckpoint = snapshot.phase === "playing";
     lastSnapshotSeq = snapshot.snapshotSeq;
@@ -309,10 +339,15 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     const pendingOwnership = replayRevision === previousRevision;
     const ownershipReset = (previousRevision === nextRevision && previous.controlledId !== authority.controlledId) ||
       (previousRevision !== nextRevision && !pendingOwnership);
+    const discardFakes = reset || ownershipReset || previousObserver !== observer ||
+      previousCovered !== authorityCovered || snapshot.resyncId !== undefined || status !== "joined";
     if (reset) resetPresented();
-    else if (ownershipReset) {
-      dodgeFlights.reset();
-      snowballMotion.reset();
+    else {
+      if (discardFakes) resetFakeView();
+      if (ownershipReset) {
+        dodgeFlights.reset();
+        snowballMotion.reset();
+      }
     }
     if (isSnowballSport(sportId) && !observer && !suspended && !authorityCovered)
       snowballMotion.ingest(authority, started, nextControllers, snapshot.snowStops);
@@ -340,14 +375,20 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     // Index once, preserving the earliest sequence at any colliding requested
     // tick until authority supplies its ordered execution assignment.
     const timeline = new Map<number, InputPacket>();
-    for (const packet of replaySchedule(history, snapshot.dispositions))
+    let replayThrough = target;
+    for (const packet of replaySchedule(history, snapshot.dispositions)) {
       if (!timeline.has(packet.tick)) timeline.set(packet.tick, packet);
+      // A late fake can be assigned a few ticks beyond the previous prediction.
+      // Replay its accepted slot before deciding whether the cue survived.
+      if (packet.command.fake && packet.seq === predictedFake?.event.origin?.seq)
+        replayThrough = Math.max(replayThrough, packet.tick);
+    }
     let replayHeld = remote[id] ?? {};
     const replayTarget = Math.min(
-      target,
+      replayThrough,
       snapshot.tick + NETWORK_LIMITS.replayTicks,
     );
-    diagnostics.predictionDegraded = target > replayTarget;
+    diagnostics.predictionDegraded = replayThrough > replayTarget;
     const replayStarted = performance.now();
     for (let tick = snapshot.tick + 1; tick <= replayTarget; tick++) {
       const packet = timeline.get(tick);
@@ -367,7 +408,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     }
     options.onPerformance?.({ kind: "snapshot-replay", at: performance.now(), fields: { durationMs: performance.now() - replayStarted, snapshotSeq: snapshot.snapshotSeq, fromTick: snapshot.tick, toTick: session.getTick(), history: history.length } });
     localHeld = heldCommand(replayHeld, sportId);
-    session.drainEvents();
+    const replayEvents = session.drainEvents();
     const current = participantObservation(id);
     if (lateLaunch.offer(lastPresentedState, launchSamples, performance.now()))
       rejectedPointFade = { started: performance.now(), scene: current };
@@ -398,19 +439,43 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     };
     diagnostics.replayMs = performance.now() - started;
     options.onPerformance?.({ kind: "snapshot-reconcile", at: performance.now(), fields: { durationMs: diagnostics.replayMs, snapshotSeq: snapshot.snapshotSeq, fromTick: snapshot.tick, toTick: session.getTick(), history: history.length, epoch, generation, authorityRevision: nextRevision ?? -1, controlledId: authority.controlledId, ownershipReset } });
-    diagnostics.replayedTicks = Math.max(
-      0,
-      Math.min(NETWORK_LIMITS.replayTicks, target - snapshot.tick),
-    );
+    diagnostics.replayedTicks = Math.max(0, replayTarget - snapshot.tick);
     for (const disposition of snapshot.dispositions)
       if (disposition.status === "rejected") cosmetics.reject(disposition.seq);
     snapshot.events.forEach((event, index) => {
       const key = `${epoch}:${event.tick}:${event.counter ?? index}:${event.type}:${event.ballId ?? ""}:${event.actionId ?? ""}`;
       if (!seen.has(key)) {
         seen.add(key);
-        if (cosmetics.authority(event, performance.now())) events.push(event);
+        const unseen = cosmetics.authority(event, started);
+        if (event.type !== "snowball-fake") {
+          if (unseen) events.push(event);
+          return;
+        }
+        if (predictedFake && cosmeticOriginKey(event) === cosmeticOriginKey(predictedFake.event)) {
+          predictedFake = { event, confirmed: true };
+        }
+        const remaining = SNOWBALL_FAKE_MAX_AGE - (fakeServerTick - event.tick) * TICK_MS;
+        if (unseen && !discardFakes && remaining > 0 && snapshot.phase === "playing" &&
+            (event.epoch === undefined || event.epoch === epoch))
+          events.push({ ...event, fakeViewKey: fakeViewKey(),
+            fakeExpiresAt: started + (observer || suspended || authorityCovered ? SNOWBALL_FAKE_MAX_AGE : remaining) });
       }
     });
+    // After a confirmed cue's display window the ledger alone handles duplicates.
+    if (predictedFake?.confirmed && (snapshot.tick - predictedFake.event.tick) * TICK_MS > 2 * SNOWBALL_FAKE_MAX_AGE)
+      predictedFake = undefined;
+    if (predictedFake && !predictedFake.confirmed) {
+      const { event } = predictedFake;
+      const origin = event.origin!;
+      const key = cosmeticOriginKey(event);
+      const replayed = replayEvents.find(event => cosmeticOriginKey(event) === key);
+      const player = current.players.find(p => p.id === event.playerId);
+      if (!player || origin.seq <= snapshot.terminalSeq || rejectedSequences.has(origin.seq) ||
+          !replayed || !canShowSnowballFake(current, player, replayed.tick)) {
+        cosmetics.reject(origin.seq);
+        predictedFake = undefined;
+      } else predictedFake.event = replayed;
+    }
     while (seen.size > 2048) seen.delete(seen.values().next().value!);
     if (observer && events.length > 256) events.splice(0, events.length - 256);
     if (events.length > 256) {
@@ -441,6 +506,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
   }
 
   function bind(next: Room, initialAppearance?: SnowballAppearance) {
+    resetFakeView();
     snowballMotion.reset();
     room = next;
     joinedAt = performance.now();
@@ -545,6 +611,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       save(next.reconnectionToken);
     });
     next.onLeave((code) => {
+      resetFakeView();
       if (code === 4002 || code === REMATCH_EXPIRED) {
         save(null);
         if (!options.groupKey) {
@@ -796,7 +863,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
           command.check ||
           command.special ||
           command.strikePressed ||
-          command.strikeReleased
+          command.strikeReleased ||
+          command.fake
         ) {
           // A safety cancellation must drain even while the physical action is held.
           if (!scheduler.pendingCancellation) return;
@@ -868,16 +936,20 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         if (t !== tick) localHeld = heldCommand(localHeld, sportId);
       }
       localHeld = heldCommand(outgoing, sportId);
-      for (const event of session.drainEvents())
-        if (cosmetics.predict(event, id, now, isSnowballSport(sportId)))
-          events.push({ ...event, predicted: true });
+      for (const event of session.drainEvents()) {
+        if (!cosmetics.predict(event, id, now, isSnowballSport(sportId))) continue;
+        if (event.type === "snowball-fake") {
+          predictedFake = { event, confirmed: false };
+          events.push({ ...event, predicted: true, fakeViewKey: fakeViewKey(), fakeExpiresAt: now + SNOWBALL_FAKE_MAX_AGE });
+        } else events.push({ ...event, predicted: true });
+      }
     },
     observe(): Observation {
       advanceOpeningView();
       return confirmedObservation(id ? participantObservation(id) : session.observe());
     },
     /** Final render boundary: retain the detached submitted view after interpolation. */
-    presentFrame(state: Observation, source: Observation = state, renderTick = state.tick): Observation {
+    presentFrame(state: Observation, source: Observation = state, renderTick = state.tick): PresentedObservation {
       if (pendingTransitions.has(source)) {
         const held = lastPresentedState;
         const scheduledStart = held && confirmedReadyStart(held);
@@ -888,10 +960,10 @@ export function createOnlineSession(options: OnlineOptions = {}) {
           rejectedPointFade = null;
           const frozen = confirmedCombatPresentation(structuredClone(held), authority,
             !!scheduledStart && isMultiplayerOpening(authority));
-          return { ...frozen, controlledId: state.controlledId, score: [...state.score],
+          return withFakeView({ ...frozen, controlledId: state.controlledId, score: [...state.score],
             phase: scheduledStart ? held.phase : state.phase,
             phaseTicks: scheduledStart ? held.phaseTicks : state.phaseTicks, winner: state.winner,
-            remainingTicks: state.remainingTicks, overtime: state.overtime, stats: { ...state.stats } };
+            remainingTicks: state.remainingTicks, overtime: state.overtime, stats: { ...state.stats } });
         }
         lastPresentedState = null;
       }
@@ -917,7 +989,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         state = { ...state, tick: lastPresentedState.tick };
       lastPresentedTick = Math.max(lastPresentedTick ?? renderTick, renderTick);
       lastPresentedState = state;
-      return state;
+      return withFakeView(state);
     },
     get presentationTick() { return lastPresentedTick; },
     ballCorrectionAlpha(reducedMotion = false) {
@@ -928,7 +1000,8 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     coveredObservation(now: number) {
       if (observer && !suspended && authority && isMultiplayerOpening(authority)) return null;
-      return suspended || authorityCovered ? coveredView.draw(now) : null;
+      const covered = suspended || authorityCovered ? coveredView.draw(now) : null;
+      return covered && { ...covered, state: withFakeView(covered.state) };
     },
     takePreviousPrediction() {
       const previous = previousPrediction;
@@ -962,7 +1035,12 @@ export function createOnlineSession(options: OnlineOptions = {}) {
       return id ? participantObservation(id) : session.observe();
     },
     drainEvents() {
-      return events.splice(0);
+      const now = performance.now();
+      const key = fakeViewKey();
+      const origin = predictedFake && cosmeticOriginKey(predictedFake.event);
+      return events.splice(0).filter(event => event.type !== "snowball-fake" ||
+        event.fakeViewKey === key && Number(event.fakeExpiresAt) > now &&
+        (event.predicted !== true || cosmeticOriginKey(event) === origin));
     },
     ready() {
       if (lobby?.phase === "waiting") room?.send("ready");
@@ -1006,6 +1084,10 @@ export function createOnlineSession(options: OnlineOptions = {}) {
         ? MULTIPLAYER_OPENING_TICKS - openingTick() : 0;
     },
     get hasLocalControl() { return this.hasPlayingCheckpoint && !observer && !suspended && !authorityCovered; },
+    /** Read-only authority for physical input eligibility. */
+    inputAuthority(): Observation | null {
+      return this.hasLocalControl ? authority : null;
+    },
     releaseInput() {
       scheduler.cancelPendingInput();
       localHeld = {};
@@ -1055,6 +1137,7 @@ export function createOnlineSession(options: OnlineOptions = {}) {
     },
     async leave() {
       snowballMotion.reset();
+      resetFakeView();
       setStatus("left");
       scheduler.reset();
       recovery.reset();

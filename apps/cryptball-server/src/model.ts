@@ -679,7 +679,9 @@ export class MatchAuthority {
       if (
         v.command.strikeReleased ||
         v.command.cancel ||
-        (isSnowballSport(this.sportId) && p.held.duckHeld === true && v.command.duckHeld !== true) ||
+        // A rejected fake can cross an earlier duck transition. The next
+        // ordinary frame still carries the actual posture and neutral primary.
+        (isSnowballSport(this.sportId) && !v.command.fake && p.held.duckHeld === true && v.command.duckHeld !== true) ||
         (this.sportId === "crypt-guardian" && v.command.passHeld === false)
       ) {
         for (const queued of p.queue) this.terminal(p, queued.seq, "cancelled");

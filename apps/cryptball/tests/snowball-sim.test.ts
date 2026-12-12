@@ -86,6 +86,18 @@ describe("Snowball free-for-all", () => {
     expect(athlete.phase).toBe("empty");
   });
 
+  it("gives a hit precedence over a fake while keeping the surviving athlete's ball", () => {
+    const { s, tick, snow, a, b } = fixture();
+    a.x = -180 * F;
+    a.y = -65 * F;
+    tick({ [a.id]: { strikePressed: true, strikeHeld: true } });
+    fire(s, b.id, -192, -65, SNOWBALL_STANDING_HEIGHT);
+    tick({ [a.id]: { fake: true } });
+    expect(snow.athletes[a.id]).toMatchObject({ health: 2, phase: "ready", sequence: 0 });
+    expect(a.actionReady).toBe(0);
+    expect(s.events.map(e => e.type)).toEqual(["snowball-splat", "snowball-hit"]);
+  });
+
   it("packs again while the first volley remains airborne", () => {
     const { tick, snow, a } = fixture();
     a.x = -180 * F;

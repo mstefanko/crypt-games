@@ -31,13 +31,14 @@ function emptySnowballHint(device: ControlDevice) {
     : device === "gamepad" ? "STAND STILL · A / RT / X TO PACK" : "STAND STILL · LEFT CLICK / J / E TO PACK";
 }
 
-export function snowballLocalStatus(state: Observation) {
+export function snowballLocalStatus(state: Observation, recovering = false) {
   const action = snowballInputState(state);
   if (!action.live || !action.player) return "";
   if (action.interrupted) return "";
   if (action.packing) return "Packing";
   if (!action.held || action.committed) return "";
   const { player } = action;
+  if (recovering || player.actionReady > state.tick) return "Recovering";
   const height = action.ducking ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
   const { muzzle } = snowballLaunch(player.heading, player.chargeTicks, 1);
   if (coverContact(player, muzzle, height)) return "Blocked";
@@ -50,10 +51,11 @@ function snowballThrowHint(device: ControlDevice) {
     : "LEFT CLICK / J · TAP TO THROW, HOLD TO CHARGE";
 }
 
-export function modeStatus(s: Observation, device: ControlDevice = "keyboard") {
+export function modeStatus(s: Observation, device: ControlDevice = "keyboard", recovering = false) {
   const touch = device === "touch";
   const player = s.players.find(p => p.id === s.controlledId);
   const diveStatus = player?.slideTicks ? "DIVING" : player?.slideRecovery ? "RECOVERING" : "";
+  const reset = recovering || (player?.actionReady ?? 0) > s.tick;
   if (s.snowball) {
     const mine = s.snowball.athletes[s.controlledId];
     if (!mine) return "";
@@ -64,8 +66,9 @@ export function modeStatus(s: Observation, device: ControlDevice = "keyboard") {
       const progress = (s.tick - mine.actionStart) / Math.max(1, mine.actionEnd - mine.actionStart);
       return `PACKING ${Math.floor(Math.max(0, Math.min(1, progress)) * 100)}%`;
     }
-    if (mine.phase === "charge") return "RELEASE TO THROW";
     if (mine.phase === "throw") return "THROWING";
+    if (reset && (mine.phase === "ready" || mine.phase === "charge")) return "RECOVERING";
+    if (mine.phase === "charge") return "RELEASE TO THROW";
     if (mine.phase === "ready") return snowballThrowHint(device);
     return emptySnowballHint(device);
   }
@@ -91,6 +94,7 @@ export function modeStatus(s: Observation, device: ControlDevice = "keyboard") {
         return `${prefix}PACKING ${Math.floor(teamPackProgress(packUntil, s.tick) * 100)}%`;
       if (!heldBall) return prefix + emptySnowballHint(device);
       if (mine.pendingThrow) return prefix + "THROWING";
+      if (reset) return prefix + "RECOVERING";
       if (player?.charging) return prefix + "RELEASE TO THROW";
       return `${prefix}PACKED · ${snowballThrowHint(device)}`;
     }

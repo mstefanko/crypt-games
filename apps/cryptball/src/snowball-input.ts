@@ -1,5 +1,5 @@
 import { quantizeCommand } from "../protocol";
-import { SNOWBALL_DEAD_ZONE } from "../sim/modes/snowball/spec";
+import { SNOWBALL_DEAD_ZONE, SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
 import type { CommandFrame, Observation } from "./contract";
 import { aimHeading, screenVectorToWorld, unprojectCourt } from "./projection";
 
@@ -27,11 +27,9 @@ export function snowballInputState(state: Observation) {
   };
 }
 
-export function canSnowballFake(state: Observation, online: boolean, command: CommandFrame = {}) {
-  const input = snowballInputState(state);
-  return !online && state.mode === "practice" && input.live && input.held && input.charging &&
-    !input.committed && !input.interrupted && !input.ducking && !command.duckHeld && !command.slide &&
-    !command.strikeReleased && !command.cancel;
+function sameAthleteAndRound(raw: Observation, confirmed: Observation) {
+  return raw.sportId === confirmed.sportId && raw.controlledId === confirmed.controlledId &&
+    raw.dodge?.round === confirmed.dodge?.round;
 }
 
 export function snowballPointerHeading(
@@ -60,6 +58,8 @@ export class SnowballInput {
   private touchHeading?: number;
   private waitingForBallUntil?: number;
   private pendingPack?: { expires: number; through: number };
+  private fakeRequested = false;
+  private fakeRecovery?: { sport: Observation["sportId"]; athlete: string; round?: number; until: number };
   private sample = 0;
   private context?: string;
 
@@ -69,6 +69,8 @@ export class SnowballInput {
     this.pressed = this.released = this.suppressed = false;
     this.cursor = this.mouseUp = this.previousPadAim = this.intentionalPadAim = undefined;
     this.context = undefined;
+    this.fakeRequested = false;
+    this.fakeRecovery = undefined;
     this.waitingForBallUntil = undefined;
     this.padHeading = this.touchHeading = undefined;
     this.clearPack();
@@ -122,7 +124,10 @@ export class SnowballInput {
         this.mouseUp = point;
       }
       if (this.held.size === 0) {
-        if (this.suppressed) this.suppressed = false;
+        if (this.suppressed) {
+          this.suppressed = false;
+          this.owner = undefined;
+        }
         else this.released = true;
       }
     }
@@ -138,13 +143,38 @@ export class SnowballInput {
     return mustCancel;
   }
 
-  disarmPrimary() {
+  disarmPrimary(keepAim = false) {
+    this.fakeRequested = false;
     this.waitingForBallUntil = undefined;
     this.pressed = this.released = false;
-    this.owner = undefined;
+    if (!keepAim) this.owner = undefined;
     this.mouseUp = undefined;
     this.suppressed = this.held.size > 0;
     this.clearPack();
+  }
+
+  private inFakeRecovery(state: Observation, sample: number) {
+    const recovery = this.fakeRecovery;
+    return !!recovery && recovery.sport === state.sportId && recovery.athlete === state.controlledId &&
+      recovery.round === state.dodge?.round && sample < recovery.until;
+  }
+
+  recovering(state: Observation) {
+    return this.inFakeRecovery(state, this.sample) ||
+      state.players.some(p => p.id === state.controlledId && p.actionReady > state.tick);
+  }
+
+  canFake(raw: Observation, confirmed: Observation | null, canControl: boolean, latched: boolean) {
+    if (!confirmed || !canControl || latched || this.pressed || this.released || this.suppressed ||
+        !sameAthleteAndRound(raw, confirmed) || this.recovering(raw)) return false;
+    const input = snowballInputState(raw);
+    const shown = raw === confirmed ? input : snowballInputState(confirmed);
+    return input.charging && [input, shown].every(state =>
+      state.live && state.held && !state.packing && !state.committed && !state.interrupted && !state.ducking);
+  }
+
+  requestFake(raw: Observation, confirmed: Observation | null, canControl: boolean, latched: boolean) {
+    if (this.canFake(raw, confirmed, canControl, latched)) this.fakeRequested = true;
   }
 
   aim(pointerHeading: (point: Point) => number, facing: number) {
@@ -161,7 +191,8 @@ export class SnowballInput {
 
   /** Convert an empty-hand press to pack intent before it enters the scheduler.
    * Age on host ticks even when network allocation cannot advance prediction. */
-  command(frame: CommandFrame, raw: Observation, confirmed: Observation, canControl: boolean, latched: boolean) {
+  command(frame: CommandFrame, raw: Observation, confirmed: Observation, canControl: boolean, latched: boolean,
+    fakeAuthority: Observation | null = confirmed): CommandFrame {
     this.sample++;
     const state = snowballInputState(raw);
     const shown = raw === confirmed ? state : snowballInputState(confirmed);
@@ -169,12 +200,24 @@ export class SnowballInput {
       state.lives, shown.lives, state.live, shown.live]);
     const changed = this.context !== undefined && this.context !== context;
     this.context = context;
-    const sameCourt = raw.controlledId === confirmed.controlledId &&
-      raw.dodge?.round === confirmed.dodge?.round;
-    if (changed || !sameCourt || !canControl || latched || !state.live || !shown.live || frame.cancel) {
+    if (changed || !sameAthleteAndRound(raw, confirmed) || !canControl || latched || !state.live || !shown.live || frame.cancel) {
       this.disarmPrimary();
       return { ...frame, pack: false };
     }
+
+    const fake = this.fakeRequested;
+    this.fakeRequested = false;
+    if (fake && !frame.duckHeld && !frame.slide && this.canFake(raw, fakeAuthority, canControl, latched)) {
+      this.disarmPrimary(true);
+      // Keep the local rearm delay even if the scheduler drops this edge.
+      this.fakeRecovery = { sport: raw.sportId, athlete: raw.controlledId, round: raw.dodge?.round,
+        until: this.sample + SNOWBALL_FAKE_RESET_TICKS };
+      return { moveX: frame.moveX, moveY: frame.moveY, aim: frame.aim, strikeHeld: false, fake: true };
+    }
+
+    // The next command runs on the next simulation tick at the earliest.
+    if (state.held && (this.inFakeRecovery(raw, this.sample) || (state.player?.actionReady ?? 0) > raw.tick + 1))
+      this.disarmPrimary(true);
 
     // Teams shows a full packing meter until inventory is confirmed. Preserve
     // a new hold briefly across that boundary. Never queue a released tap,

@@ -80,6 +80,7 @@ export interface CommandFrame {
   strikeHeld?: boolean;
   strikeReleased?: boolean;
   pack?: boolean; // Snowball-only press edge.
+  fake?: boolean; // Snowball-only press edge.
   pass?: boolean;
   passHeld?: boolean;
   dash?: boolean;

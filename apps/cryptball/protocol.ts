@@ -14,8 +14,8 @@ import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster 
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v30 adds optional presentation-only stops to active Snowball snapshots.
-export const PROTOCOL = 30;
+// v31 adds the Snowball fake input and requires an explicit release to throw.
+export const PROTOCOL = 31;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -480,6 +480,7 @@ const FLAGS = [
   "strikePressed",
   "strikeHeld",
   "strikeReleased",
+  "fake",
   "pack",
   "pass",
   "passHeld",
@@ -516,6 +517,8 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
     (isSnowballSport(sportId) && [c.switchTarget, c.switch, c.pass, c.passHeld, c.dash, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
     (c.duckHeld !== undefined && !isSnowballSport(sportId)) ||
     (c.pack !== undefined && !isSnowballSport(sportId)) ||
+    (c.fake !== undefined && !isSnowballSport(sportId)) ||
+    (c.fake && FLAGS.some(flag => flag !== "fake" && c[flag])) ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )
     return false;

@@ -265,6 +265,11 @@ function winterPose(clip: string, phase = 0, start = 0) {
   return { clip, phase, instance: `snowball:${clip}:${start}` };
 }
 
+export function snowballFakePose(age: number, tick: number, reducedMotion: boolean) {
+  if (reducedMotion || age < 3) return winterPose("throw-release", 0, tick);
+  return age < 6 ? winterPose("throw-windup", 0, tick) : winterPose("carry", 0, tick);
+}
+
 function contactAge(tick: number, contact: CryptballEvent) {
   return tick - (typeof contact.presentationTick === "number" ? contact.presentationTick : contact.tick);
 }

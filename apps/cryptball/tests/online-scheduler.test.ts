@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { InputScheduler, replaySchedule } from "../src/online/input-scheduler";
 import { Recovery } from "../src/online/recovery";
 import { NetworkClock } from "../src/online/clock";
+import { NETWORK_LIMITS } from "../protocol";
 it("accepts fixed-step catch-up while preserving ordered press and release", () => {
   const s = new InputScheduler();
   s.capture({ strikePressed: true, strikeHeld: true }, 0, false);
@@ -22,6 +23,69 @@ it("preserves a Snowball pack edge through allocation stalls and clears it on ca
   s.cancelPendingInput();
   expect(s.allocate(103, 103, 51)?.command).toMatchObject({ cancel: true });
   expect(s.allocate(104, 104, 68)?.command.pack).toBeUndefined();
+});
+it("allocates a Snowball fake once with neutral primary and current duck posture", () => {
+  const s = new InputScheduler();
+  s.capture({ fake: true, strikeHeld: false, moveX: 1, aim: 8 }, 0, true, "snowball");
+  expect(s.allocate(10, 10, 0)?.command).toMatchObject({ fake: true, strikeHeld: false, moveX: 1, aim: 8 });
+  expect(s.allocate(11, 11, 17)?.command.fake).toBeUndefined();
+  s.capture({ fake: true, strikeHeld: false, moveX: 1 }, 34, true, "snowball");
+  s.capture({ duckHeld: true, strikeHeld: false, moveX: 1 }, 51, true, "snowball");
+  const duck = s.allocate(12, 12, 51)?.command;
+  expect(duck).toMatchObject({ duckHeld: true, strikeHeld: false, moveX: 1 });
+  expect(duck?.fake).toBeUndefined();
+  expect(duck?.cancel).toBeUndefined();
+});
+
+it.each(["expired", "no-slot"] as const)("drops a %s fake while retaining movement and other edges", reason => {
+  const s = new InputScheduler();
+  s.capture({ fake: true, strikeHeld: false, moveX: 1 }, 0, true, "snowball-teams");
+  const now = reason === "expired" ? 101 : 1;
+  s.capture({ slide: true, strikeHeld: false, duckHeld: false, moveX: 1 }, now, true, "snowball-teams");
+  if (reason === "no-slot") expect(s.allocate(100, 60, now)).toBeNull();
+  expect(s.queuedEdges).toBe(1);
+  const next = s.allocate(101, 101, now)?.command;
+  expect(next).toMatchObject({ slide: true, strikeHeld: false, duckHeld: false, moveX: 1 });
+  expect(next?.fake).toBeUndefined();
+  expect(next?.cancel).toBeUndefined();
+  expect(s.expired).toBe(reason === "expired" ? 1 : 0);
+});
+
+it("keeps real safety cancellation when a fake is pending or expires", () => {
+  const s = new InputScheduler();
+  s.capture({ strikeReleased: true }, 0, true, "snowball");
+  s.capture({ fake: true, strikeHeld: false }, 1, true, "snowball");
+  expect(s.allocate(101, 101, 104)?.command).toMatchObject({ cancel: true, strikeHeld: false });
+  s.capture({ strikeReleased: true }, 105, true, "snowball");
+  s.capture({ fake: true, strikeHeld: false }, 207, true, "snowball");
+  expect(s.allocate(102, 102, 207)?.command).toMatchObject({ cancel: true });
+  expect(s.allocate(103, 103, 207)?.command.fake).toBeUndefined();
+  s.capture({ fake: true, strikeHeld: false }, 208, true, "snowball");
+  s.cancelPendingInput();
+  expect(s.allocate(104, 104, 208)?.command).toMatchObject({ cancel: true });
+  expect(s.allocate(105, 105, 225)?.command.fake).toBeUndefined();
+});
+
+it("retains queued controls when a fake cannot fit into the edge queue", () => {
+  const s = new InputScheduler();
+  for (let i = 0; i < NETWORK_LIMITS.unsentEdges; i++) s.capture({ slide: true }, i, true, "snowball");
+  s.capture({ fake: true, strikeHeld: false, moveX: 1 }, 20, true, "snowball");
+  expect(s.queuedEdges).toBe(NETWORK_LIMITS.unsentEdges);
+  expect(s.pendingCancellation).toBe(false);
+  for (let i = 0; i < NETWORK_LIMITS.unsentEdges; i++)
+    expect(s.allocate(10 + i, 10 + i, 20)?.command).toMatchObject({ slide: true });
+  expect(s.allocate(20, 20, 20)?.command).toMatchObject({ moveX: 1, strikeHeld: false });
+});
+
+it("evicts a queued fake before sacrificing a new real edge on overflow", () => {
+  const s = new InputScheduler();
+  s.capture({ fake: true, strikeHeld: false }, 0, true, "snowball");
+  for (let i = 1; i < NETWORK_LIMITS.unsentEdges; i++) s.capture({ slide: true }, i, true, "snowball");
+  s.capture({ cancel: true }, 20, true, "snowball");
+  expect(s.pendingCancellation).toBe(false);
+  for (let i = 1; i < NETWORK_LIMITS.unsentEdges; i++)
+    expect(s.allocate(10 + i, 10 + i, 20)?.command).toMatchObject({ slide: true });
+  expect(s.allocate(20, 20, 20)?.command).toMatchObject({ cancel: true });
 });
 it("increases and decreases lead without rewriting or duplicating slots", () => {
   const s = new InputScheduler();

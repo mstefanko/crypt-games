@@ -215,6 +215,7 @@ export function stepState(
     "strikeHeld",
     "strikeReleased",
     "pack",
+    "fake",
     "pass",
     "passHeld",
     "dash",
@@ -234,6 +235,7 @@ export function stepState(
       Array.isArray(frame) ||
       (frame.duckHeld !== undefined && !isSnowballSport(s.sportId)) ||
       (frame.pack !== undefined && !isSnowballSport(s.sportId)) ||
+      (frame.fake !== undefined && !isSnowballSport(s.sportId)) ||
       Object.keys(frame).some((key) => !allowed.includes(key))
     )
       throw Error("Invalid command");

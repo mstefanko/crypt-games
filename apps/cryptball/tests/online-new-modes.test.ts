@@ -15,6 +15,20 @@ import {
   validateInput,
 } from "../protocol";
 
+it.each(["snowball", "snowball-teams"] as const)("validates a neutral %s fake edge on the wire", sport => {
+  const packet = {
+    epoch: 1, generation: 1, revision: 0, seq: 1, tick: 10,
+    command: { fake: true, strikeHeld: false, moveX: 1, aim: 8 },
+  };
+  expect(validateInput(packet, sport)).toEqual(packet);
+  expect(heldCommand(packet.command, sport)).toMatchObject({ strikeHeld: false, moveX: 1, aim: 8 });
+  expect(heldCommand(packet.command, sport)).not.toHaveProperty("fake");
+  expect(validateInput(packet, "crypt-dodge")).toBeNull();
+  expect(validateInput({ ...packet, command: { fake: "yes" } }, sport)).toBeNull();
+  for (const flag of ["strikeHeld", "strikePressed", "strikeReleased", "duckHeld", "slide", "pack", "cancel"])
+    expect(validateInput({ ...packet, command: { ...packet.command, [flag]: true } }, sport)).toBeNull();
+});
+
 function start(
   sport: "crypt-dodge" | "crypt-guardian",
   humans: number,

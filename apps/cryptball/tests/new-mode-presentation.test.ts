@@ -147,6 +147,11 @@ it.each(["snowball", "snowball-teams"] as const)("shows the %s local stance and 
   p.heading = 0;
   expect(modeStatus(s, "gamepad")).toContain("A / RT · TAP TO THROW, HOLD TO CHARGE");
   expect(snowballLocalStatus(s)).toBe("Ready");
+  p.actionReady = s.tick + 1;
+  expect(snowballLocalStatus(s)).toBe("Recovering");
+  expect(modeStatus(s, "gamepad")).toBe("RECOVERING");
+  p.actionReady = s.tick;
+  expect(snowballLocalStatus(s)).toBe("Ready");
   p.slideTicks = 9;
   expect(snowballLocalStatus(s)).toBe("");
   p.slideTicks = 0;

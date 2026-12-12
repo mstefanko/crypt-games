@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createCryptballSession } from "../sim/session";
 import type { CommandFrame } from "../src/contract";
+import { SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
 import { projectCourt, aimHeading } from "../src/projection";
-import { canSnowballFake, snowballInputState, snowballPointerHeading, SnowballInput } from "../src/snowball-input";
+import { snowballInputState, snowballPointerHeading, SnowballInput } from "../src/snowball-input";
 import { CourtTouchControls } from "../src/touch-controls";
 import { InputScheduler } from "../src/online/input-scheduler";
 
@@ -92,7 +93,7 @@ it.each([1, 2.4])("normalizes feet and torso after inverting a camera with scale
   }
 });
 
-describe.each(sports)("%s early pack and practice fake", sportId => {
+describe.each(sports)("%s early pack and pump fake", sportId => {
   const emptyCourt = () => {
     const session = makeCourt(sportId);
     session.step({ strikePressed: true, strikeReleased: true });
@@ -176,35 +177,94 @@ describe.each(sports)("%s early pack and practice fake", sportId => {
     },
   );
 
-  it("fakes only a live offline standing charge and swallows a late release", () => {
+  it("fakes a moving standing charge before confirmation and disarms overlapping sources", () => {
+    const session = makeCourt(sportId);
+    const input = new SnowballInput();
+    const step = (frame: CommandFrame = {}, fakeAuthority?: ReturnType<typeof session.observe>) => {
+      const state = session.observe();
+      const command = input.command(frame, state, state, true, false, fakeAuthority);
+      session.step(command);
+      return command;
+    };
+    const confirmed = { ...session.observe(), mode: "match" as const };
+    input.setPrimary("touch", true);
+    input.touchAim(31);
+    step();
+    const charging = session.observe();
+    expect(input.canFake({ ...charging, mode: "match" }, confirmed, true, false)).toBe(true);
+    expect(input.canFake(charging, confirmed, false, false)).toBe(false);
+    expect(input.canFake(charging, confirmed, true, true)).toBe(false);
+    expect(input.canFake(charging, { ...confirmed, controlledId: "" }, true, false)).toBe(false);
+    input.setPrimary("key", true);
+    input.requestFake(charging, confirmed, true, false);
+    const fake = step({ moveX: 1, aim: input.aim(p => p.x, 0) }, confirmed);
+    expect(fake).toEqual({ fake: true, moveX: 1, moveY: undefined, aim: 31, strikeHeld: false });
+    expect(input.aim(p => p.x, 0)).toBe(31);
+    expect(input.recovering(session.observe())).toBe(true);
+    expect(snowballInputState(session.observe())).toMatchObject({ held: true, charging: false, committed: false });
+    input.setPrimary("touch", false);
+    expect(step().strikeReleased).toBe(false);
+    input.setPrimary("key", false);
+    expect(step().strikeReleased).toBe(false);
+    input.setPrimary("pointer", true);
+    expect(step().strikePressed).toBe(false);
+    for (let i = 4; i <= SNOWBALL_FAKE_RESET_TICKS; i++) expect(step().strikeHeld).toBe(false);
+    input.setPrimary("pointer", false);
+    expect(step().strikeReleased).toBe(false);
+    input.setPrimary("pointer", true);
+    expect(step().strikePressed).toBe(true);
+    input.setPrimary("pointer", false);
+    expect(step().strikeReleased).toBe(true);
+    expect(snowballInputState(session.observe()).committed).toBe(true);
+  });
+
+  it("allows a fresh tap exactly on the reset boundary", () => {
     const session = makeCourt(sportId);
     const input = new SnowballInput();
     const step = () => {
       const state = session.observe();
-      session.step(input.command({}, state, state, true, false));
+      const command = input.command({}, state, state, true, false);
+      session.step(command);
+      return command;
     };
-    input.setPrimary("pointer", true);
+    input.setPrimary("pad", true);
     step();
     const charging = session.observe();
-    expect(canSnowballFake(charging, false)).toBe(true);
-    expect(canSnowballFake(charging, true)).toBe(false);
-    expect(canSnowballFake({ ...charging, mode: "match" }, false)).toBe(false);
-    expect(canSnowballFake(charging, false, { duckHeld: true })).toBe(false);
-    expect(canSnowballFake(charging, false, { slide: true })).toBe(false);
-    expect(canSnowballFake(charging, false, { strikeReleased: true })).toBe(false);
-    input.disarmPrimary();
-    session.step({ cancel: true });
-    step();
-    input.setPrimary("pointer", false);
-    step();
-    expect(snowballInputState(session.observe())).toMatchObject({ held: true, charging: false, committed: false });
+    input.requestFake(charging, charging, true, false);
+    expect(step().fake).toBe(true);
+    input.setPrimary("pad", false);
+    for (let i = 1; i < SNOWBALL_FAKE_RESET_TICKS; i++) step();
     input.setPrimary("pointer", true);
-    step();
     input.setPrimary("pointer", false);
-    step();
+    expect(step()).toMatchObject({ strikePressed: true, strikeReleased: true });
     expect(snowballInputState(session.observe()).committed).toBe(true);
-    expect(canSnowballFake(session.observe(), false)).toBe(false);
   });
+
+  it.each(["release", "duck", "dive", "cancel", "possession", "early"] as const)(
+    "keeps established input when a fake conflicts with %s", reason => {
+      const session = makeCourt(sportId);
+      const input = new SnowballInput();
+      const ready = session.observe();
+      if (reason === "early") input.requestFake(ready, ready, true, false);
+      input.setPrimary("pointer", true);
+      session.step(input.command({}, ready, ready, true, false));
+      const charging = session.observe();
+      const frame = reason === "duck" ? { duckHeld: true } : reason === "dive" ? { slide: true } :
+        reason === "cancel" ? { cancel: true } : {};
+      if (reason !== "early") input.requestFake(charging, charging, true, false);
+      if (reason === "release") input.setPrimary("pointer", false);
+      const authority = structuredClone(charging);
+      if (reason === "possession") {
+        if (authority.snowball) authority.snowball.athletes[charging.controlledId].phase = "empty";
+        else authority.dodge!.balls.find(ball => ball.mode.holderId === charging.controlledId)!.mode.holderId = null;
+      }
+      const command = input.command(frame, charging, charging, true, false, authority);
+      expect(command.fake).toBeUndefined();
+      expect(command).toMatchObject(frame);
+      if (reason === "release") expect(command.strikeReleased).toBe(true);
+      else if (reason !== "cancel") expect(command.strikeHeld).toBe(true);
+    },
+  );
 
   it("drops a touch charge on focus reset and does not turn its eventual lift into release", () => {
     const session = makeCourt(sportId);

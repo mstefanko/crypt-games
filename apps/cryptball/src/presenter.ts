@@ -21,7 +21,7 @@ import { snowballHeightAt, teamSnowballFlight, type SnowballFlight } from "../si
 import { snowballPoseId } from "./online/poses";
 import type { ViewportInsets, ViewportRect } from "./viewport";
 import { athleteClipId } from "./sport-presentation";
-import { athleteAnimation, athleteHeading, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "./animation";
+import { athleteAnimation, athleteHeading, snowballFakePose, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "./animation";
 import { specialPose, renderSpecialEffects } from "./special-presentation";
 import { CryptballEffects } from "./effects";
 import { COURT } from "../sim/spec";
@@ -37,7 +37,8 @@ import { passReceiver, type DodgeBall } from "../sim/modes/crypt-dodge";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS } from "../sim/team-identities";
 import { WinterArena, WINTER_ATHLETE_SCALE, WINTER_SIDE_COLORS } from "./winter-arena";
-import { footprintAim, WinterReleases, winterContacts, type SnowballBody } from "./snowball-visuals";
+import { footprintAim, WinterFakes, WinterReleases, winterContacts, type SnowballBody } from "./snowball-visuals";
+import { cosmeticOriginKey } from "./online/cosmetics";
 const atlasRevision = import.meta.env.VITE_CRYPTBALL_REVISION;
 const assetPrefixes = TEAM_IDS.map((id) => TEAMS[id].assetPrefix);
 /** Detached observations drive every pose; no gameplay is changed by rendering. */
@@ -52,16 +53,12 @@ export class CryptballPresenter {
   private winterReady?: Promise<void>;
   private winter?: WinterArena;
   private readonly winterReleases = new WinterReleases();
+  private readonly winterFakes = new WinterFakes();
   private readonly winterBodies: SnowballBody[] = [];
   private winterRound = "";
-  private fake?: { id: string; tick: number };
 
   snowballAimPoint(point: { x: number; y: number }) {
     return footprintAim(point, this.winterBodies);
-  }
-
-  snowballFake(id: string, tick: number) {
-    this.fake = { id, tick };
   }
 
   private clearWinter() {
@@ -69,7 +66,8 @@ export class CryptballPresenter {
     this.winterBodies.length = 0;
     this.winterReleases.clear();
     this.duckTransitions.clear();
-    this.fake = undefined;
+    this.winterFakes.clear();
+    this.stage.canvas.dataset.snowballFakes = "";
   }
 
   private avatarSkins: ReadonlyMap<string, SnowballSkin> = new Map();
@@ -134,6 +132,7 @@ export class CryptballPresenter {
   private loaded = false;
   private disposed = false;
   constructor(private stage: PixiStage) {
+    stage.canvas.dataset.snowballFakes = "";
     stage.layers.ground.addChild(this.ground);
     stage.layers.actors.addChild(this.actors);
     stage.layers.effects.addChild(this.overlay);
@@ -703,7 +702,8 @@ export class CryptballPresenter {
     // Confirmed online contacts can arrive while the predicted render tick stays
     // unchanged. Intake depends on event identity, never on frame advancement.
     events = events.filter((event) => {
-      const key = Number.isSafeInteger(event.epoch) && Number.isSafeInteger(event.counter)
+      const key = event.predicted === true ? `predicted:${cosmeticOriginKey(event) ?? JSON.stringify(event)}`
+        : Number.isSafeInteger(event.epoch) && Number.isSafeInteger(event.counter)
         ? `${event.epoch}:${event.counter}:${event.ballId ?? ""}:${event.actionId ?? ""}` : JSON.stringify(event);
       if (this.seenEvents.has(key)) return false;
       this.seenEvents.add(key);
@@ -711,6 +711,7 @@ export class CryptballPresenter {
     });
     while (this.seenEvents.size > 512) this.seenEvents.delete(this.seenEvents.values().next().value!);
     if (winter) {
+      this.winterFakes.ingest(s, events, renderTime);
       for (const [id, release] of this.winterReleases.sample(s, events)) {
         const previous = this.contacts.get(id);
         if (!previous || release.tick > previous.tick || previous.type === release.type && release.tick === previous.tick)
@@ -823,6 +824,7 @@ export class CryptballPresenter {
     const winterFeet = winter
       ? s.players.map(p => this.project(p.x / 256, p.y / 256)) : [];
     const placedNames: {x: number; y: number; width: number}[] = [];
+    const activeFakes: string[] = [];
     for (const [i, p] of s.players.entries()) {
       if (s.mode === "practice" && s.sportId !== "rift-volley" && !isNewMode(s.sportId) && p.team === 1) continue;
       const club = (s.teamIds ?? DEFAULT_TEAM_IDS)[p.team];
@@ -835,7 +837,7 @@ export class CryptballPresenter {
         team = uniform.assetPrefix,
         contact = this.contacts.get(p.id),
         anim = specialPose(p, s, athleteAnimation(p, s, contact)),
-        heading = spriteHeading(isNewMode(s.sportId) && ["throw-release", "throw-follow", "pass-release", "low-release", "low-follow", "charged-release", "charged-follow"].includes(anim.clip) && typeof contact?.heading === "number" ? contact.heading : athleteHeading(p, s), s.sportId);
+        facing = isNewMode(s.sportId) && ["throw-release", "throw-follow", "pass-release", "low-release", "low-follow", "charged-release", "charged-follow"].includes(anim.clip) && typeof contact?.heading === "number" ? contact.heading : athleteHeading(p, s);
       const shadow = this.image(
         `shadow.${p.id}`,
         "shadow",
@@ -874,16 +876,14 @@ export class CryptballPresenter {
       const ducking = anim.clip === "duck";
       let clip = anim.clip, phase = ducking ? 1 : anim.phase;
       let instance = anim.instance;
-      if (winter && this.fake?.id === p.id) {
-        const age = s.tick - this.fake.tick;
-        if (age < 0 || age >= 9 || !["carry", "carry-run"].includes(clip)) this.fake = undefined;
-        else if (!reducedMotion) {
-          clip = age < 3 ? "throw-windup" : "throw-coil";
-          phase = 0;
-          instance = `snowball:fake:${this.fake.tick}`;
-        }
+      const visible = this.view.x <= foot.x && foot.x <= this.view.x + this.view.width &&
+        this.view.y <= foot.y && foot.y - 40 <= this.view.y + this.view.height;
+      const fake = winter ? this.winterFakes.sample(s, p, renderTime, visible) : undefined;
+      if (fake) {
+        activeFakes.push(p.id);
+        ({ clip, phase, instance } = snowballFakePose(fake.age, fake.tick, reducedMotion));
       }
-      if (winter && !reducedMotion) {
+      if (winter && !fake && !reducedMotion) {
         let transition = this.duckTransitions.get(p.id);
         if (transition?.ducking !== ducking) {
           transition = { ducking, tick: transition ? presentationTick : presentationTick - 5 };
@@ -897,6 +897,7 @@ export class CryptballPresenter {
           instance = "snowball:stand";
         }
       }
+      const heading = spriteHeading(fake?.heading ?? facing, s.sportId);
       cp.sample(this.getClip(athleteClipId(s.sportId, team, p.archetype, clip, heading, this.avatarSkins.get(p.id) ?? (winter ? SNOWBALL_SKINS[Number(p.id.slice(7)) % SNOWBALL_SKINS.length] : undefined))), phase, instance);
       cp.sprite.scale.set(scale);
       cp.sprite.visible = true;
@@ -907,7 +908,7 @@ export class CryptballPresenter {
         this.winterBodies.push({ ...foot, height: Math.min(cp.sampledPivot.y * scale, 44 * scale),
           eligible: clear && p.id !== s.controlledId && !p.slideTicks && !p.slideRecovery });
         this.winter!.step(p.id, foot, s.tick, p.distance / SNOWBALL_RUN_CYCLE_DISTANCE,
-          clip === "run" || clip === "carry-run", !!p.slideTicks,
+          anim.clip === "run" || anim.clip === "carry-run", !!p.slideTicks,
           clear && !reducedMotion && s.phase === "play");
       }
       const cheer = this.cheers.get(p.id);
@@ -1141,6 +1142,9 @@ export class CryptballPresenter {
           });
       }
     }
+    const fakePlayers = activeFakes.join(",");
+    if (this.stage.canvas.dataset.snowballFakes !== fakePlayers)
+      this.stage.canvas.dataset.snowballFakes = fakePlayers;
     this.stage.canvas.dataset.renderedPlayers = String(
       [...this.clips.values()].filter((clip) => clip.sprite.visible).length,
     );
@@ -1646,6 +1650,7 @@ export class CryptballPresenter {
   }
   dispose() {
     this.disposed = true;
+    this.stage.canvas.dataset.snowballFakes = "";
     this.fx.dispose();
     this.atlas.dispose();
     this.sportAtlas.dispose();
