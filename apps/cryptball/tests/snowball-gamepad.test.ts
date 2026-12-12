@@ -99,3 +99,36 @@ it("maps Y to a one-shot practice fake trigger", () => {
   expect(pad.sample()).toMatchObject({ fake: true, strikePressed: false, slide: false });
   expect(pad.sample()?.fake).toBe(false);
 });
+
+it.each([false, true])("handles controller denial with an active throw: %s", (holding) => {
+  const buttons = Array.from({ length: 8 }, () => ({ pressed: false, value: 0 }));
+  const controller = { connected: true, mapping: "standard", index: 0, axes: [], buttons };
+  let denied = !holding;
+  const getGamepads = vi.fn(() => {
+    if (denied) throw new DOMException("Controller access blocked", "SecurityError");
+    return [controller];
+  });
+  vi.stubGlobal("navigator", { getGamepads });
+  const pad = new SnowballGamepad();
+  if (holding) {
+    pad.sample();
+    buttons[7].value = 0.9;
+    expect(pad.sample()?.strikePressed).toBe(true);
+    denied = true;
+  }
+  const firstFailure = pad.sample();
+  if (holding) expect(firstFailure).toMatchObject({ lost: true, cancel: true, strikeReleased: false });
+  else expect(firstFailure).toBeUndefined();
+  const calls = getGamepads.mock.calls.length;
+  expect(pad.sample()).toBeUndefined();
+  expect(getGamepads).toHaveBeenCalledTimes(calls);
+
+  denied = false;
+  buttons[7].value = 0.9;
+  pad.reset();
+  expect(pad.sample()).toMatchObject({ strikeHeld: false, strikeReleased: false });
+  buttons[7].value = 0;
+  pad.sample();
+  buttons[7].value = 0.9;
+  expect(pad.sample()?.strikePressed).toBe(true);
+});

@@ -8,28 +8,42 @@ export class SnowballGamepad {
   private previous = new Set<number>();
   private armed = false;
   private identity?: string;
+  private unavailable = false;
 
   reset() {
+    this.unavailable = false;
     this.armed = false;
     this.previous.clear();
     this.identity = undefined;
   }
 
+  private loseDevice() {
+    const lost = this.identity !== undefined;
+    const cancel = this.previous.has(PRIMARY) || this.previous.has(TRIGGER);
+    this.reset();
+    if (!lost) return;
+    return {
+      move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, lost, cancel,
+      strikeHeld: false, strikePressed: false, strikeReleased: false,
+      pack: false, duckHeld: false, slide: false, fake: false,
+    };
+  }
+
   sample() {
-    const pads = Array.from(navigator.getGamepads?.() ?? []);
+    if (this.unavailable) return;
+    let pads: (Gamepad | null)[];
+    try {
+      pads = Array.from(navigator.getGamepads?.() ?? []);
+    } catch {
+      const loss = this.loseDevice();
+      this.unavailable = true;
+      return loss;
+    }
     const standard = pads.filter((p): p is Gamepad => !!p?.connected && p.mapping === "standard");
     const identity = (p: Gamepad) => JSON.stringify([p.index, p.id]);
     const pad = standard.find(p => identity(p) === this.identity) ?? standard[0];
     if (!pad || (this.identity !== undefined && identity(pad) !== this.identity)) {
-      const lost = this.identity !== undefined;
-      const cancel = this.previous.has(PRIMARY) || this.previous.has(TRIGGER);
-      this.reset();
-      if (!lost) return;
-      return {
-        move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, lost, cancel,
-        strikeHeld: false, strikePressed: false, strikeReleased: false,
-        pack: false, duckHeld: false, slide: false, fake: false,
-      };
+      return this.loseDevice();
     }
     this.identity = identity(pad);
     const down = new Set(pad.buttons.flatMap((button, index) => index !== TRIGGER && button.pressed ? [index] : []));
