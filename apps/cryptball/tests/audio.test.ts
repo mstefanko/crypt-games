@@ -274,27 +274,65 @@ describe('confirmed adaptive score', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('discards a recording load that completes after leaving Snowball', async () => {
-    let resolveResponse!: (response: Response) => void;
-    const response = new Promise<Response>(resolve => { resolveResponse = resolve; });
-    vi.mocked(fetch).mockReturnValue(response);
+  it('aborts a download when disconnecting before the response', async () => {
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValue(new Promise(resolve => { finish = resolve; }));
     const mixer = new CourtMixer();
     mixer.selectScene('snowball');
-    const pending = mixer.play(cryptScore('snowball'), { loop: true });
+    await mixer.play(cryptScore('snowball'));
+    const signal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal;
     try {
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-      mixer.stop();
-      mixer.selectScene('menu');
-      await mixer.play(cryptScore('menu'), { loop: true });
-      resolveResponse(successfulResponse());
-      await pending;
-      await vi.waitFor(() => expect(recording.context.decodeAudioData).toHaveBeenCalledOnce());
-      expect(device.scenes.at(-1)).toBe(cryptScore('menu').id);
+      await mixer.dispose();
+      expect(signal?.aborted).toBe(true);
+      const response = successfulResponse();
+      const read = vi.spyOn(response, 'arrayBuffer');
+      finish(response);
+      await Promise.resolve();
+      expect(read).not.toHaveBeenCalled();
+      expect(recording.context.decodeAudioData).not.toHaveBeenCalled();
       expect(recording.context.createBufferSource).not.toHaveBeenCalled();
     } finally {
-      resolveResponse(successfulResponse());
+      finish(successfulResponse());
       await mixer.dispose();
     }
+  });
+
+  it('keeps a rematch load when the previous decode finishes after replacement', async () => {
+    const audio = await running();
+    function beginSnowball() {
+      audio.observeMusic(createCryptballSession({ sportId: 'snowball' }).observe(), stamp(1), 0);
+      return audio.engine.resume();
+    }
+    let finishOld!: (buffer: typeof recording.buffer) => void;
+    let finishRematch!: (buffer: typeof recording.buffer) => void;
+    recording.context.decodeAudioData
+      .mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { finishRematch = resolve; }));
+
+    await beginSnowball();
+    await vi.waitFor(() => expect(recording.context.decodeAudioData).toHaveBeenCalledOnce());
+    audio.resetMatch();
+    await beginSnowball();
+    await vi.waitFor(() => expect(recording.context.decodeAudioData).toHaveBeenCalledTimes(2));
+
+    finishOld({ duration: 1 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(audio.diagnostics.audioSampleLoading).toBe(true);
+    expect(recording.context.createBufferSource).not.toHaveBeenCalled();
+
+    finishRematch(recording.buffer);
+    await vi.waitFor(() => expect(recording.context.createBufferSource).toHaveBeenCalledOnce());
+    await audio.engine.unlock();
+    await audio.engine.resume();
+    expect(recording.context.createBufferSource).toHaveBeenCalledOnce();
+    expect(recording.context.createBufferSource.mock.results[0]!.value.buffer).toBe(recording.buffer);
+    expect(audio.diagnostics).toEqual({
+      audioActiveVoices: 1,
+      audioSampleLoading: false,
+      audioSampleStartedAtSeconds: 0,
+      audioSampleOffsetSeconds: 0,
+    });
   });
 
   it('leaves effects usable and retries Garage Mittens after a failed download', async () => {
