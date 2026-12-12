@@ -1,4 +1,4 @@
-import { MonotonicSampleBuffer } from "../../../../packages/game-runtime/src/presentation/monotonic-samples";
+import { MonotonicSampleBuffer } from "@onepage/game-runtime/presentation/monotonic-samples";
 import { TICK_MS } from "../../protocol";
 import type { Observation } from "../contract";
 import { applyPoses, extractPoses, interpolatedSnowballAge, sameGeneration, type PoseFrame } from "./poses";

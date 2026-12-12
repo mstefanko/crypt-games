@@ -35,7 +35,8 @@
     "test:engine": "vitest run --config vitest.engine.config.ts",
     "check:engine:contracts": "node scripts/engine-contracts/check.mjs",
     "check:cryptball:identity": "node apps/cryptball-server/identity.mjs --check && npm run build && node scripts/check-cryptball-build-identity.mjs",
-    "check:engine": "npm run typecheck:engine && npm run test:engine && npm run check:engine:contracts && npm run check:cryptball:identity"
+    "engine:canvas": "node scripts/portable-canvas.mjs",
+    "check:engine": "node --test scripts/portable-canvas.test.mjs && npm run typecheck:engine && npm run test:engine && npm run check:engine:contracts && npm run check:cryptball:identity"
   },
   "repository": {
     "type": "git",

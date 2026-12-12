@@ -1,3 +1,5 @@
+import { createClipTimeline, sampleClipPhase, type ClipTimeline } from "../presentation/clip-timeline";
+import { trimmedSpritePivot } from "../presentation/sprite-transform";
 export { atlasPageStats } from "./atlas-pages";
 import { Camera2D, type CameraTransform } from "../presentation/camera";
 import type { PhaseClip } from "./atlas-loader";
@@ -314,6 +316,9 @@ export class LegacyCanvasPresenter implements PixiPresenter {
     this.overlay?.destroy(true);
   }
 }
+// Compiled atlas frames are immutable and may be shared between players.
+const clipTimelines = new WeakMap<PhaseClip["frames"], ClipTimeline>();
+
 export class ClipPlayer {
   readonly sprite = new Sprite();
   sampledAnchors?: {
@@ -329,26 +334,22 @@ export class ClipPlayer {
     instance: string,
     mirror = false,
   ): string[] {
-    const p = Math.max(0, Math.min(0.999999, phase));
-    const total = clip.frames.reduce((n, f) => n + (f.duration ?? 1), 0);
-    let end = 0;
-    let selected = clip.frames[0];
-    const markers: string[] = [];
-    const start = instance === this.instance ? this.phase : -1;
-    for (const f of clip.frames) {
-      const before = end / total;
-      end += f.duration ?? 1;
-      if (before > start && before <= p) markers.push(...(f.markers ?? []));
-      if (p >= before) selected = f;
+    const p = Number.isFinite(phase) ? Math.max(0, Math.min(0.999999, phase)) : 0;
+    let timeline = clipTimelines.get(clip.frames);
+    if (!timeline) {
+      timeline = createClipTimeline(clip.frames, frame => frame.duration ?? 1);
+      if (timeline) clipTimelines.set(clip.frames, timeline);
     }
+    const pose = timeline && sampleClipPhase(timeline, p, instance === this.instance ? this.phase : -1);
+    const selected = pose && clip.frames[pose.index];
+    const markers: string[] = [];
+    if (pose) for (const i of pose.entered) markers.push(...(clip.frames[i].markers ?? []));
     if (selected) {
       this.sampledAnchors = selected.anchors;
       this.sampledPivot = selected.pivot ?? { x: 0, y: 0 };
       this.sprite.texture = selected.texture;
-      this.sprite.pivot.set(
-        (selected.pivot?.x ?? 0) - (selected.trim?.x ?? 0),
-        (selected.pivot?.y ?? 0) - (selected.trim?.y ?? 0),
-      );
+      const pivot = trimmedSpritePivot(this.sampledPivot, selected.trim ?? { x: 0, y: 0 });
+      this.sprite.pivot.set(pivot.x, pivot.y);
       this.sprite.scale.x =
         Math.abs(this.sprite.scale.x) *
         (mirror && clip.mirrorable !== false ? -1 : 1);

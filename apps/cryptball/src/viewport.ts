@@ -1,4 +1,4 @@
-import { boundedBackingScale, followCameraAxis } from "../../../packages/game-runtime/src/presentation/camera-math";
+import { boundedBackingScale, followCameraAxis } from "@onepage/game-runtime/presentation/camera-math";
 import { VIEW } from "./projection";
 import type { PixiStage } from "@onepage/game-runtime/pixi";
 import type { SportId } from "./session";

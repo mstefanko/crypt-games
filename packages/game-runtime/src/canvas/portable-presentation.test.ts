@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import {
   boundedBackingScale, clientToPresentedWorld, createClipTimeline, followCameraAxis,
   MonotonicSampleBuffer, sampleClipPhase, sampleClipTime, spriteScale, transformSpriteSocket, trimmedSpritePivot,
-} from "../../../packages/game-runtime/src/canvas/index";
+} from "./index";
 
 it("keeps continuous phase boundaries and ordered marker crossings separate from elapsed time", () => {
   const clip = createClipTimeline([2, 3, 5])!;

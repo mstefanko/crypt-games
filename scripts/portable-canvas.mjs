@@ -19,7 +19,7 @@ async function generate() {
     metafile: true,
   });
   const inputs = Object.keys(metafile.inputs).sort();
-  if (inputs.some(path => !/^packages\/game-runtime\/src\/(canvas|presentation)\//.test(path)) ||
+  if (inputs.some(path => path !== "packages/game-runtime/src/sample-loop.ts" && !/^packages\/game-runtime\/src\/(canvas|presentation)\//.test(path)) ||
     Object.values(metafile.outputs).some(output => output.imports.length)) {
     throw new Error("Portable Canvas must bundle only runtime Canvas and presentation sources");
   }

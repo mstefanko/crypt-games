@@ -4,3 +4,4 @@ export { createClipTimeline, sampleClipPhase, sampleClipTime } from "../presenta
 export { spriteScale, transformSpriteSocket, trimmedSpritePivot } from "../presentation/sprite-transform";
 export { MonotonicSampleBuffer } from "../presentation/monotonic-samples";
 export { boundedBackingScale, clientToPresentedWorld, followCameraAxis } from "../presentation/camera-math";
+export { createSampleLoop } from "../sample-loop";

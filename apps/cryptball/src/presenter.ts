@@ -1,3 +1,4 @@
+import { transformSpriteSocket } from "@onepage/game-runtime/presentation/sprite-transform";
 import { isSnowballSport } from "../sim/sports-spec";
 import { SNOWBALL_UNIFORMS, snowballSeatColor, type SnowballColor } from "../sim/snowball-colors";
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
@@ -1593,10 +1594,9 @@ export class CryptballPresenter {
     const hand = this.snapHands.get(ownerId);
     const anchor = hand?.sampledAnchors?.hand;
     if (!hand || !anchor) return;
-    const dx = (anchor.x - hand.sampledPivot.x) * hand.sprite.scale.x;
-    const dy = (anchor.y - hand.sampledPivot.y) * hand.sprite.scale.y;
+    const point = transformSpriteSocket(anchor, hand.sampledPivot, hand.sprite, hand.sprite.scale);
     paintSnapHand(this.nextSnapGraphics(hand.sprite.zIndex + .005),
-      hand.sprite.x + dx, hand.sprite.y + dy, dx < 0 ? -1 : 1);
+      point.x, point.y, point.x < hand.sprite.x ? -1 : 1);
   }
 
   private paintSnowballWarning({ x, y, angle }: { x: number; y: number; angle: number }) {
@@ -1666,7 +1666,8 @@ export class CryptballPresenter {
     const anchors = holder.sampledAnchors as (typeof holder.sampledAnchors & { heldProjectile?: { x: number; y: number } });
     const socket = anchors?.heldProjectile ?? anchors?.hand;
     if (socket) {
-      ball.position.set(holder.sprite.x + (socket.x - holder.sampledPivot.x) * holder.sprite.scale.x, holder.sprite.y + (socket.y - holder.sampledPivot.y) * holder.sprite.scale.y);
+      const point = transformSpriteSocket(socket, holder.sampledPivot, holder.sprite, holder.sprite.scale);
+      ball.position.set(point.x, point.y);
     } else {
       // Low poses use the visible leading hand when the shared sports art lacks a socket.
       const p = s.players.find(p => p.id === holderId);
@@ -1799,7 +1800,7 @@ export class CryptballPresenter {
     const anchors=this.newAtlas.manifest?.frames[frame]?.anchors as Record<string,{x:number;y:number}> | undefined;
     const pivot=this.newAtlas.manifest?.frames[frame]?.pivot??{x:80,y:112};
     if(g.hp>0 && anchors?.weapon) {
-      const socket={x:foot.x+(anchors.weapon.x-pivot.x)*scale,y:foot.y+(anchors.weapon.y-pivot.y)*scale};
+      const socket = transformSpriteSocket(anchors.weapon, pivot, foot, { x: scale, y: scale });
       const weaponFrame=`new.object.${d.weapon}`;
       const weapon=this.image('mode.weapon',weaponFrame,this.actors,socket.x,socket.y);
       const meta=this.newAtlas.manifest?.frames[weaponFrame],grip=(meta?.anchors as Record<string,{x:number;y:number}> | undefined)?.grip;
@@ -1839,7 +1840,12 @@ export class CryptballPresenter {
         for(let j=0;j<n;j++){const c=this.image(`mode.chain.${j}`,'new.object.chain',this.actors,socket.x+(tip.x-socket.x)*j/n,socket.y+(tip.y-socket.y)*j/n);c.rotation=Math.atan2(tip.y-socket.y,tip.x-socket.x);c.zIndex=foot.y+.08;}
         weapon.position.set(tip.x,tip.y);weapon.rotation=Math.atan2(tip.y-socket.y,tip.x-socket.x)-Math.PI/2;
       }
-      if(anchors.crown){const crown=this.image('mode.crown','new.object.crown',this.actors,foot.x+(anchors.crown.x-pivot.x)*scale,foot.y+(anchors.crown.y-pivot.y)*scale);crown.scale.set(scale*.7);crown.zIndex=foot.y+.2;}
+      if (anchors.crown) {
+        const point = transformSpriteSocket(anchors.crown, pivot, foot, { x: scale, y: scale });
+        const crown = this.image("mode.crown", "new.object.crown", this.actors, point.x, point.y);
+        crown.scale.set(scale * .7);
+        crown.zIndex = foot.y + .2;
+      }
     }
     for(const c of g.cover) {
       const p=this.project(c.x/256,c.y/256),sprite=this.image(`mode.cover.${c.id}`,`new.object.${c.hp===3?'pillar':c.hp?'pillar-cracked':'pillar-rubble'}`,this.actors,p.x,p.y);

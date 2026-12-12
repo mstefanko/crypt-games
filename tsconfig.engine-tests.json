@@ -3,6 +3,7 @@
   "include": [
     "packages/game-runtime/src/action-map.test.ts",
     "packages/game-runtime/src/browser-input.test.ts",
+    "packages/game-runtime/src/canvas/portable-presentation.test.ts",
     "packages/game-runtime/src/diagnostics.test.ts",
     "packages/game-runtime/src/gamepad.test.ts",
     "packages/game-runtime/src/pixi/atlas-loader.test.ts",
