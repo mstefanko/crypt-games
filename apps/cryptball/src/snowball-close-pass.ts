@@ -18,7 +18,7 @@ export class SnowballClosePass {
 
   sample(s: Observation, generation: number) {
     const player = s.players.find(p => p.id === s.controlledId);
-    if (s.phase !== "play" || !player || player.immunityTicks || player.staggerTicks ||
+    if (s.phase !== "play" || !player || player.traverse || player.immunityTicks || player.staggerTicks ||
         !(player.slideTicks || player.slideRecovery) ||
         !(s.snowball?.athletes[player.id]?.health ?? s.dodge?.athletes[player.id]?.lives)) {
       this.reset();

@@ -39,6 +39,7 @@ it("preserves lateral offset and leaves ambiguous, hidden and leading clicks alo
   expect(footprintAim(click, [{ ...body, eligible: false }])).toBe(click);
   const lead = { x: 53, y: 21 };
   expect(footprintAim(lead, [body])).toBe(lead);
+  expect(footprintAim(click, [{ ...body, y: 27, groundY: body.y }])).toEqual({ x: 44, y: 42 });
 });
 
 it("pairs one confirmed strike with the right splash even when two shots arrive together", () => {

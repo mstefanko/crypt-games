@@ -119,6 +119,54 @@ test('Snowball contestants pack with E and dive once while holding Space', async
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
 });
 
+test('Snowball shows the ladder approach and climbs across with a packed ball', async ({ page }) => {
+  // This seed starts the local athlete just behind the east side of the shed.
+  await page.clock.setFixedTime(new Date('2026-12-10T15:00:00.003Z'));
+  await page.goto('/games/cryptball/?sport=snowball');
+  await page.getByRole('button', { name: 'Single player', exact: true }).click();
+  await page.getByRole('button', { name: 'Begin', exact: true }).click();
+  await active(page);
+  const game = page.locator('#game');
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => Number(document.querySelector('#game')?.getAttribute('data-player-x')) <= 80 * 256);
+  await page.keyboard.up('a');
+  await page.keyboard.down('s');
+  await expect(page.locator('#slide-status')).toContainText(/climb/i);
+  await page.keyboard.press('Space');
+  await page.keyboard.up('s');
+  await expect(game).toHaveAttribute('data-controlled-action', 'climb');
+  await expect(game).toHaveAttribute('data-controlled-action', 'ready');
+  expect(Number(await game.getAttribute('data-player-y'))).toBeGreaterThan(-16 * 256);
+});
+
+test.describe('Snowball touch traversal', () => {
+  test.use({ hasTouch: true, viewport: { width: 844, height: 390 } });
+  test('a movement thumb and the contextual Dive button vault the mound', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'CDP multi-touch');
+    await page.clock.setFixedTime(new Date('2026-12-10T15:00:00.007Z'));
+    await page.goto('/games/cryptball/?sport=snowball');
+    await page.getByRole('button', { name: 'Single player', exact: true }).click();
+    await page.getByRole('button', { name: 'Begin', exact: true }).click();
+    await active(page);
+    const cdp = await page.context().newCDPSession(page);
+    const thumb = { id: 1, x: 140, y: 260 };
+    const up = { ...thumb, y: 190 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [thumb] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [up] });
+    const vault = page.getByRole('button', { name: /vault/i });
+    await expect(vault).toBeEnabled();
+    const box = (await vault.boundingBox())!;
+    const tap = { id: 2, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [up, tap] });
+    const game = page.locator('#game');
+    await expect(game).toHaveAttribute('data-controlled-action', 'vault');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(game).toHaveAttribute('data-controlled-action', 'ready');
+    await expect(game).toHaveAttribute('data-menu', 'play');
+    expect(Number(await game.getAttribute('data-player-y'))).toBeLessThan(21 * 256);
+  });
+});
+
 test('Snowball character selection wraps, keeps the assigned solo uniform, and saves the character', async ({ page }, info) => {
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();

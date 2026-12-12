@@ -9,7 +9,10 @@ import type { ViewportRect } from "./viewport";
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
 export const WINTER_SIDE_COLORS = [0x175875, 0x932f49] as const;
 export const WINTER_ATHLETE_SCALE = .82;
+export const WINTER_TRAVERSE_DARK = 0x164e54;
+export const WINTER_TRAVERSE_LIGHT = 0xaaf7d9;
 const SNOWFLAKE_COUNT = 72;
+const coverScaleY = (prop: YardProp) => prop.kind === "yard-birch" ? .63 : 1;
 
 type Foot = ReturnType<typeof project>;
 
@@ -69,8 +72,9 @@ export class WinterArena {
   private readonly prints: (Foot & { tick: number; angle: number; dive: boolean })[] = [];
   private readonly steps = new Map<string, Foot & {
     tick: number; plant: number; running: boolean; diving: boolean; facing: number;
+    crossing?: { ready: number; airborne: boolean };
   }>();
-  private readonly sprays: (Foot & { tick: number; facing: number; size: number })[] = [];
+  private readonly sprays: (Foot & { tick: number; facing: number; size: number; centered?: boolean })[] = [];
   private readonly spraySprites: Sprite[] = [];
   private readonly impacts: (Foot & { lift: number; tick: number; depth: number; kind: WinterContact })[] = [];
   private snowSplats: Sprite[] = [];
@@ -172,14 +176,21 @@ export class WinterArena {
         .fill({ color: 0x767394, alpha: .13 });
       yard.ellipse(base.x, shadowY, width / 2, radius * .9)
         .fill({ color: 0x585c80, alpha: .19 });
-      const sprite = this.add(actors, prop.kind, front.x, front.y);
+      const art = new Container();
+      art.position.set(front.x, front.y);
+      art.label = prop.id;
+      actors.addChild(art);
+      const sprite = this.add(art, prop.kind, 0, 0);
+      // Keep the trunk planted at its collision footprint and the crown below the ladder.
+      sprite.scale.y = coverScaleY(prop);
+      if (prop === mound || prop === crib) this.bindVaultLips(art, prop);
       if (prop === cabin) {
-        this.chimney = { x: front.x - sprite.pivot.x + 104, y: front.y - sprite.pivot.y + 5 };
+        this.chimney = { x: art.x - sprite.pivot.x + 104, y: art.y - sprite.pivot.y + 5 };
         for (let i = 0; i < 3; i++) this.steam.push(this.add(this.backdrop, "steam-1", 0, 0));
       }
-      sprite.label = prop.id;
-      sprite.zIndex = front.y;
-      this.coverSprites.push({ sprite, frame: this.yardFrame(prop.kind) });
+      art.zIndex = front.y;
+      const crossingShadow = prop === mound || prop === crib || prop.kind === "yard-shed" ? art.addChild(new Graphics()) : undefined;
+      this.coverSprites.push({ art, frame: this.yardFrame(prop.kind), prop, crossingShadow });
     }
     for (let i = 0; i < 16; i++) {
       const spray = this.add(actors, "spray-1", 0, 0);
@@ -220,23 +231,61 @@ export class WinterArena {
     this.positionFlakes();
   }
 
-  private coverSprites: { sprite: Sprite; frame: YardFrame }[] = [];
+  private coverSprites: { art: Container; frame: YardFrame; prop: YardProp; crossingShadow?: Graphics }[] = [];
 
-  private occludes({ sprite, frame }: (typeof this.coverSprites)[number], foot: Foot) {
-    if (foot.y >= sprite.zIndex) return false;
-    const x = foot.x - sprite.x + frame.pivot!.x;
-    const y = foot.y - sprite.y + frame.pivot!.y;
+  private occludes({ art, frame, prop }: (typeof this.coverSprites)[number], foot: Foot) {
+    if (foot.y >= art.zIndex) return false;
+    const x = foot.x - art.x + frame.pivot!.x;
+    const scale = coverScaleY(prop);
+    const y = (foot.y - art.y) / scale + frame.pivot!.y;
     return frame.occlusion.some(([left, top, width, height]) =>
-      x + 11 * WINTER_ATHLETE_SCALE > left && x - 11 * WINTER_ATHLETE_SCALE < left + width && y > top && y - 44 * WINTER_ATHLETE_SCALE < top + height);
+      x + 11 * WINTER_ATHLETE_SCALE > left && x - 11 * WINTER_ATHLETE_SCALE < left + width && y > top && y - 44 * WINTER_ATHLETE_SCALE / scale < top + height);
   }
 
-  isCovered(foot: Foot) {
-    return this.coverSprites.some(cover => this.occludes(cover, foot));
+  isCovered(foot: Foot, crossing?: string) {
+    return this.coverSprites.some(cover => cover.art.label !== crossing && this.occludes(cover, foot));
   }
 
-  fadeCover(local?: Foot) {
+  fadeCover(local?: Foot, crossing?: string) {
     for (const cover of this.coverSprites)
-      cover.sprite.alpha = local && this.occludes(cover, local) ? .31 : 1;
+      cover.art.alpha = local && cover.art.label !== crossing && this.occludes(cover, local) ? .31 : 1;
+  }
+
+  crossingDepth(foot: Foot, id: string) {
+    const cover = this.coverSprites.find(entry => entry.art.label === id);
+    return Math.max(foot.y, (cover?.art.zIndex ?? foot.y) + .03);
+  }
+
+  clearCrossingShadows() {
+    for (const cover of this.coverSprites) cover.crossingShadow?.clear();
+  }
+
+  crossingShadow(foot: Foot, id: string, groundY: number) {
+    const cover = this.coverSprites.find(entry => entry.art.label === id);
+    if (!cover?.crossingShadow || Math.abs(groundY - cover.prop.y) >= cover.prop.depth / 2) return;
+    const roof = id === "yard-shed" ? 15 : 10;
+    const edge = Math.min(1, (cover.prop.depth / 2 - Math.abs(groundY - cover.prop.y)) / 4);
+    cover.crossingShadow.ellipse(foot.x - cover.art.x, foot.y - cover.art.y - roof, 5, 1.7)
+      .fill({ color: 0x3a4b69, alpha: .28 * edge });
+  }
+
+  private bindVaultLips(art: Container, prop: YardProp) {
+    const cloth = art.addChild(new Graphics());
+    // The rear ties sit on the far snow cap; the front pair folds over
+    // the visible lip. Their world X coordinates mark the usable inset.
+    const mound = prop.kind === "yard-mound";
+    const front = coverFront(prop);
+    for (const side of [-1, 1]) {
+      for (const edge of [-1, 1]) {
+        const foot = project(prop.x + side * (prop.width / 2 - 7), prop.y + edge * prop.depth / 2);
+        const x = Math.round(foot.x) - front.x;
+        const y = Math.round(front.y - (mound ? edge < 0 ? 17 : 9 : edge < 0 ? 21 : 16)) - front.y;
+        cloth.poly([x - 3, y, x + 2, y - 1, x + 3, y + 4, x - 1, y + 5, x - 3, y + 3])
+          .fill(WINTER_TRAVERSE_DARK);
+        cloth.poly([x - 2, y, x + 1, y - 1, x + 2, y + 2, x - 1, y + 3]).fill(0x39ae93);
+        cloth.rect(x - 1, y, 2, 1).fill(WINTER_TRAVERSE_LIGHT);
+      }
+    }
   }
 
   private yardFrame(kind: YardProp["kind"]): YardFrame {
@@ -345,7 +394,7 @@ export class WinterArena {
 
   show(visible: boolean) {
     this.backdrop.visible = this.weather.visible = visible;
-    for (const { sprite } of this.coverSprites) sprite.visible = visible;
+    for (const { art } of this.coverSprites) art.visible = visible;
     if (!visible) {
       this.clearImpacts();
       this.suspendWeather();
@@ -368,7 +417,8 @@ export class WinterArena {
     for (const sprite of this.spraySprites) sprite.visible = false;
   }
 
-  step(id: string, foot: Foot, tick: number, stride: number, running: boolean, diving: boolean, visible: boolean) {
+  step(id: string, foot: Foot, tick: number, stride: number, running: boolean, diving: boolean, visible: boolean,
+    crossing?: { ready: number; airborne: boolean }) {
     if (!visible) {
       this.steps.delete(id);
       return;
@@ -378,8 +428,15 @@ export class WinterArena {
     const plant = Math.floor(stride * 2);
     const dx = foot.x - (previous?.x ?? foot.x), dy = foot.y - (previous?.y ?? foot.y);
     const facing = Math.abs(dx) > .1 ? Math.sign(dx) : previous?.facing ?? 1;
-    this.steps.set(id, { ...foot, plant, tick, running, diving, facing });
+    this.steps.set(id, { ...foot, plant, tick, running, diving, facing, crossing });
     if (!previous || tick < previous.tick || tick - previous.tick > 4) return;
+    if (crossing || previous.crossing) {
+      if (crossing && !crossing.airborne && previous.crossing?.airborne && crossing.ready === previous.crossing.ready) {
+        this.sprays.push({ ...foot, facing, tick, size: .72, centered: true });
+        if (this.sprays.length > this.spraySprites.length) this.sprays.shift();
+      }
+      return;
+    }
     const travel = Math.hypot(dx, dy);
     if (travel > (diving ? 9 : 3) * (tick - previous.tick)) return;
     const landing = previous.diving && !diving;
@@ -428,7 +485,8 @@ export class WinterArena {
       if (!spray) continue;
       const t = Math.max(0, tick - spray.tick) / 14;
       this.frame(sprite, `winter.spray-${1 + Math.floor(t * 4)}`);
-      sprite.position.set(spray.x - spray.facing * (7 + 4 * t) * spray.size, spray.y - 6 * spray.size);
+      const travel = spray.centered ? 0 : (7 + 4 * t) * spray.size;
+      sprite.position.set(spray.x - spray.facing * travel, spray.y - 6 * spray.size);
       sprite.scale.set(spray.size * spray.facing, spray.size);
       sprite.zIndex = spray.y + .02;
       sprite.alpha = 1 - t * .72;

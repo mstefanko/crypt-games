@@ -80,6 +80,9 @@ def main():
             pixels = resize(silhouette, size)
         save_prop(name, pixels)
 
+    shed = read_art(OUTPUT / "yard-shed-source.png")
+    save_prop("shed", resize(shed.crop(shed.getbbox()), (34, 32)))
+
     snowman = read_art(OUTPUT / "snowman-source.png")
     snowman = snowman.crop(snowman.getbbox()).resize((39, 49), Image.Resampling.LANCZOS)
     snowman.putalpha(snowman.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0))

@@ -257,7 +257,7 @@ describe("4v4 Snowball authority", () => {
   it("spends a snowball on cover without creating a shared pickup", () => {
     const session = fixture();
     const checkpoint = session.capture();
-    Object.assign(checkpoint.state.players[4], { x: 56 * F, y: -43 * F });
+    Object.assign(checkpoint.state.players[4], { x: 48 * F, y: -43 * F });
     session.restore(checkpoint);
     quickThrow(session, { "player-4": 128 });
     advance(session, 6);
@@ -551,7 +551,7 @@ describe("4v4 Snowball authority", () => {
     const session = fixture();
     const saved = session.capture();
     const id = "player-4", startY = -65 * F;
-    Object.assign(saved.state.players[4], { x: 70 * F, y: startY });
+    Object.assign(saved.state.players[4], { x: 108 * F, y: startY });
     session.restore(saved);
     session.stepParticipants({ [id]: { slide: true, moveY: 1, aim: 128 } });
     const player = () => session.observe().players[4];

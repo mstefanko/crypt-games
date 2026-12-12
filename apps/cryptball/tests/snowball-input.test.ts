@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createCryptballSession } from "../sim/session";
 import type { CommandFrame } from "../src/contract";
-import { SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
+import { SNOWBALL_FAKE_RESET_TICKS, SNOW_COVER } from "../sim/modes/snowball/spec";
 import { projectCourt, aimHeading } from "../src/projection";
-import { snowballInputState, snowballPointerHeading, SnowballInput } from "../src/snowball-input";
+import { snowballInputState, snowballPointerHeading, SnowballInput, snowballTraversalAction, snowballTraversalCue } from "../src/snowball-input";
 import { CourtTouchControls } from "../src/touch-controls";
 import { InputScheduler } from "../src/online/input-scheduler";
 
@@ -13,6 +13,62 @@ const makeCourt = (sportId: typeof sports[number]) => {
   for (let i = 0; !snowballInputState(session.observe()).live && i < 240; i++) session.step({});
   return session;
 };
+
+it.each(sports)("%s previews either face using the quantized movement and respects action state", sportId => {
+  const state = makeCourt(sportId).observe();
+  const { player } = snowballInputState(state);
+  for (const prop of SNOW_COVER.filter(prop => ["yard-mound", "yard-crib", "yard-shed"].includes(prop.id))) {
+    for (const direction of [1, -1]) {
+      player!.x = prop.x * 256;
+      player!.y = (prop.y - direction * (prop.depth / 2 + 11)) * 256;
+      const move = { moveX: 0, moveY: direction };
+      const cue = snowballTraversalCue(state, move)!;
+      expect(cue).toMatchObject({ id: prop.id, x: player!.x, startY: player!.y,
+        endY: (prop.y + direction * (prop.depth / 2 + 9)) * 256 });
+      expect(snowballTraversalAction(cue.id)).toBe(prop.id === "yard-shed" ? "climb" : "vault");
+      expect(snowballTraversalCue(state, {})).toBeNull();
+      expect(snowballTraversalCue(state, { ...move, moveX: .6 })).toBeNull();
+      expect(snowballTraversalCue(state, { moveY: -direction })).toBeNull();
+      expect(snowballTraversalCue(state, { moveY: direction * .16 })).toBeNull();
+      player!.slideReady = state.tick + 2;
+      expect(snowballTraversalCue(state, move)).toBeNull();
+      player!.slideReady = state.tick + 1;
+      expect(snowballTraversalCue(state, move)).toEqual(cue);
+      player!.slideRecovery = 1;
+      expect(snowballTraversalCue(state, move)).toBeNull();
+      player!.slideReady = player!.slideRecovery = 0;
+      player!.staggerTicks = 2;
+      expect(snowballTraversalCue(state, move)).toBeNull();
+      player!.staggerTicks = 1;
+      expect(snowballTraversalCue(state, move)).toEqual(cue);
+      player!.staggerTicks = 0;
+    }
+  }
+});
+
+it.each(["key", "pointer", "pad", "touch"] as const)("disarms a held %s gesture across a traversal", source => {
+  const input = new SnowballInput();
+  const state = makeCourt("snowball").observe();
+  const player = snowballInputState(state).player!;
+  player.x = -126 * 256;
+  player.y = 17 * 256;
+  input.setPrimary(source, true);
+  expect(input.command({}, state, state, true, false).strikePressed).toBe(true);
+  const dive = { moveY: 1, slide: true, pack: true, duckHeld: true };
+  expect(input.command(dive, state, state, true, false)).toMatchObject({
+    slide: true, duckHeld: false, pack: false, strikeHeld: false, strikeReleased: false,
+  });
+  player.traverse = { id: "yard-mound", startY: player.y };
+  player.slideRecovery = 1;
+  expect(input.command({ pack: true }, state, state, true, false).pack).toBe(false);
+  delete player.traverse;
+  player.slideRecovery = 0;
+  expect(input.command({}, state, state, true, false).strikeHeld).toBe(false);
+  input.setPrimary(source, false);
+  expect(input.command({}, state, state, true, false).strikeReleased).toBe(false);
+  input.setPrimary(source, true);
+  expect(input.command({}, state, state, true, false).strikePressed).toBe(true);
+});
 
 it("captures an immediate mouse tap, samples mouse-up, and keeps the cursor during a strafe", () => {
   const input = new SnowballInput();

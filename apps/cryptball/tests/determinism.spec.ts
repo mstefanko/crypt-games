@@ -4,6 +4,7 @@ import { test, expect } from "@playwright/test";
 import { runDeterminism, runReplayProfile } from "./determinism/run.ts";
 import { SPORT_IDS, sportHasSpecials } from "../sim/session";
 import {
+  runSnowballCrossings,
   runSportsDeterminism,
   runSportsReplayProfile,
 } from "./determinism/sports";
@@ -81,6 +82,12 @@ test("full match checkpoint hashes agree with Node at every tick", async ({
     contentType: "application/json",
   });
   expect(browserReplayP95Ms).toBeLessThan(16.67);
+});
+
+test("Snowball vaults and climbs agree through midair restores", async ({ page }) => {
+  await page.goto("/games/cryptball/tests/determinism/");
+  const actual = await page.evaluate(() => (window as any).runSnowballCrossings());
+  expect(actual).toEqual(runSnowballCrossings());
 });
 
 test("new sports preserve complete match and takeover hashes across runtimes", async ({

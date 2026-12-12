@@ -71,7 +71,7 @@ export class FrameInterpolation {
             oldOffset && sameGeneration(oldOffset, next)
               ? oldOffset
               : undefined;
-        if (!previous || !sameGeneration(previous, next)) continue;
+        if (!previous || next.traversing || !sameGeneration(previous, next)) continue;
         const x = previous.x - next.x + (offset?.x ?? 0) * decay,
           y = previous.y - next.y + (offset?.y ?? 0) * decay,
           z = previous.z - next.z + (offset?.z ?? 0) * decay;

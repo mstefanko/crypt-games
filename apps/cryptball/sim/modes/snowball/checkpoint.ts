@@ -1,5 +1,5 @@
 import { circleOverlapsRect } from "@onepage/game-simulation/circle-geometry";
-import { validSnowballDiveTiming } from "./movement";
+import { validSnowballDiveTiming, validSnowballTraversal } from "./movement";
 import { rankSnowball } from "./results";
 import type { State } from "../../contract";
 import { snowballChargeFromSpeed, snowballHeightAt, snowballSpeed } from "./flight";
@@ -49,16 +49,19 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       typeof a.primaryHeld !== "boolean" || typeof a.ducking !== "boolean" ||
       p.charging !== (a.phase === "charge") || (a.phase !== "throw" && a.origin !== undefined) ||
       p.dashTicks !== 0 || p.dashCooldown !== 0 ||
-      !validSnowballDiveTiming(p, s.tick) ||
+      !validSnowballTraversal(p) || !validSnowballDiveTiming(p, s.tick) ||
+      (p.traverse && a.charge !== 0) ||
       ((p.slideTicks || p.slideRecovery) &&
-        (s.phase !== "play" || p.staggerTicks || a.ducking || (a.phase !== "ready" && a.phase !== "empty"))) ||
+        (s.phase !== "play" || (!p.traverse && p.staggerTicks) ||
+          a.ducking || (a.phase !== "ready" && a.phase !== "empty"))) ||
       !integer(p.staggerTicks, 0, SNOWBALL_RECOVERY_TICKS) ||
       !integer(p.immunityTicks, 0, SNOWBALL_IMMUNITY_TICKS) ||
       (s.phase === "play" && a.health > 0 && p.immunityTicks !== Math.max(0, a.invulnerableUntil - s.tick)) ||
       p.action !== null || p.buffer !== null ||
       Math.abs(p.x) > SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS ||
       Math.abs(p.y) > SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS ||
-      SNOW_BLOCKERS.some(({ rect }) => circleOverlapsRect({ ...p, radius: SNOW_BODY_RADIUS - 1 }, rect))) fail();
+      (!p.traverse && SNOW_BLOCKERS.some(({ rect }) =>
+        circleOverlapsRect({ ...p, radius: SNOW_BODY_RADIUS - 1 }, rect)))) fail();
     origin(a.origin);
     const duration = a.phase === "gather" ? SNOWBALL_GATHER_TICKS : a.phase === "throw" ? SNOWBALL_THROW_TICKS : 0;
     if (a.actionEnd !== a.actionStart + duration || (duration > 0 && a.actionEnd <= s.tick)) fail();

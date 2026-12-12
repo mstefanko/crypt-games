@@ -63,6 +63,7 @@ export const SNOW_COVER = [
   { id: "yard-spruce", kind: "yard-spruce", x: -145, y: -24, width: 16, depth: 14, height: 96 },
   { id: "yard-birch", kind: "yard-birch", x: 83, y: 31, width: 11, depth: 13, height: 89 },
   { id: "yard-cabin", kind: "yard-cabin", x: -29, y: -44, width: 123, depth: 26, height: 94 },
+  { id: "yard-shed", kind: "yard-shed", x: 77.5, y: -33, width: 32, depth: 20, height: 16 },
 ] as const;
 
 export const SNOW_BLOCKERS = SNOW_COVER.map((cover) => ({

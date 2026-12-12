@@ -11,6 +11,7 @@ export type EntityPose = {
   speed: number;
   heading?: number;
   snowballAge?: number;
+  traversing?: boolean;
 };
 /** Generations contain only primitive lifecycle markers; compare without serializing. */
 export function sameGeneration(a: EntityPose, b: EntityPose): boolean {
@@ -55,6 +56,7 @@ export function extractPoses(s: Observation): PoseFrame {
       vz?: number;
       heading?: number;
       snowballAge?: number;
+      traverse?: Observation["players"][number]["traverse"];
     },
     generation: EntityPose["generation"],
     owner?: string | null,
@@ -69,14 +71,18 @@ export function extractPoses(s: Observation): PoseFrame {
       speed: Math.hypot(value.vx ?? 0, value.vy ?? 0, value.vz ?? 0) / 60,
       heading: value.heading,
       snowballAge: value.snowballAge,
+      ...(value.traverse && { traversing: true }),
     });
-  for (const p of s.players)
-    add(`player:${p.id}`, p, [
+  for (const p of s.players) {
+    const generation: EntityPose["generation"][number][] = [
       s.dodge?.athletes[p.id]?.lives === 0,
       (s.dodge?.athletes[p.id]?.downUntil ?? 0) > s.tick,
       s.guardian?.athletes[p.id]?.status,
       s.snowball?.athletes[p.id]?.eliminatedTick,
-    ]);
+    ];
+    if (p.traverse) generation.push(p.traverse.id, p.traverse.startY, p.slideHeading, p.slideReady, p.x);
+    add(`player:${p.id}`, p, generation);
+  }
   const ball = (
     id: string,
     b: Ball & { snowballAge?: number },

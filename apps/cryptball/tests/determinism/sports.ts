@@ -2,6 +2,7 @@ import { isSnowballSport } from "../../sim/sports-spec";
 import { TEAM_IDS } from "../../sim/team-identities";
 import { createCryptballSession, sportTeamSize } from "../../sim/session";
 import { pack } from "msgpackr";
+import { FIXED } from "../../sim/rules";
 
 const legacySports = ["cryptkick", "rift-volley", "cryptcheck"] as const;
 const sports = [...legacySports, "crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"] as const;
@@ -37,6 +38,41 @@ function command(tick: number, offset = 0) {
     switch: t % 307 === 0,
     special: t % 181 === 0,
   };
+}
+
+/** The random movement stream rarely reaches a ladder on a Dive edge. Cross
+ * all three props in both directions and restore on each side of the crest. */
+export function runSnowballCrossings() {
+  const rows = [];
+  for (const sportId of ["snowball", "snowball-teams"] as const) {
+    const roster = ["player-0", "player-1", "player-4", "player-5"];
+    const session = createCryptballSession({ sportId, mode: "practice", snowballActiveIds: roster });
+    session.setParticipants(session.observe().players.map(p => ({ id: p.id, playerId: p.id, team: p.team })));
+    const fixture = session.capture();
+    const positions = [[-126, 19], [145, -18], [77.5, -14], [205, 0]];
+    fixture.state.players.forEach((p, i) => {
+      p.x = positions[i][0] * FIXED;
+      p.y = positions[i][1] * FIXED;
+    });
+    session.restore(fixture);
+    const hashes = [];
+    for (let tick = 0; tick < 110; tick++) {
+      const direction = tick === 1 ? 1 : tick === 71 ? -1 : 0;
+      session.stepParticipants(Object.fromEntries(roster.map((id, i) => [
+        id, direction && i < 3 ? { moveY: i ? -direction : direction, slide: true } : {},
+      ])));
+      const events = session.drainEvents();
+      const checkpoint = session.capture();
+      if ([9, 16, 79, 86].includes(tick)) {
+        if (!checkpoint.state.players.slice(0, 3).every(p => p.traverse && p.slideTicks))
+          throw Error(`${sportId} missed a crossing at tick ${tick}`);
+        session.restore(checkpoint);
+      }
+      hashes.push(hash({ checkpoint, events }));
+    }
+    rows.push({ sportId, hashes });
+  }
+  return rows;
 }
 
 /** Exercise complete bot matches and mixed input/ownership transitions in every runtime. */

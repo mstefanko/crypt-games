@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { AtlasLoader, Container } from "@onepage/game-runtime/pixi";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
+import { advanceSnowballDive, moveSnowballTraversal, snowballTraversal, startSnowballTraversal } from "../sim/modes/snowball/movement";
 import { SNOW_COVER, SNOWBALL_DIVE_TICKS, SNOWBALL_DIVE_RECOVERY_TICKS, snowballSpawnMarks } from "../sim/modes/snowball/spec";
 import { SNOWBALL_COLORS, SNOWBALL_UNIFORMS } from "../sim/snowball-colors";
 import { athleteAnimation, athleteHeading } from "../src/animation";
@@ -12,12 +13,138 @@ import { resolveCourtAction } from "../src/court-intent";
 import { eligibleTouchTeammates } from "../src/control-events";
 import { modeStatus } from "../src/new-mode-presentation";
 import { applyPoses, extractPoses } from "../src/online/poses";
+import { confirmedCombatPresentation } from "../src/online/confirmed-combat";
+import { CoveredViewBuffer } from "../src/online/covered-view-buffer";
+import { FrameInterpolation } from "../src/online/frame-interpolation";
+import { snowballSplatMaterial } from "../src/snowball-audio-events";
 import { CourtTouchControls } from "../src/touch-controls";
 import { projectCourt, VIEW } from "../src/projection";
 import { WINTER_ATHLETE_SCALE, WinterArena, winterImpactDepth } from "../src/winter-arena";
 
 const atlas = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifest.json", import.meta.url), "utf8"));
 const observation = () => createCryptballSession({ sportId: "snowball" }).observe();
+
+it.each(["yard-mound", "yard-crib", "yard-shed"] as const)("%s keeps the crossing pose and boot lift through recoil in both directions", id => {
+  const prop = SNOW_COVER.find(cover => cover.id === id)!;
+  for (const direction of [1, -1]) {
+    const state = observation();
+    state.phase = "play";
+    const p = state.players[0];
+    p.x = prop.x * 256;
+    p.y = (prop.y - direction * (prop.depth / 2 + 19)) * 256;
+    const path = snowballTraversal(p, 0, direction)!;
+    startSnowballTraversal(p, ++state.tick, path);
+    const clips = new Set<string>();
+    let crest = 0;
+    let finalLift = 0;
+    while (p.slideTicks) {
+      moveSnowballTraversal(p);
+      advanceSnowballDive(p);
+      state.tick++;
+      const midCrossing = Math.abs(p.y / 256 - prop.y) < 2;
+      if (midCrossing) p.staggerTicks = 12;
+      const pose = athleteAnimation(p, state);
+      const reduced = athleteAnimation(p, state, undefined, true);
+      clips.add(pose.clip);
+      const lift = pose.lift ?? 0;
+      expect(reduced.lift).toBe(pose.lift);
+      if (midCrossing) crest = Math.max(crest, lift);
+      finalLift = lift;
+      expect(athleteHeading(p, state)).toBe(direction > 0 ? 64 : 192);
+    }
+    expect(clips).toEqual(new Set(["run", "gather", "duck", "hit-recoil"]));
+    expect(crest).toBeGreaterThan(prop.height);
+    expect(finalLift).toBe(0);
+    expect(p.y).toBe(path.endY);
+  }
+});
+
+it.each(["snowball", "snowball-teams"] as const)("%s preserves a crossing on a confirmed hit and places an out at the confirmed exit", sportId => {
+  const view = createCryptballSession({ sportId }).observe();
+  view.phase = "play";
+  if (view.dodge) view.dodge.subphase = "live";
+  const p = view.players[0];
+  p.x = 77.5 * 256;
+  p.y = -55 * 256;
+  const path = snowballTraversal(p, 0, 1)!;
+  startSnowballTraversal(p, ++view.tick, path);
+  moveSnowballTraversal(p);
+  advanceSnowballDive(p);
+  const hit = structuredClone(view);
+  hit.players[0].staggerTicks = 12;
+  hit.players[0].y -= 256;
+  if (hit.snowball) hit.snowball.athletes[p.id].health--;
+  else hit.dodge!.athletes[p.id].lives--;
+  expect(confirmedCombatPresentation(view, hit).players[0]).toMatchObject({
+    staggerTicks: 12, traverse: p.traverse, slideTicks: p.slideTicks, y: p.y,
+  });
+
+  if (hit.dodge) {
+    hit.dodge.subphase = "settling";
+    expect(confirmedCombatPresentation(view, hit).players[0]).toMatchObject({
+      traverse: p.traverse, slideTicks: p.slideTicks, y: p.y,
+    });
+  }
+  hit.players[0].y = path.endY;
+  delete hit.players[0].traverse;
+  if (hit.snowball) hit.snowball.athletes[p.id].health = 0;
+  else hit.dodge!.athletes[p.id].lives = 0;
+  const out = confirmedCombatPresentation(view, hit).players[0];
+  expect(out).toMatchObject({ slideTicks: 0, slideRecovery: 0, y: path.endY });
+  expect(out.traverse).toBeUndefined();
+});
+
+it("interpolates progress within a crossing and snaps to authority if the path changes", () => {
+  const interpolation = new FrameInterpolation();
+  const first = observation();
+  first.phase = "play";
+  const p = first.players[0];
+  p.x = 77.5 * 256;
+  p.y = -55 * 256;
+  startSnowballTraversal(p, ++first.tick, snowballTraversal(p, 0, 1)!);
+  moveSnowballTraversal(p);
+  advanceSnowballDive(p);
+  interpolation.capture(first);
+  const second = structuredClone(first);
+  second.tick++;
+  moveSnowballTraversal(second.players[0]);
+  advanceSnowballDive(second.players[0]);
+  expect(interpolation.draw(second, 32, .5).players[0].y)
+    .toBe(Math.round((p.y + second.players[0].y) / 2));
+  const corrected = structuredClone(second);
+  corrected.players[0].x += 256;
+  interpolation.correct(second, corrected, 32, "same controller");
+  expect(interpolation.draw(corrected, 32, 0).players[0].x).toBe(corrected.players[0].x);
+});
+
+it("keeps the delayed crossing pose until the confirmed elimination reaches the spectator", () => {
+  const buffer = new CoveredViewBuffer();
+  const first = observation();
+  first.phase = "play";
+  const p = first.players[0];
+  p.x = 77.5 * 256;
+  p.y = -55 * 256;
+  const path = snowballTraversal(p, 0, 1)!;
+  startSnowballTraversal(p, ++first.tick, path);
+  moveSnowballTraversal(p);
+  advanceSnowballDive(p);
+  buffer.ingest(first, 0, "match");
+
+  const last = structuredClone(first);
+  last.tick += 3;
+  last.snowball!.athletes[p.id].health = 0;
+  last.snowball!.athletes[p.id].eliminatedTick = last.tick;
+  Object.assign(last.players[0], { y: path.endY, slideTicks: 0, slideRecovery: 0 });
+  delete last.players[0].traverse;
+  buffer.ingest(last, 50, "match");
+  expect(buffer.draw(125)?.state.players[0]).toMatchObject({ y: p.y, traverse: p.traverse });
+  expect(buffer.draw(151)?.state.players[0].y).toBe(path.endY);
+  expect(buffer.draw(151)?.state.players[0].traverse).toBeUndefined();
+});
+
+it("treats the woodshed as a wooden impact surface", () => {
+  expect(snowballSplatMaterial({ type: "snowball-splat", tick: 2, coverId: "yard-shed" })).toBe("wood");
+});
 
 function snowfallFixture() {
   const loader = new AtlasLoader();

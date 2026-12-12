@@ -38,5 +38,9 @@ for (const sportId of ["snowball", "snowball-teams"] as const) {
     sample(-5);
     player.immunityTicks = 120;
     expect(sample(7)).toBeUndefined();
+    player.immunityTicks = 0;
+    player.traverse = { id: "yard-shed", startY: player.y };
+    expect(sample(-5)).toBeUndefined();
+    expect(sample(7)).toBeUndefined();
   });
 }

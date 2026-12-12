@@ -5,7 +5,7 @@ import type { CryptballEvent, Observation, SportId } from './contract';
 import { SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS, SNOWBALL_STANDING_HEIGHT } from '../sim/modes/snowball/spec';
 import { coverContact } from "../sim/modes/snowball/geometry";
 import { snowballLaunch } from "../sim/modes/snowball/flight";
-import { snowballInputState } from "./snowball-input";
+import { snowballInputState, snowballTraversalAction } from "./snowball-input";
 
 export const isNewMode = (sport: SportId) => sport === 'crypt-dodge' || sport === 'crypt-guardian' || isSnowballSport(sport);
 export function guardianPose(s: Observation): string {
@@ -95,7 +95,8 @@ export function snowballLocalStatus(state: Observation, recovering = false) {
 function snowballPossessionStatus(s: Observation, recovering: boolean, controls: SnowballControls, guide: SnowballGuide) {
   const action = snowballInputState(s);
   if (!action.live || !action.player) return "";
-  if (action.player.slideTicks) return "DIVING";
+  if (action.player.slideTicks)
+    return action.player.traverse ? `${snowballTraversalAction(action.player.traverse.id).toUpperCase()}ING` : "DIVING";
   if (action.interrupted || recovering || action.player.actionReady > s.tick) return "RECOVERING";
   if (action.packing) {
     const until = s.snowball?.athletes[s.controlledId].actionEnd ?? s.dodge!.athletes[s.controlledId].packUntil!;

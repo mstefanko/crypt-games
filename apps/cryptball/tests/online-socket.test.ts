@@ -10,10 +10,13 @@ import {
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { Client, type Room } from "@colyseus/sdk";
-import { SPORT_IDS } from "../sim/session";
+import { createCryptballSession, SPORT_IDS } from "../sim/session";
 import { MULTIPLAYER_OPENING_TICKS, type Lobby, type Snapshot } from "../protocol";
 import { DEFAULT_TEAM_IDS } from "../sim/team-identities";
 import { snowballSeatColor } from "../sim/snowball-colors";
+import { snowballTraversal } from "../sim/modes/snowball/movement";
+import { FIXED as F } from "../sim/rules";
+import type { CommandFrame } from "../sim/contract";
 let BUILD: string,
   PROTOCOL: number,
   decodeSnapshot: (typeof import("../protocol"))["decodeSnapshot"];
@@ -420,6 +423,79 @@ describe("real Colyseus sockets", () => {
       expect(state.dodge).toMatchObject({ humanOnly: true });
     }
   }, 10000);
+
+  it.each([["snowball", 2], ["snowball-teams", 4]] as const)(
+    "round-trips a mid-vault %s checkpoint over delayed sockets",
+    async (sportId, seats) => {
+      const { createOrderedProxy } = await import("../../cryptball-server/tests/ordered-proxy");
+      const proxy = await createOrderedProxy(Number(new URL(endpoint).port), 30, 30);
+      const peers: ReturnType<typeof track>[] = [];
+      try {
+        const options = { build: BUILD, protocol: PROTOCOL, sportId };
+        const first = track(await new Client(proxy.endpoint).create("cryptball", { ...options, private: true }));
+        peers.push(first);
+        for (let i = 1; i < seats; i++) {
+          peers.push(track(await new Client(proxy.endpoint).joinById(first.room.roomId, options)));
+        }
+        for (const peer of peers) peer.room.send("ready");
+        await until(() => first.lobby?.seats.length === seats && first.lobby.seats.every(seat => seat.ready));
+        first.room.send("start");
+        await until(() => peers.every(peer => peer.snapshot?.checkpoint.state.phase === "play"));
+        const actor = first.snapshot!.checkpoint.state.players
+          .filter(p => p.x < -180 * F).sort((a, b) => b.y - a.y)[0].id;
+        const peer = peers.find(p => p.snapshot!.checkpoint.state.controllers.some(c =>
+          c.id === p.room.sessionId && c.playerId === actor))!;
+        const remote = peers.find(p => p !== peer)!;
+        const player = (snapshot = peer.snapshot!) => snapshot.checkpoint.state.players.find(p => p.id === actor)!;
+        let seq = 0;
+        const send = (snapshot: Snapshot, tick: number, command: CommandFrame) => {
+          const controller = snapshot.checkpoint.state.controllers.find(c => c.id === peer.room.sessionId)!;
+          peer.room.send("input", {
+            epoch: snapshot.epoch, generation: snapshot.generation, seq: ++seq,
+            revision: controller.revision, tick, command,
+          });
+        };
+        async function walk(command: CommandFrame, ticks: number) {
+          while (ticks > 0) {
+            const duration = Math.min(12, ticks);
+            const snapshot = peer.snapshot!;
+            const start = snapshot.tick + 9;
+            send(snapshot, start, command);
+            send(snapshot, start + duration, {});
+            await until(() => peer.snapshot!.terminalSeq >= seq);
+            ticks -= duration;
+          }
+        }
+        const runPerTick = 1.6 * F;
+        await walk({ moveY: 1 }, Math.ceil((75 * F - player().y) / runPerTick));
+        await walk({ moveX: 1 }, Math.round((-126 * F - player().x) / runPerTick));
+        await walk({ moveY: -1 }, 5);
+        const crossing = snowballTraversal(player(), 0, -1)!;
+        expect(crossing?.id).toBe("yard-mound");
+        const before = peer.snapshot!;
+        send(before, before.tick + 9, { moveY: -1, slide: true });
+        for (const receiver of [peer, remote]) {
+          await until(() => !!receiver.snapshot && player(receiver.snapshot).slideTicks > 0 &&
+            player(receiver.snapshot).traverse?.id === "yard-mound");
+          const snapshot = receiver.snapshot!;
+          const loaded = createCryptballSession({ sportId });
+          loaded.restore(snapshot.checkpoint);
+          expect(loaded.observe().players.find(p => p.id === actor)).toMatchObject({
+            traverse: { id: "yard-mound", startY: crossing.startY },
+            x: player(before).x,
+            y: player(snapshot).y,
+          });
+          expect(snapshot.remote[peer.room.sessionId]?.slide).toBeUndefined();
+        }
+        await until(() => !player().traverse);
+        expect(peer.snapshot!.feedback.rejections).toBe(0);
+      } finally {
+        await Promise.allSettled(peers.map(peer => peer.room.leave()));
+        await proxy.close();
+      }
+    },
+    18000,
+  );
 
   it.each([["cryptball", 4], ["snowball", 8], ["snowball-teams", 8]] as const)("fills the %s private room with %i real players and reconnects without changing ownership", async (sportId, capacity) => {
     const options = { build: BUILD, protocol: PROTOCOL };

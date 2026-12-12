@@ -11,7 +11,7 @@ import { snowballChargeFromSpeed, snowballLaunch } from "../sim/modes/snowball/f
 import { snowballSplatMaterial } from "./snowball-audio-events";
 
 type Point = { x: number; y: number };
-export type SnowballBody = Point & { height: number; eligible: boolean };
+export type SnowballBody = Point & { height: number; eligible: boolean; groundY?: number };
 
 export const SNOWBALL_FAKE_MAX_AGE = SNOWBALL_FAKE_RESET_TICKS * TICK_MS;
 
@@ -119,7 +119,7 @@ export function footprintAim(point: Point, bodies: readonly SnowballBody[]) {
     if (candidate || !body.eligible) return point;
     candidate = body;
   }
-  return candidate ? { x: point.x, y: candidate.y } : point;
+  return candidate ? { x: point.x, y: candidate.groundY ?? candidate.y } : point;
 }
 
 export type WinterContact = "powder" | "wood" | "deflection" | "hit" | "out";

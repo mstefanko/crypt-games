@@ -6,7 +6,7 @@ import {
   SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, snowballDodgePhase,
 } from "./spec";
 import { snowballAttack, snowballThreat } from "./flight";
-import { canSnowballDive, SNOWBALL_DIVE_DISTANCE } from "./movement";
+import { canSnowballDive, SNOWBALL_DIVE_DISTANCE, snowballTraversalShortcut } from "./movement";
 
 export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point) {
   const away = normalized(prop.x * F - target.x, prop.y * F - target.y);
@@ -108,7 +108,7 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
     // enough to the destination, while still reaching any intervening corner.
     if (waypoint === goal && length(goal.x - p.x, goal.y - p.y) <= RULES.runSpeed / RULES.hz)
       return {};
-    return { waypoint };
+    return snowballTraversalShortcut(p, goal, s.tick) ?? { waypoint };
   }
   if (a.phase === "empty") {
     if (distance > 32 * F || !open || s.tick > a.actionStart + 60)
@@ -120,5 +120,5 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   // cannot keep both players retreating to the same refuges.
   if (s.tick >= p.actionReady && open && distance < (duel ? 85 + rank * 4 : 132 + rank * 7) * F)
     return { aim, duckHeld, strikePressed: true, strikeHeld: true };
-  return { waypoint: routeSnowball(p, { x: target.x, y: target.y }) };
+  return snowballTraversalShortcut(p, target, s.tick) ?? { waypoint: routeSnowball(p, target) };
 }

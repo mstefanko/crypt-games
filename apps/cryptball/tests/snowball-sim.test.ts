@@ -195,7 +195,7 @@ describe("Snowball free-for-all", () => {
     const { tick, snow, a, s } = fixture();
     const command = (frame: CommandFrame) => tick({ [a.id]: frame });
     const athlete = snow.athletes[a.id];
-    Object.assign(a, { x: 70 * F, y: -65 * F, heading: 0 });
+    Object.assign(a, { x: 108 * F, y: -65 * F, heading: 0 });
     command({ strikePressed: true, strikeHeld: true });
     expect(athlete.phase).toBe("charge");
     command({ slide: true, duckHeld: true, pack: true, strikeReleased: true, moveY: 1, aim: 0 });
@@ -210,7 +210,7 @@ describe("Snowball free-for-all", () => {
       expect(a.vy).toBeLessThan(lastSpeed);
       lastSpeed = a.vy;
     }
-    expect(a.x).toBe(70 * F);
+    expect(a.x).toBe(108 * F);
     const travel = (a.y + 65 * F) / F;
     expect(travel).toBeCloseTo(43, 1);
     for (let i = 0; i < SNOWBALL_DIVE_RECOVERY_TICKS; i++) {
@@ -219,7 +219,7 @@ describe("Snowball free-for-all", () => {
       expect(a.vx).toBeLessThan(RULES.runSpeed);
       expect(athlete).toMatchObject({ phase: "ready", ducking: false });
     }
-    const recovery = (a.x - 70 * F) / F;
+    const recovery = (a.x - 108 * F) / F;
     expect(travel + recovery).toBeLessThan(RULES.runSpeed * (SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS) / (F * RULES.hz));
     command({ duckHeld: true });
     expect(snowballDodgePhase(a)).toBeNull();
@@ -398,7 +398,7 @@ describe("Snowball free-for-all", () => {
 
   it.each([
     { obstacle: "cabin", x: -109, y: -44, limit: -97.5 },
-    { obstacle: "firewood crib", x: 100, y: -37, limit: 115.5 },
+    { obstacle: "firewood crib", x: 106, y: -37, limit: 115.5 },
     { obstacle: "yard edge", x: 220, y: 65, limit: SNOW_HALF_LENGTH - SNOW_BODY_RADIUS / F },
   ])("keeps a human dodge inside the $obstacle boundary for its full travel", ({ x, y, limit }) => {
     const { a, tick } = fixture();
@@ -742,7 +742,7 @@ describe("Snowball free-for-all", () => {
     for (let i = 0; i < 16; i++) tick({ [a.id]: { moveY: 1 } });
     expect(a.y).toBeLessThanOrEqual(back - SNOW_BODY_RADIUS);
     expect(a.y).toBeGreaterThan(back - SNOW_BODY_RADIUS - F);
-    for (let i = 0; i < Math.ceil(cabin.width / 2 + 20); i++) tick({ [a.id]: { moveX: 1 } });
+    for (let i = 0; i < 100 && a.x < 47 * F; i++) tick({ [a.id]: { moveX: 1 } });
     expect(a.x).toBeGreaterThan((cabin.x + cabin.width / 2) * F + SNOW_BODY_RADIUS);
     for (let i = 0; i < 25; i++) tick({ [a.id]: { moveY: 1 } });
     expect(a.y).toBeGreaterThan((cabin.y + cabin.depth / 2) * F);
@@ -800,9 +800,9 @@ describe("Snowball free-for-all", () => {
       snow.clock -= 200;
       snow.tieOrder = [a.id, b.id];
       snow.athletes[a.id].sequence = 1;
-      Object.assign(a, { x: 64 * F, y: -68 * F });
-      Object.assign(b, { x: 92 * F, y: -68 * F });
-      fire(s, a.id, 65, -68, height);
+      Object.assign(a, { x: 80 * F, y: -68 * F });
+      Object.assign(b, { x: 108 * F, y: -68 * F });
+      fire(s, a.id, 81, -68, height);
       snow.shots[0].vx = 1493;
       snow.shots[0].spawnTick -= 8;
       snow.shots[0].expiresTick -= 8;

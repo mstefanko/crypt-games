@@ -280,6 +280,7 @@ for skin_index, skin in enumerate((*legacy_skins, *wardrobe_skins)):
 # Measure cover across the packed bases, logs, trunks and cabin foundation.
 # The sled and the trees' boughs and snow skirts extend beyond these bounds.
 yard_contacts = {
+    "shed": (17, 2, 32),
     "mound": (30, 0, 60),
     "snowman": (18, 9, 27),
     "crib": (22, 1, 43),
@@ -290,6 +291,7 @@ yard_contacts = {
 # Tight screen rectangles around the opaque parts that can hide an athlete.
 # Branch tips and isolated snow fringes are outside the occluders.
 yard_occlusion = {
+    "shed": [(5, 2, 24, 7), (3, 9, 28, 22)],
     "cabin": [(95, 3, 20, 25), (51, 21, 33, 16), (19, 37, 94, 19), (5, 56, 118, 58)],
     "spruce": [(32, 12, 10, 20), (24, 32, 24, 19), (16, 51, 41, 20),
                (8, 71, 55, 24), (30, 95, 13, 9)],
@@ -313,7 +315,9 @@ for name, (pivot_x, left, right) in yard_contacts.items():
         if pixels.histogram()[255] < width * height * minimum:
             raise ValueError(f"{name}: occlusion rectangle at ({x}, {y}) misses the sprite")
     key = f"winter.yard-{name}"
-    assets.append((key, im, (pivot_x, im.height), 1 / 12))
+    # Keep existing frames in place by adding the small shed to the final shelf.
+    target = effect_assets if name == "shed" else assets
+    target.append((key, im, (pivot_x, im.height), 1 / 12))
     anchors[key] = {"coverLeft": {"x": left, "y": im.height}, "coverRight": {"x": right, "y": im.height}}
     if name == "cabin":
         anchors[key]["door"] = {"x": 64, "y": im.height}

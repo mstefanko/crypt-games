@@ -20,7 +20,7 @@ function drawnPose(state: Observation) {
       faceoffLead: [...state.hockey.faceoffLead],
       dropSide: state.hockey.dropSide,
     },
-    players: state.players.map(({ id, x, y }) => ({ id, x, y })),
+    players: state.players.map(({ id, x, y, traverse }) => ({ id, x, y, traversing: !!traverse })),
     ball: { x: state.ball.x, y: state.ball.y, z: state.ball.z },
   };
 }
@@ -80,7 +80,7 @@ export class PresentationCorrections {
     };
     for (const player of next.players) {
       const old = previous.players.find((p) => p.id === player.id);
-      if (old) add(player.id, old, player);
+      if (old && !old.traversing && !player.traverse) add(player.id, old, player);
     }
     add("$ball", previous.ball, next.ball);
   }

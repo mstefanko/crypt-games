@@ -1,7 +1,22 @@
-import type { Observation } from "../contract";
+import type { Observation, Player } from "../contract";
 
 type DodgeMode = NonNullable<Observation["dodge"]>["ball"];
 type DodgeBallPose = NonNullable<Observation["dodge"]>["balls"][number]["physical"];
+
+function confirmSnowballMotion(player: Player, known: Player, stagger: number, alive: boolean, live: boolean,
+  useKnownBody = false) {
+  if (player.traverse && (!alive || !live)) {
+    const stopped = { ...player, x: known.x, y: known.y, vx: 0, vy: 0, slideTicks: 0, slideRecovery: 0 };
+    delete stopped.traverse;
+    return stopped;
+  }
+  // A predicted elimination may already have moved the body to the exit.
+  if (useKnownBody && known.traverse && live && alive) {
+    const { x, y, vx, vy, heading, slideHeading, slideReady, slideTicks, slideRecovery, traverse } = known;
+    return { ...player, x, y, vx, vy, heading, slideHeading, slideReady, slideTicks, slideRecovery, traverse };
+  }
+  return !player.traverse && (stagger || !alive) ? { ...player, slideTicks: 0, slideRecovery: 0 } : player;
+}
 
 function sameSnowballLaunch(a: DodgeBallPose, b: DodgeBallPose) {
   return a.z === b.z && a.vx === b.vx && a.vy === b.vy;
@@ -63,8 +78,8 @@ export function confirmedCombatPresentation(
         if (!confirmed || !athlete) return player;
         const staggerTicks = Math.max(0, confirmed.staggerTicks - Math.max(0, predicted.tick - authority.tick));
         return {
-          ...player,
-          ...(staggerTicks || !athlete.health ? { slideTicks: 0, slideRecovery: 0 } : {}),
+          ...confirmSnowballMotion(player, confirmed, staggerTicks, !!athlete.health,
+            scheduledOpening || authority.phase === "play", !local.athletes[player.id]?.health),
           staggerTicks,
           immunityTicks: Math.max(0, athlete.invulnerableUntil - predicted.tick),
         };
@@ -161,10 +176,13 @@ export function confirmedCombatPresentation(
         const elapsed = Math.max(0, predicted.tick - authority.tick);
         const stagger = winter ? Math.max(0, known.staggerTicks - elapsed) : known.staggerTicks;
         const immunity = winter ? Math.max(0, known.immunityTicks - elapsed) : known.immunityTicks;
+        // Existing crossings continue while the last in-flight shots settle.
+        const live = scheduledOpening || authority.phase === "play" &&
+          (a.subphase === "live" || a.subphase === "sudden-death" || a.subphase === "settling");
+        const crossedThroughHit = winter && player.traverse && confirmed.lives && live;
         return {
-          ...player,
-          ...(winter && (stagger || !confirmed.lives) && { slideTicks: 0, slideRecovery: 0 }),
-          ...(outChanged || predictedDown !== confirmedDown
+          ...(winter ? confirmSnowballMotion(player, known, stagger, !!confirmed.lives, live, outChanged) : player),
+          ...(outChanged || predictedDown !== confirmedDown && !crossedThroughHit
             ? { x: known.x, y: known.y }
             : {}),
           immunityTicks: immunity,

@@ -14,8 +14,8 @@ import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster 
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v31 adds the Snowball fake input and requires an explicit release to throw.
-export const PROTOCOL = 31;
+// v32 synchronizes Snowball crossings, including mid-route restores.
+export const PROTOCOL = 32;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {

@@ -2,7 +2,7 @@ import { isSnowballSport } from "../sim/sports-spec";
 import { SNOWBALL_UNIFORMS, snowballSeatColor, type SnowballColor } from "../sim/snowball-colors";
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
 import { SNOWBALL_CHARGE_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_HEALTH } from "../sim/modes/snowball/spec";
-import { headingVector, RULES } from "../sim/rules";
+import { FIXED, headingVector, RULES } from "../sim/rules";
 import {
   AtlasLoader,
   ClipPlayer,
@@ -36,7 +36,9 @@ import { guardianPassTarget } from "../sim/modes/crypt-guardian/ball";
 import { passReceiver, type DodgeBall } from "../sim/modes/crypt-dodge";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { TEAMS, TEAM_IDS, DEFAULT_TEAM_IDS } from "../sim/team-identities";
-import { WinterArena, WINTER_ATHLETE_SCALE, WINTER_SIDE_COLORS } from "./winter-arena";
+import { WinterArena, WINTER_ATHLETE_SCALE, WINTER_SIDE_COLORS, WINTER_TRAVERSE_DARK, WINTER_TRAVERSE_LIGHT } from "./winter-arena";
+import { snowballTraversal } from "../sim/modes/snowball/movement";
+import type { SnowballTraversalCue } from "./snowball-input";
 import { footprintAim, WinterFakes, WinterReleases, WinterSnaps, winterContacts, type SnowballBody } from "./snowball-visuals";
 import {
   makeYouBadge, makeYouBrackets, paintSnapHand, paintSnapRibbon, paintWinterCharge,
@@ -64,6 +66,7 @@ export class CryptballPresenter {
   private usedSnapGraphics = 0;
   private readonly winterBodies: SnowballBody[] = [];
   private readonly uncoveredWinterFeet: (ViewportPoint | undefined)[] = [];
+  private readonly winterCrossings = new Map<string, SnowballTraversalCue>();
   private winterRound = "";
 
   snowballAimPoint(point: { x: number; y: number }) {
@@ -73,6 +76,7 @@ export class CryptballPresenter {
   private clearWinter() {
     this.winter?.clearImpacts();
     this.winterBodies.length = 0;
+    this.winterCrossings.clear();
     this.winterReleases.clear();
     this.winterSnaps.clear();
     this.duckTransitions.clear();
@@ -677,6 +681,7 @@ export class CryptballPresenter {
     weatherActive = false,
     openingPlayerMarker = false,
     showSnowballLocal = false,
+    traversalCue: SnowballTraversalCue | null = null,
   ) {
     const winter = isSnowballSport(s.sportId);
     if (winter && !this.winter) return;
@@ -846,23 +851,47 @@ export class CryptballPresenter {
     this.winterBodies.length = 0;
     const winterFeet = winter
       ? s.players.map(p => this.project(p.x / 256, p.y / 256)) : [];
+    const crossingPoses = winter ? s.players.map(p =>
+      p.traverse ? athleteAnimation(p, s, this.contacts.get(p.id), reducedMotion) : undefined) : [];
     const localWinterId = winter ? winterLocalId(s, showSnowballLocal) : undefined;
     const localWinterIndex = localWinterId ? s.players.findIndex(p => p.id === localWinterId) : -1;
     if (this.stage.canvas.dataset.snowballLocal !== (localWinterId ?? ""))
       this.stage.canvas.dataset.snowballLocal = localWinterId ?? "";
     const uncoveredFeet = this.uncoveredWinterFeet;
     uncoveredFeet.length = winterFeet.length;
-    for (const [i, foot] of winterFeet.entries())
-      uncoveredFeet[i] = !this.winter!.isCovered(foot) ? foot : undefined;
+    if (winter) this.winter!.clearCrossingShadows();
+    for (const [i, foot] of winterFeet.entries()) {
+      const p = s.players[i];
+      const lift = crossingPoses[i]?.lift ?? 0;
+      uncoveredFeet[i] = !this.winter!.isCovered(foot, lift > 2 ? p.traverse?.id : undefined)
+        ? lift ? { x: foot.x, y: foot.y - lift } : foot : undefined;
+      if (!p.traverse || !p.slideTicks || s.phase !== "play") {
+        this.winterCrossings.delete(p.id);
+        continue;
+      }
+      let crossing = this.winterCrossings.get(p.id);
+      if (!crossing || crossing.x !== p.x || crossing.startY !== p.traverse.startY || crossing.id !== p.traverse.id) {
+        const path = snowballTraversal({ x: p.x, y: p.traverse.startY }, 0, p.slideHeading === 64 ? 1 : -1);
+        crossing = path ? { ...path, x: p.x } : undefined;
+        if (crossing) this.winterCrossings.set(p.id, crossing);
+      }
+      if (crossing) {
+        const landing = this.project(crossing.x / FIXED, crossing.endY / FIXED);
+        // As the boots reach the marker, let the pose and shadow take over.
+        if (Math.abs(foot.y - lift - landing.y) > 10) this.paintCrossingCue(crossing, false);
+      }
+    }
+    if (localWinterId && traversalCue) this.paintCrossingCue(traversalCue, true);
     this.youBadge.visible = this.youBrackets.visible = false;
     if (localWinterIndex >= 0) {
-      const foot = winterFeet[localWinterIndex];
+      const foot = uncoveredFeet[localWinterIndex] ?? winterFeet[localWinterIndex];
       this.youBrackets.position.set(Math.round(foot.x), Math.round(foot.y));
       this.youBrackets.visible = true;
       const scale = youBadgeScale(this.scale);
       const bounds = this.youBadgeBounds;
       const previousSide = bounds.side ?? 0;
-      if (placeYouBadge(bounds, foot, uncoveredFeet, this.safeView, this.exclusions, scale)) {
+      const landingY = traversalCue ? this.project(traversalCue.x / FIXED, traversalCue.endY / FIXED).y : undefined;
+      if (placeYouBadge(bounds, foot, uncoveredFeet, this.safeView, this.exclusions, scale, landingY)) {
         if (bounds.side !== previousSide) makeYouBadge(this.youBadge, bounds.side);
         this.youBadge.position.set(bounds.x, bounds.y);
         this.youBadge.scale.set(scale);
@@ -882,8 +911,9 @@ export class CryptballPresenter {
       const foot = winterFeet[i] ?? this.project(p.x / 256, p.y / 256),
         team = uniform.assetPrefix,
         contact = this.contacts.get(p.id),
-        anim = specialPose(p, s, athleteAnimation(p, s, contact)),
+        anim = crossingPoses[i] ?? specialPose(p, s, athleteAnimation(p, s, contact, reducedMotion)),
         facing = isNewMode(s.sportId) && ["throw-release", "throw-follow", "pass-release", "low-release", "low-follow", "charged-release", "charged-follow"].includes(anim.clip) && typeof contact?.heading === "number" ? contact.heading : athleteHeading(p, s);
+      const lift = anim.lift ?? 0;
       const shadow = this.image(
         `shadow.${p.id}`,
         "shadow",
@@ -892,10 +922,11 @@ export class CryptballPresenter {
         foot.y,
       );
       shadow.visible = true;
-      shadow.scale.set(
-        1 + (reducedMotion ? 0 : Math.sin(p.distance / 3000) * 0.05),
-        1,
-      );
+      const airborne = !!p.traverse && lift > 2;
+      shadow.alpha = airborne ? 1 - lift / 36 : 1;
+      shadow.scale.set(airborne ? 1 - lift / 70 : 1 + (reducedMotion ? 0 : Math.sin(p.distance / 3000) * 0.05),
+        airborne ? .85 : 1);
+      if (airborne && winter) this.winter!.crossingShadow(foot, p.traverse!.id, p.y / FIXED);
       const badge = this.image(
         `badge.${p.id}`,
         "badge.ivory",
@@ -906,7 +937,9 @@ export class CryptballPresenter {
       badge.tint = colors[p.team];
       badge.alpha = 0.75;
       badge.visible = !winter;
-      if (winter && (winterAthlete?.health || s.dodge?.athletes[p.id]?.lives)) {
+      // On a crest the roof shadow and raised health pips mark the runner.
+      // A ground ring here would stick out below the prop on the wrong bank.
+      if (winter && !airborne && (winterAthlete?.health || s.dodge?.athletes[p.id]?.lives)) {
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: 0xf5faff, width: 4 });
         this.marks.ellipse(foot.x, foot.y, 13, 6).stroke({ color: accent, width: 2 });
         if (p.immunityTicks > 0)
@@ -919,7 +952,7 @@ export class CryptballPresenter {
         this.actors.addChild(cp.sprite);
       }
       const scale = winter ? WINTER_ATHLETE_SCALE : 1;
-      const ducking = anim.clip === "duck";
+      const ducking = anim.clip === "duck" && !p.traverse;
       let clip = anim.clip, phase = ducking ? 1 : anim.phase;
       let instance = anim.instance;
       const visible = this.view.x <= foot.x && foot.x <= this.view.x + this.view.width &&
@@ -929,7 +962,8 @@ export class CryptballPresenter {
         activeFakes.push(p.id);
         ({ clip, phase, instance } = snowballFakePose(fake.age, fake.tick, reducedMotion));
       }
-      if (winter && !fake && !reducedMotion) {
+      if (winter && p.traverse) this.duckTransitions.delete(p.id);
+      else if (winter && !fake && !reducedMotion) {
         let transition = this.duckTransitions.get(p.id);
         if (transition?.ducking !== ducking) {
           transition = { ducking, tick: transition ? presentationTick : presentationTick - 5 };
@@ -947,17 +981,21 @@ export class CryptballPresenter {
       cp.sample(this.getClip(athleteClipId(s.sportId, team, p.archetype, clip, heading, this.avatarSkins.get(p.id) ?? (winter ? SNOWBALL_SKINS[Number(p.id.slice(7)) % SNOWBALL_SKINS.length] : undefined))), phase, instance);
       cp.sprite.scale.set(scale);
       cp.sprite.visible = true;
-      cp.sprite.position.set(Math.round(foot.x), Math.round(foot.y - (anim.lift ?? 0)));
+      cp.sprite.position.set(Math.round(foot.x), Math.round(foot.y - lift));
       if (winter) {
         const alive = !!(winterAthlete?.health || s.dodge?.athletes[p.id]?.lives);
         const clear = alive && uncoveredFeet[i] !== undefined;
         if (clear && clip === "charged-release" && !reducedMotion && visible)
           this.snapHands.set(p.id, cp);
-        this.winterBodies.push({ ...foot, height: Math.min(cp.sampledPivot.y * scale, 44 * scale),
-          eligible: clear && p.id !== s.controlledId && !p.slideTicks && !p.slideRecovery });
+        this.winterBodies.push({
+          x: foot.x, y: airborne ? cp.sprite.y : foot.y, ...(airborne && { groundY: foot.y }),
+          height: Math.min(cp.sampledPivot.y * scale, 44 * scale),
+          eligible: clear && p.id !== s.controlledId && (!!p.traverse || !p.slideTicks && !p.slideRecovery),
+        });
         this.winter!.step(p.id, foot, s.tick, p.distance / SNOWBALL_RUN_CYCLE_DISTANCE,
-          anim.clip === "run" || anim.clip === "carry-run", !!p.slideTicks,
-          clear && !reducedMotion && s.phase === "play");
+          !p.traverse && (anim.clip === "run" || anim.clip === "carry-run"), !p.traverse && !!p.slideTicks,
+          (clear || alive && !!p.traverse) && !reducedMotion && s.phase === "play",
+          p.traverse && { ready: p.slideReady, airborne: !!p.slideTicks });
       }
       const cheer = this.cheers.get(p.id);
       if (cheer !== undefined) {
@@ -986,7 +1024,7 @@ export class CryptballPresenter {
           this.labelIsClear(x, candidate, half) &&
           (!this.youBadge.visible || x + half < badgeBounds.x || x - half > badgeBounds.x + badgeBounds.width ||
             candidate + 7 < badgeBounds.y || candidate - 7 > badgeBounds.y + badgeBounds.height) &&
-          (!winter || !winterFeet.some((other, j) => j !== i && Math.abs(x - other.x) < half + 14 &&
+          (!winter || !uncoveredFeet.some((other, j) => other && j !== i && Math.abs(x - other.x) < half + 14 &&
               candidate + 5 > other.y - 43 && candidate - 5 < other.y + 7)) &&
           !placedNames.some(name => Math.abs(x - name.x) < half + name.width / 2 + 2 && Math.abs(candidate - name.y) < 12)
         );
@@ -999,7 +1037,7 @@ export class CryptballPresenter {
           placedNames.push({ x, y: label.y, width: label.width });
         }
       }
-      cp.sprite.zIndex = foot.y + i * 0.001;
+      cp.sprite.zIndex = (airborne && winter ? this.winter!.crossingDepth(foot, p.traverse!.id) : foot.y) + i * .001;
       cp.sprite.tint =
         p.immunityTicks > 0 && (reducedMotion || s.tick % 8 < 3) ? 0xd0edff : 0xffffff;
       cp.sprite.alpha = winterAthlete?.health === 0 || s.dodge?.athletes[p.id]?.lives === 0 || s.guardian?.athletes[p.id]?.status !== undefined && s.guardian.athletes[p.id].status !== "active" ? .3 : 1;
@@ -1064,7 +1102,7 @@ export class CryptballPresenter {
       }
       if (localWinter || !winter && p.id === s.controlledId) {
         if (!winter) this.paintControlRing(foot.x, foot.y, presentationTick, reducedMotion);
-        if (winter && s.phase === "play" && !p.slideTicks && !p.slideRecovery && !p.staggerTicks &&
+        if (winter && s.phase === "play" && (!traversalCue || p.chargeTicks) && !p.slideTicks && !p.slideRecovery && !p.staggerTicks &&
             (winterAthlete ? ["ready", "charge", "throw"].includes(winterAthlete.phase)
               : s.dodge?.balls.some(b => !b.retired && b.mode.holderId === p.id))) {
           const vector = headingVector(athleteHeading(p, s));
@@ -1089,7 +1127,7 @@ export class CryptballPresenter {
           this.sprites.get("control.arrow")!.visible = true;
         }
         const cooldown = winter ? p.slideReady - s.tick : p.dashCooldown;
-        if (cooldown > 0) {
+        if (cooldown > 0 && !airborne) {
           if (winter) this.marks.circle(foot.x, foot.y, 10).stroke({ width: 2, color: 0x234560 });
           this.marks.moveTo(foot.x, foot.y - 10)
             .arc(
@@ -1117,7 +1155,7 @@ export class CryptballPresenter {
           this.polish
             .rect(
               foot.x + Math.cos(angle) * 6,
-              foot.y - 38 + Math.sin(angle) * 2,
+              foot.y - lift - 38 + Math.sin(angle) * 2,
               2,
               2,
             )
@@ -1176,9 +1214,11 @@ export class CryptballPresenter {
       [...this.sprites.entries()].filter(([key, sprite]) => key.startsWith("charge.glow.") && key.endsWith(".0") && sprite.visible).length,
     );
     const speed = Math.hypot(s.ball.vx, s.ball.vy) / 256;
+    if (winter) {
+      const overCover = (crossingPoses[localWinterIndex]?.lift ?? 0) > 2;
+      this.winter?.fadeCover(winterFeet[localWinterIndex], overCover ? s.players[localWinterIndex].traverse?.id : undefined);
+    }
     if (s.sportId === "snowball-teams") {
-      const local = s.players.find(p => p.id === localWinterId);
-      this.winter?.fadeCover(local && this.project(local.x / 256, local.y / 256));
       this.paintNewMode(s, reducedMotion);
       this.paintTeamSnowballs(s, presentationTick, reducedMotion, localWinterId);
     } else if (s.snowball) this.paintSnowball(s, presentationTick, reducedMotion, localWinterId);
@@ -1316,23 +1356,47 @@ export class CryptballPresenter {
     }
   }
 
+  private paintCrossingCue(path: SnowballTraversalCue, approaching: boolean) {
+    const start = this.project(path.x / FIXED, path.startY / FIXED);
+    const end = this.project(path.x / FIXED, path.endY / FIXED);
+    const direction = Math.sign(end.y - start.y);
+    if (this.labelIsClear(end.x, end.y, 10)) {
+      const alpha = approaching ? 1 : .68;
+      this.polish.ellipse(end.x, end.y, 8, 4).fill({ color: WINTER_TRAVERSE_DARK, alpha: .24 })
+        .stroke({ color: WINTER_TRAVERSE_DARK, width: 3, alpha });
+      this.polish.ellipse(end.x, end.y, 8, 4).stroke({ color: WINTER_TRAVERSE_LIGHT, width: 1.25, alpha });
+      this.polish.circle(end.x, end.y, 1.15).fill({ color: WINTER_TRAVERSE_LIGHT, alpha });
+    }
+    if (!approaching) return;
+    // Flank the landing point so the arrows never run up the athlete's face.
+    for (const side of [-1, 1]) {
+      const x = end.x + 13 * side, y = end.y + 2 * direction;
+      if (!this.labelIsClear(x, y, 5)) continue;
+      for (const width of [3.5, 1.25])
+        this.polish.moveTo(x - 2.5, y - 2 * direction).lineTo(x, y + direction)
+          .lineTo(x + 2.5, y - 2 * direction).stroke({
+            color: width > 2 ? WINTER_TRAVERSE_DARK : WINTER_TRAVERSE_LIGHT, width, join: "round", cap: "round",
+          });
+    }
+  }
+
   private paintSnowball(s: Observation, tick: number, reduced: boolean, localId?: string) {
     const match = s.snowball!;
     const active = s.players.filter(p => match.athletes[p.id]?.health);
     const local = active.find(p => p.id === localId);
-    this.winter?.fadeCover(local && this.project(local.x / 256, local.y / 256));
     const positions: { id: string; x: number; y: number; holder: string | null }[] = [];
     for (const p of active) {
       const athlete = match.athletes[p.id];
       const point = this.project(p.x / 256, p.y / 256);
-      if (p.id !== s.controlledId && this.winter?.isCovered(point)) {
+      const pipY = p.traverse ? this.clips.get(p.id)?.sprite.y ?? point.y : point.y;
+      if (p.id !== s.controlledId && this.winter?.isCovered(point, pipY < point.y - 2 ? p.traverse?.id : undefined)) {
         this.polish.ellipse(point.x, point.y, 8, 3)
           .stroke({ color: 0x252d46, width: 3, alpha: .8 });
         this.polish.ellipse(point.x, point.y, 8, 3)
           .stroke({ color: 0xeef5ff, width: 1, alpha: .9 });
       }
       for (let i = 0; i < SNOWBALL_HEALTH; i++)
-        this.polish.circle(point.x + (i - 1) * 6, point.y + 6, 2.2)
+        this.polish.circle(point.x + (i - 1) * 6, pipY + 6, 2.2)
           .fill(i < athlete.health ? 0x175875 : 0xd5e3ed).stroke({ color: 0xf6fbff, width: 1 });
       if (athlete.phase === "gather") {
         const progress = Math.min(1, Math.max(0, (s.tick - athlete.actionStart) / Math.max(1, athlete.actionEnd - athlete.actionStart)));
@@ -1559,7 +1623,8 @@ export class CryptballPresenter {
       for(let n=0;n<total;n++) {
         const x = foot.x + (n - (total - 1) / 2) * 7;
         if (s.sportId === "snowball-teams") {
-          this.polish.circle(x, foot.y + 6, 2.2).fill(count > n ? WINTER_SIDE_COLORS[p.team] : 0xd5e3ed)
+          const pipY = p.traverse ? this.clips.get(p.id)?.sprite.y ?? foot.y : foot.y;
+          this.polish.circle(x, pipY + 6, 2.2).fill(count > n ? WINTER_SIDE_COLORS[p.team] : 0xd5e3ed)
             .stroke({ color: 0xf6fbff, width: 1 });
         } else diamond(x, foot.y - 49, count > n, color);
       }

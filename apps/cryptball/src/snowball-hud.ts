@@ -64,7 +64,7 @@ export function youBadgeScale(viewScale: number) {
  * from the side instead of covering the teammate immediately behind us. */
 export function placeYouBadge(
   out: YouBadge, foot: ViewportPoint, visibleFeet: readonly (ViewportPoint | undefined)[],
-  safe: ViewportRect, exclusions: readonly ViewportRect[], scale: number,
+  safe: ViewportRect, exclusions: readonly ViewportRect[], scale: number, landingY?: number,
 ) {
   const right = safe.x + safe.width, bottom = safe.y + safe.height;
   if (foot.x < safe.x || foot.x > right || foot.y < safe.y || foot.y > bottom) return false;
@@ -86,8 +86,9 @@ export function placeYouBadge(
   };
   const x = Math.max(Math.ceil(safe.x), Math.min(Math.floor(right - width), Math.round(foot.x - width / 2)));
   if (Math.abs(x + width / 2 - foot.x) <= 9) {
+    const bottomEdge = Math.min(foot.y - 39, (landingY ?? foot.y) - 9);
     for (const lift of BADGE_LIFTS)
-      if (fits(x, Math.round(foot.y - 39 - BADGE_HEIGHT * scale - lift), 0)) return true;
+      if (fits(x, Math.round(bottomEdge - BADGE_HEIGHT * scale - lift), 0)) return true;
   }
   const y = Math.round(foot.y - 24 - 8 * scale);
   const gap = 18 + 6 * scale;

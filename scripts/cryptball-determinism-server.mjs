@@ -10,7 +10,7 @@ const result = await build({
 });
 const javascript =
   result.outputFiles[0].text +
-  "\nwindow.runDeterminism = runDeterminism; window.runReplayProfile = runReplayProfile; window.runSportsDeterminism = runSportsDeterminism; window.runSportsReplayProfile = runSportsReplayProfile;";
+  "\nObject.assign(window, { runDeterminism, runReplayProfile, runSnowballCrossings, runSportsDeterminism, runSportsReplayProfile });";
 createServer((request, response) => {
   if (request.url === "/run.js") {
     response.setHeader("content-type", "text/javascript");

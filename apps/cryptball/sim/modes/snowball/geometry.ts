@@ -122,6 +122,20 @@ export function snowballCanStand(p: Point) {
     coverTime(p, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS) === Infinity;
 }
 
+export function snowballTraversalClear(start: Point, end: Point, crossed: Blocker["id"]) {
+  const minY = Math.min(start.y, end.y), maxY = Math.max(start.y, end.y);
+  if (Math.abs(start.x) > SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS ||
+    Math.max(Math.abs(minY), Math.abs(maxY)) > SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS) return false;
+  // A constant-x sweep is the interval between its banks padded by the
+  // circular body's reach at each neighboring blocker.
+  return SNOW_BLOCKERS.every(({ id, rect }) => {
+    if (id === crossed) return true;
+    const dx = Math.max(rect.x - start.x, start.x - rect.x - rect.width, 0);
+    const dy = Math.max(rect.y - maxY, minY - rect.y - rect.height, 0);
+    return dx * dx + dy * dy > SNOW_BODY_RADIUS ** 2;
+  });
+}
+
 const corners = SNOW_BLOCKERS.flatMap(({ rect }) => {
   const margin = SNOW_BODY_RADIUS + 5 * F;
   return [rect.x - margin, rect.x + rect.width + margin].flatMap((x) =>

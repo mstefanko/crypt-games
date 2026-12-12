@@ -35,6 +35,7 @@ export function snowballSplatMaterial(event: CryptballEvent) {
   switch (event.coverId) {
     case "yard-cabin":
     case "yard-crib":
+    case "yard-shed":
     case "yard-birch":
     case "yard-spruce":
       return "wood";

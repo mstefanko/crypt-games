@@ -72,3 +72,11 @@ it("moves above a nearby torso and defers to the grounded locator if the HUD cov
   expect(placeYouBadge(bounds, feet[0], feet, safe, [{ x: 0, y: 50, width: 300, height: 90 }], 1)).toBe(false);
   expect(placeYouBadge(bounds, { x: -3, y: 150 }, [], safe, [], 1)).toBe(false);
 });
+
+it("leaves space for a vault destination directly above the local athlete", () => {
+  const safe = { x: 0, y: 0, width: 300, height: 240 };
+  const foot = { x: 100, y: 160 };
+  const bounds = { x: 0, y: 0, width: 0, height: 0 };
+  expect(placeYouBadge(bounds, foot, [foot], safe, [], 1, 104)).toBe(true);
+  expect(bounds.y + bounds.height).toBeLessThan(98);
+});

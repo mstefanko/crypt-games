@@ -21,3 +21,5 @@ The eight dive sheets use the corresponding Snowball athletes as their OpenAI Im
 The eight motion sheets use the corresponding Snowball athletes as OpenAI ImageGen references. In E, SE, S, NE and N facings, the rows show four jogging poses, a standing throwing coil and a crouched sidearm release. The importer interleaves the jogs with the two earlier strides, reflects the remaining facings, recolors the coat material and records ground pivots and hand anchors. Run and carry-run share the same six frames and use the same distance phase.
 
 The transparent powder-fx.png sheet was generated for Crypt Games with OpenAI ImageGen. The four rows are burst, directional spray, wood and snow chips, and steam. The importer removes faint alpha fringe and packs four centered frames per effect, with a common scale and logical size for each row.
+
+The low woodshed and its turquoise-wrapped ladder were generated for Snowball with OpenAI ImageGen. extract-snowball-yard.py trims yard-shed-source.png and samples the transparent sprite at 34×32. import-snowball.py places the shed on the final atlas shelf with its own ground anchors and occlusion rectangles.

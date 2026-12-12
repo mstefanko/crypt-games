@@ -1,13 +1,15 @@
 import { isSnowballSport, usesDodgeRules } from "../sim/sports-spec";
 import type { Player, Observation, CryptballEvent, SportId } from "./contract";
 import { TUNING } from "../sim/spec";
-import { RULES } from "../sim/rules";
+import { FIXED, RULES } from "../sim/rules";
 import { projectCourt } from "./projection";
 import { HOCKEY } from "../sim/modes/cryptcheck/spec";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { teamPackProgress } from "./new-mode-presentation";
 import { snowballChargeFromSpeed } from "../sim/modes/snowball/flight";
+import { snowballTraversalTicks } from "../sim/modes/snowball/movement";
 import {
+  SNOW_BODY_RADIUS, SNOW_COVER,
   SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_DIVE_RECOVERY_TICKS,
   SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_RECOVERY_TICKS,
   snowballDodgePhase,
@@ -49,10 +51,11 @@ export function athleteAnimation(
   p: Player,
   s: Observation,
   contact?: CryptballEvent,
+  reducedMotion = false,
 ): { clip: string; phase: number; instance: string; lift?: number } {
   switch (s.sportId) {
     case "snowball-teams":
-    case "snowball": return snowballAnimation(p, s, contact);
+    case "snowball": return snowballAnimation(p, s, contact, reducedMotion);
     case "crypt-dodge": return dodgeAnimation(p, s, contact);
     case "crypt-guardian": return dodgeAnimation(p, s, contact);
     case "cryptcheck": return hockeyAnimation(p, s, contact);
@@ -293,7 +296,7 @@ function snowballReleasePose(contact: CryptballEvent, age: number, teams: boolea
       (age - releaseTicks) / followTicks, contact.tick);
 }
 
-function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
+function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | undefined, reducedMotion: boolean) {
   const a = s.snowball?.athletes[p.id];
   const d = s.dodge?.athletes[p.id];
   if (!a && !d) return winterPose("idle");
@@ -307,6 +310,8 @@ function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) 
       ? winterPose("knockdown-fall", age / 6, out?.tick ?? s.tick - age)
       : winterPose("knockdown");
   }
+  // Show the hit recoil on landing. During travel the crossing owns the pose.
+  if (p.traverse && (p.slideTicks || !p.staggerTicks)) return snowballCrossingPose(p, reducedMotion);
   if (p.staggerTicks > 0) {
     const age = Math.max(0, SNOWBALL_RECOVERY_TICKS - p.staggerTicks);
     return winterPose("hit-recoil", age / SNOWBALL_RECOVERY_TICKS, s.tick - age);
@@ -343,6 +348,37 @@ function snowballAnimation(p: Player, s: Observation, contact?: CryptballEvent) 
   const moving = p.dashTicks || Math.hypot(p.vx, p.vy) > 256;
   return winterPose(moving ? held ? "carry-run" : "run" : held ? "carry" : "idle",
     moving ? (p.distance % SNOWBALL_RUN_CYCLE_DISTANCE) / SNOWBALL_RUN_CYCLE_DISTANCE : 0);
+}
+
+const rise = (progress: number) => {
+  const t = Math.min(1, Math.max(0, progress));
+  return t * t * (3 - 2 * t);
+};
+
+function snowballCrossingPose(p: Player, reducedMotion: boolean) {
+  const { id, startY } = p.traverse!;
+  const prop = SNOW_COVER.find(cover => cover.id === id)!;
+  const climb = id === "yard-shed";
+  const instance = `snowball:${id}:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`;
+  if (!p.slideTicks)
+    return { clip: "duck", phase: Math.max(0, (p.slideRecovery - 3) / 7), instance, lift: 0 };
+
+  const direction = startY < prop.y * FIXED ? 1 : -1;
+  const entry = prop.y - direction * prop.depth / 2;
+  const approach = (entry - p.y / FIXED) * direction;
+  const elapsed = snowballTraversalTicks(id) - p.slideTicks;
+  const body = SNOW_BODY_RADIUS / FIXED;
+  const ascent = rise((body + 4 - approach) / (climb ? body + 7 : body + 4));
+  const descent = rise((prop.depth + approach + body + 2) / (body + 4));
+  const plant = rise(elapsed / (climb ? 5 : 4));
+  const lift = (prop.height + (climb ? 4 : 7)) * plant * ascent * descent;
+  // Run in, reach for the lip, tuck over the vault or alternate feet up
+  // the ladder, then extend a boot and settle into a bent-knee landing.
+  const [clip, phase]: [string, number] = approach > body + 3 ? ["run", reducedMotion ? 0 : elapsed * .18 % 1]
+    : approach > 2 ? ["gather", .3]
+    : approach > -prop.depth + 3 ? climb ? ["run", reducedMotion ? .35 : .15 + elapsed * .15 % .8] : ["duck", 1]
+    : descent > .18 ? ["run", .59] : ["duck", .78];
+  return { clip, phase, instance, lift };
 }
 
 export const SNOWBALL_DIVE_LAND_TICK = 13;

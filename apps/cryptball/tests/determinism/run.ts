@@ -1,5 +1,5 @@
 import { createCryptballSession } from "../../sim/session.ts";
-export { runSportsDeterminism, runSportsReplayProfile } from "./sports";
+export { runSnowballCrossings, runSportsDeterminism, runSportsReplayProfile } from "./sports";
 
 function scriptedCommand(tick: number, offset: number) {
   const t = tick + offset;

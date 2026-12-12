@@ -21,3 +21,5 @@ The Snow Pilot redraw uses the Lantern Keeper as its proportion reference. The o
 The dive sprites were generated for Crypt Games with OpenAI ImageGen using the corresponding Snowball athletes as references. scripts/game-assets/import-snowball.py extracts the takeoff, extension, belly landing and kneeling poses in five facings, reflects the remaining three directions and applies the winter palettes.
 
 The jogging, coil, crouched release, and powder sprites were generated for Crypt Games with OpenAI ImageGen. The athlete sheets use the corresponding Snowball characters as references. The importer combines the jogging frames with the earlier strides, mirrors the remaining directions and recolors the winter coats. The powder sheet provides four frames each of burst, spray, chips and steam.
+
+The low woodshed and its turquoise-wrapped ladder were generated for Snowball with OpenAI ImageGen. extract-snowball-yard.py trims yard-shed-source.png and samples the transparent sprite at 34×32. import-snowball.py places the shed on the final atlas shelf with its own ground anchors and occlusion rectangles.

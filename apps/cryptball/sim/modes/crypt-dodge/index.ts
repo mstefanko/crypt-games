@@ -38,7 +38,8 @@ import {
   snowballHeightAt, snowballLaunch, snowballPointAt, snowballSpeed, snowballStepCover, snowballThreat, teamSnowballFlight,
 } from "../snowball/flight";
 import {
-  advanceSnowballDive, canSnowballDive, snowballDiveSpeed, startSnowballDive, validSnowballDiveTiming,
+  advanceSnowballDive, canSnowballDive, moveSnowballTraversal, snowballDiveSpeed, snowballTraversal, snowballTraversalShortcut,
+  startSnowballDive, startSnowballTraversal, stopSnowballTraversal, validSnowballDiveTiming, validSnowballTraversal,
   SNOWBALL_CROUCH_SCALE, SNOWBALL_DIVE_DISTANCE, SNOWBALL_DIVE_RECOVERY_SCALE,
 } from "../snowball/movement";
 import { clampSnowTeamPoint, snowTeamBallLine, snowTeamSpawn } from "./snowball";
@@ -220,23 +221,27 @@ export function clampDodgePlayer(p: Player, length = 160) {
 }
 function socket(s: State, p: Player) {
   const snow = snowTeams(s);
-  const diving = p.slideTicks || p.slideRecovery;
-  const v = headingVector(p.slideTicks || (snow && diving) ? p.slideHeading : p.heading);
+  const diving = !p.traverse && (p.slideTicks || p.slideRecovery);
+  const v = headingVector(diving && (p.slideTicks || snow) ? p.slideHeading : p.heading);
   const reach = (diving ? (snow ? 3 : 14) : 11) * F;
   s.ball.x = p.x + Math.round((v.x * reach) / 65536);
   s.ball.y = p.y + Math.round((v.y * reach) / 65536);
-  s.ball.z = (p.slideTicks || p.slideRecovery ? 4 : 12) * F;
+  s.ball.z = (diving ? 4 : 12) * F;
   if (snow) {
-    s.ball.z = p.slideTicks || p.slideRecovery ? 4 * F
+    s.ball.z = diving ? 4 * F
       : s.dodge!.athletes[p.id].ducking ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
     const target = clampBall(s, s.ball.x, s.ball.y);
     // Keep enough clearance to put the ball down at the hand without embedding it in cover.
-    const contact = snowTeamBallLine(p, target, 0);
-    const t = contact ? Math.max(0, contact.time - 256) / 65536 : 1;
-    s.ball.x = p.x + Math.trunc((target.x - p.x) * t);
-    s.ball.y = p.y + Math.trunc((target.y - p.y) * t);
+    Object.assign(s.ball, snowTeamSocketPoint(p, target, p.traverse ? s.ball.z : 0));
   }
   s.ball.vx = s.ball.vy = s.ball.vz = s.ball.rx = s.ball.ry = s.ball.rz = 0;
+}
+function snowTeamSocketPoint(p: Player, target: { x: number; y: number }, height: number) {
+  const contact = snowTeamBallLine(p, target, height);
+  const fraction = contact ? Math.max(0, contact.time - 256) / 65536 : 1;
+  target.x = p.x + Math.trunc((target.x - p.x) * fraction);
+  target.y = p.y + Math.trunc((target.y - p.y) * fraction);
+  return target;
 }
 function hold(s: State, p: Player, caught = false) {
   const d = s.dodge!,
@@ -411,11 +416,11 @@ export function advanceDodge(s: State) {
 function finishRound(s: State, winner: Team | "draw") {
   if (s.dodge!.subphase === "round-end" || s.phase === "results") return;
   const d = s.dodge!;
+  const snow = snowTeams(s);
   d.roundWinner = winner;
   d.subphase = "round-end";
-  if (snowTeams(s)) {
+  if (snow) {
     d.balls = d.balls.filter((b) => b.mode.state === "held" && d.athletes[b.mode.holderId!].lives);
-    primary(s);
   } else for (const b of d.balls) b.mode.fireReturn = false;
   for (const p of s.players) {
     p.charging = false;
@@ -423,15 +428,25 @@ function finishRound(s: State, winner: Team | "draw") {
     p.vx = p.vy = 0;
     const a = d.athletes[p.id];
     a.pendingThrow = null;
-    if (snowTeams(s)) {
+    if (snow) {
       a.packUntil = 0;
       a.ducking = false;
+      if (p.traverse) {
+        stopSnowballTraversal(p);
+        const held = d.balls.find(b => b.mode.holderId === p.id);
+        if (held) {
+          bind(s, held);
+          socket(s, p);
+        }
+      }
       p.slideTicks = p.slideRecovery = 0;
     }
     a.fireReturnUntil = 0;
     a.downUntil = 0;
     a.downHeading = 0;
   }
+  // Rebinding a crosser’s held ball must not change the round-end event’s primary ball.
+  if (snow) primary(s);
   if (winner === "draw") d.drawnRounds++;
   else s.score[winner]++;
   ballEvent(s, "dodge-round-end", undefined, { winner, round: d.round });
@@ -629,8 +644,10 @@ function input(s: State, p: Player, c: CommandFrame) {
   }
   const x = c.moveX ?? 0, y = c.moveY ?? 0;
   const moving = snow ? x * x + y * y > SNOWBALL_DEAD_ZONE ** 2 : !!(x || y);
-  if (c.aim !== undefined) p.heading = ((Math.round(c.aim) % 256) + 256) % 256;
-  else if (moving) p.heading = aimHeading(x, y);
+  if (!p.traverse) {
+    if (c.aim !== undefined) p.heading = ((Math.round(c.aim) % 256) + 256) % 256;
+    else if (moving) p.heading = aimHeading(x, y);
+  }
   const held =
     d.ball.state === "held" && d.ball.holderId === p.id;
   if (c.cancel) {
@@ -646,8 +663,14 @@ function input(s: State, p: Player, c: CommandFrame) {
       !p.slideTicks && !p.slideRecovery && s.tick >= p.slideReady && !p.staggerTicks)
   ) {
     p.motionOrigin = c.origin ? { ...c.origin } : undefined;
-    if (snow) startSnowballDive(p, s.tick, moving ? aimHeading(x, y) : p.heading);
-    else {
+    if (snow) {
+      const crossing = d.subphase === "live" || d.subphase === "sudden-death"
+        ? snowballTraversal(p, x, y) : null;
+      if (crossing) {
+        startSnowballTraversal(p, s.tick, crossing);
+        delete p.chargeOrigin;
+      } else startSnowballDive(p, s.tick, moving ? aimHeading(x, y) : p.heading);
+    } else {
       p.slideTicks = DODGE.diveTicks;
       p.slideReady = s.tick + DODGE.diveReuse;
       p.slideHeading = p.heading;
@@ -664,7 +687,7 @@ function input(s: State, p: Player, c: CommandFrame) {
       s.ball.vx = s.ball.vy = 0;
       a.collectAfter = s.tick + DODGE.diveTicks + DODGE.diveRecovery;
     }
-    ballEvent(s, "slide", p, { origin: c.origin });
+    if (!p.traverse) ballEvent(s, "slide", p, { origin: c.origin });
   }
   if (
     !snow && c.dash &&
@@ -736,6 +759,7 @@ function input(s: State, p: Player, c: CommandFrame) {
       }
     }
   }
+  if (p.traverse) return false;
   if (!snow) releasePendingThrow(s, p);
   const n = moving ? normalized(x, y) : { x: 0, y: 0 };
   const actionScale = snow && a.ducking ? SNOWBALL_CROUCH_SCALE
@@ -780,12 +804,18 @@ function boundMovement(s: State, p: Player, x: number, y: number) {
   const target = clampSnowTeamPoint(p);
   Object.assign(p, movePastCover({ x, y }, { x: target.x - x, y: target.y - y }));
 }
-function movement(s: State): Path[] {
+function movement(s: State, sub: number): Path[] {
   const paths: Path[] = [];
+  const snow = snowTeams(s);
   for (const p of s.players) {
     if (!living(s, p)) continue;
     const x = p.x,
       y = p.y;
+    if (p.traverse) {
+      moveSnowballTraversal(p, sub + 1, 4);
+      paths.push({ player: p, x, y, dx: 0, dy: p.y - y });
+      continue;
+    }
     p.rx += p.vx;
     p.ry += p.vy;
     const dx = Math.trunc(p.rx / 240),
@@ -803,7 +833,7 @@ function movement(s: State): Path[] {
     for (let j = i + 1; j < paths.length; j++) {
       const p = paths[i].player,
         q = paths[j].player;
-      if (!snowTeams(s) && p.team !== q.team) continue;
+      if (!snow && p.team !== q.team) continue;
       const dx = q.x - p.x, dy = q.y - p.y, r = 14 * F;
       // Positions and radius are fixed-point integers. Only overlapping
       // pairs need a normalized separation vector.
@@ -813,27 +843,42 @@ function movement(s: State): Path[] {
         ny = n ? dy / n : 1;
       const immobile = (player: Player) => {
         const a = s.dodge!.athletes[player.id];
-        return s.tick < a.downUntil || (snowTeams(s) && !!player.staggerTicks);
+        return s.tick < a.downUntil || (snow && (!!player.traverse || !!player.staggerTicks));
       };
       const pDown = immobile(p), qDown = immobile(q);
-      const px = p.x, py = p.y, qx = q.x, qy = q.y;
+      if (pDown && qDown) continue;
       const push = pDown || qDown ? r - n : (r - n) / 2;
-      if (!pDown) {
-        p.x -= Math.round(nx * push);
-        p.y -= Math.round(ny * push);
-      }
-      if (!qDown) {
-        q.x += Math.round(nx * push);
-        q.y += Math.round(ny * push);
-      }
-      boundMovement(s, p, px, py);
-      boundMovement(s, q, qx, qy);
+      const pushX = Math.round(nx * push), pushY = Math.round(ny * push);
+      if (!pDown) pushPlayer(s, p, q, -pushX, -pushY, r);
+      if (!qDown) pushPlayer(s, q, p, pushX, pushY, r);
     }
   for (const path of paths) {
     path.dx = path.player.x - path.x;
     path.dy = path.player.y - path.y;
   }
   return paths;
+}
+function pushPlayer(s: State, p: Player, other: Player, dx: number, dy: number, radius: number) {
+  const { x, y } = p;
+  p.x += dx;
+  p.y += dy;
+  const wantedX = p.x, wantedY = p.y;
+  boundMovement(s, p, x, y);
+  if (!other.traverse || (p.x === wantedX && p.y === wantedY) ||
+    (p.x - other.x) ** 2 + (p.y - other.y) ** 2 >= radius ** 2) return;
+  // If a crosser pins a runner against the bank, try the free direction
+  // along the face. Keep the correction within an ordinary body push.
+  const side = Math.sign(x - other.x) || 1;
+  for (const sign of [side, -side]) {
+    const targetX = other.x + sign * radius;
+    if (Math.abs(targetX - x) > radius || targetX === x) continue;
+    const target = clampSnowTeamPoint({ x: targetX, y: p.y });
+    const next = movePastCover(p, { x: target.x - p.x, y: 0 });
+    if ((next.x - other.x) ** 2 + (next.y - other.y) ** 2 >= radius ** 2) {
+      p.x = next.x;
+      break;
+    }
+  }
 }
 function ding(s: State, p: Player) {
   const d = s.dodge!,
@@ -851,13 +896,12 @@ function ding(s: State, p: Player) {
       a.packUntil = 0;
       a.ducking = false;
       delete p.chargeOrigin;
-      p.vx = p.vy = p.rx = p.ry = 0;
+      if (!p.traverse) p.vx = p.vy = p.rx = p.ry = 0;
     } else a.collectAfter = s.tick + DODGE.collectionLockout;
     p.charging = false;
     p.chargeTicks = 0;
     a.pendingThrow = null;
-    p.slideTicks = 0;
-    p.slideRecovery = 0;
+    if (!p.traverse) p.slideTicks = p.slideRecovery = 0;
     a.catchKind = null;
     if (fireReturn && a.lives) {
       a.downUntil = s.tick + DODGE_DOWN_TICKS;
@@ -874,6 +918,7 @@ function ding(s: State, p: Player) {
     if (!a.lives) {
       p.vx = p.vy = 0;
       if (snowTeams(s)) {
+        stopSnowballTraversal(p);
         p.x = (p.team === 0 ? -1 : 1) * (158 + rosterSlot(s, p) * 22) * F;
         p.y = (p.team === 0 ? -75 : 75) * F;
       } else p.y = (rosterSlot(s, p) % 2 ? 86 : -86) * F;
@@ -1207,6 +1252,7 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
   for (const p of s.players) {
     const a = d.athletes[p.id];
     if (humans.has(p.id) || !a.lives || s.tick < a.downUntil) continue;
+    if (p.traverse) continue;
     const slot = rosterSlot(s, p);
     const held = occupied(s, p.id);
     const targets = teams[1 - p.team];
@@ -1250,6 +1296,25 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
     }
     if (!held && !threat && !a.packUntil && !p.slideTicks &&
       !p.slideRecovery && !p.staggerTicks && d.subphase !== "settling") c.pack = true;
+    // An empty hand is a chance to break contact before stopping to pack.
+    // Only spend the dive if the landing buys real space from the closest rival.
+    if (c.pack && targets.length && canSnowballDive(p, s.tick)) {
+      const range = (q: Player, y = p.y) => length(q.x - p.x, q.y - y);
+      const nearest = targets.reduce((a, b) => range(a) <= range(b) ? a : b);
+      const moveY = Math.sign(p.y - nearest.y);
+      const path = snowballTraversal(p, 0, moveY);
+      const distance = range(nearest);
+      if (path && distance < 155 * F && targets.every(q => range(q, path.endY) > distance + 10 * F)) {
+        out.set(p.id, { moveY, slide: true });
+        continue;
+      }
+    }
+    const shortcut = !threat && !c.cancel && d.subphase !== "settling" &&
+      snowballTraversalShortcut(p, destination, s.tick);
+    if (shortcut) {
+      out.set(p.id, { ...c, ...shortcut });
+      continue;
+    }
     const waypoint = routeSnowball(p, clampSnowTeamPoint(destination));
     const n = normalized(waypoint.x - p.x, waypoint.y - p.y);
     c.moveX = Math.abs(waypoint.x - p.x) > 3 * F ? n.x : 0;
@@ -1439,7 +1504,7 @@ export function stepDodge(
     if (b) save(s, b);
   }
   for (let sub = 0; sub < 4 && s.phase === "play"; sub++) {
-    const paths = movement(s);
+    const paths = movement(s, sub);
     for (const b of d.balls) {
       if (s.phase !== "play") break;
       if (b.retired || (snow && b.mode.state === "dead-loose")) continue;
@@ -1688,9 +1753,9 @@ function validateSingleDodgeState(s: State) {
       const held = occupied(s, p.id);
       if (
         typeof a.ducking !== "boolean" || p.dashTicks || p.dashCooldown ||
-        !validSnowballDiveTiming(p, s.tick) ||
-        ((p.slideTicks || p.slideRecovery) && (s.phase !== "play" || !a.lives || p.staggerTicks)) ||
-        (p.staggerTicks && (p.vx || p.vy)) ||
+        !validSnowballTraversal(p) || !validSnowballDiveTiming(p, s.tick) ||
+        ((p.slideTicks || p.slideRecovery) && (s.phase !== "play" || !a.lives || (!p.traverse && p.staggerTicks))) ||
+        (p.staggerTicks && !p.traverse && (p.vx || p.vy)) ||
         (a.ducking && (!a.lives || p.slideTicks || p.slideRecovery || p.staggerTicks)) ||
         a.collectAfter !== 0 || a.passAssistUntil !== 0 ||
         a.catchKind !== null || a.catchStart !== -1 || a.catchReady !== 0 || a.catchOrigin !== undefined ||
@@ -1722,7 +1787,7 @@ function validateSingleDodgeState(s: State) {
     )
       throw Error("Invalid Dodge catch");
     if (snowTeams(s)) {
-      if (!snowballCanStand(p)) throw Error("Invalid Snowball athlete position");
+      if (!p.traverse && !snowballCanStand(p)) throw Error("Invalid Snowball athlete position");
     } else {
       if (p.team === 0 ? p.x > -DODGE.halfStrip : p.x < DODGE.halfStrip)
         throw Error("Dodge athlete crossed center");
@@ -1905,8 +1970,17 @@ function validateSnowTeamState(s: State) {
         b.receivingTeam !== holder.team || ball.lastTouch !== holder.id ||
         b.attackingTeam !== null || ball.vx || ball.vy || ball.vz || ball.rx || ball.ry || ball.rz ||
         ![4 * F, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT].includes(ball.z) ||
+        (holder.traverse && ball.z !== SNOWBALL_STANDING_HEIGHT) ||
         (b.throwId || b.passerId !== null || b.hitClaim !== null || b.releaseTick !== 0 || b.origin !== undefined || b.lastX || b.lastY))
         throw Error("Invalid Snowball holder");
+      if (holder.traverse) {
+        const direction = headingVector(holder.heading);
+        const target = clampBall(s,
+          holder.x + Math.round(direction.x * 11 * F / 65536),
+          holder.y + Math.round(direction.y * 11 * F / 65536));
+        const hand = snowTeamSocketPoint(holder, target, SNOWBALL_STANDING_HEIGHT);
+        if (ball.x !== hand.x || ball.y !== hand.y) throw Error("Invalid Snowball traversal socket");
+      }
       holders.add(holder.id);
     } else if (b.state !== "hostile-flight" || b.throwId < 1 || b.holderId !== null ||
       b.hitClaim !== null || !b.passerId || b.passerId !== ball.lastTouch ||

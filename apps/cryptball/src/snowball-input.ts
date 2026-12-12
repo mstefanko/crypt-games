@@ -1,9 +1,11 @@
 import { quantizeCommand } from "../protocol";
+import { canSnowballDive, snowballTraversal } from "../sim/modes/snowball/movement";
 import { SNOWBALL_DEAD_ZONE, SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
 import type { CommandFrame, Observation } from "./contract";
 import { aimHeading, screenVectorToWorld, unprojectCourt } from "./projection";
 
 type Point = { x: number; y: number };
+export type SnowballTraversalCue = NonNullable<ReturnType<typeof snowballTraversal>> & { x: number };
 type Source = "key" | "pointer" | "pad" | "touch";
 type Strike = Pick<CommandFrame, "strikePressed" | "strikeHeld" | "strikeReleased">;
 const PACK_INTENT_TICKS = 6;
@@ -25,6 +27,28 @@ export function snowballInputState(state: Observation) {
     ducking: !!(solo?.ducking || team?.ducking),
     charging: solo ? solo.phase === "charge" : !!player?.charging,
   };
+}
+
+export function snowballTraversalAction(id: SnowballTraversalCue["id"]) {
+  return id === "yard-shed" ? "climb" : "vault";
+}
+
+export function snowballDiveAvailable(state: Observation, input = snowballInputState(state)) {
+  const { player, live } = input;
+  const tick = state.tick + 1;
+  // Both winter modes decrement stun before accepting actions on this tick.
+  const upcoming = player?.staggerTicks === 1 ? { ...player, staggerTicks: 0 } : player;
+  return !!(upcoming && live && canSnowballDive(upcoming, tick) &&
+    (state.dodge?.athletes[upcoming.id]?.downUntil ?? 0) <= tick);
+}
+
+export function snowballTraversalCue(state: Observation, movement: Pick<CommandFrame, "moveX" | "moveY">) {
+  const input = snowballInputState(state);
+  const { player } = input;
+  if (!player || !snowballDiveAvailable(state, input)) return null;
+  const move = quantizeCommand(movement);
+  const path = snowballTraversal(player, move.moveX ?? 0, move.moveY ?? 0);
+  return path && { ...path, x: player.x };
 }
 
 function sameAthleteAndRound(raw: Observation, confirmed: Observation) {
@@ -203,6 +227,14 @@ export class SnowballInput {
     if (changed || !sameAthleteAndRound(raw, confirmed) || !canControl || latched || !state.live || !shown.live || frame.cancel) {
       this.disarmPrimary();
       return { ...frame, pack: false };
+    }
+
+    // Require a fresh primary gesture after a crossing, even if prediction
+    // could not allocate the start command immediately.
+    if (state.player?.traverse || shown.player?.traverse || (frame.slide && snowballTraversalCue(raw, frame))) {
+      this.disarmPrimary();
+      return { ...frame, duckHeld: false, pack: false, fake: false,
+        strikePressed: false, strikeHeld: false, strikeReleased: false };
     }
 
     const fake = this.fakeRequested;

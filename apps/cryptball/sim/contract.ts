@@ -100,6 +100,7 @@ export interface Swing extends ActionInstance {
   prepareUntil?: number;
 }
 export interface Player {
+  traverse?: { id: "yard-mound" | "yard-crib" | "yard-shed"; startY: number };
   motionOrigin?: CommandOrigin;
   chargeOrigin?: CommandOrigin;
   id: string;
@@ -236,7 +237,7 @@ export interface Controller extends Participant {
   switchReady: number;
   revision: number;
 }
-export const CHECKPOINT_VERSION = 25;
+export const CHECKPOINT_VERSION = 26;
 export interface Checkpoint {
   version: typeof CHECKPOINT_VERSION;
   state: State;
