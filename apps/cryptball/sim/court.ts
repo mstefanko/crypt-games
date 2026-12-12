@@ -1,6 +1,6 @@
 import { COURT } from "./spec";
 import {
-  queryCircleGeometry,
+  prepareCircleGeometry,
   type CircleGeometryShape,
 } from "@onepage/game-simulation/circle-geometry";
 import { FIXED as F, length } from "./rules";
@@ -92,40 +92,12 @@ export function clampActor(p: {
   }
 }
 
-// Authored court shapes never move. Cache conservative bounds in authored order.
-const ballBounds = BALL_GEOMETRY.map((shape) =>
-  shape.kind === "rect"
-    ? {
-        minX: shape.rect.x,
-        minY: shape.rect.y,
-        maxX: shape.rect.x + shape.rect.width,
-        maxY: shape.rect.y + shape.rect.height,
-      }
-    : {
-        minX: shape.circle.x - shape.circle.radius,
-        minY: shape.circle.y - shape.circle.radius,
-        maxX: shape.circle.x + shape.circle.radius,
-        maxY: shape.circle.y + shape.circle.radius,
-      },
-);
-/** Conservative broadphase only: the engine still owns exact contacts, normals,
- * quantized times and ordering. Closed comparisons retain all touching edges. */
+const ballGeometry = prepareCircleGeometry(BALL_GEOMETRY);
+
+/** Exact court contacts after a conservative broadphase. */
 export function queryCourtSweep(
   circle: { x: number; y: number; radius: number },
   delta: { x: number; y: number },
 ) {
-  const minX = Math.min(circle.x, circle.x + delta.x) - circle.radius;
-  const maxX = Math.max(circle.x, circle.x + delta.x) + circle.radius;
-  const minY = Math.min(circle.y, circle.y + delta.y) - circle.radius;
-  const maxY = Math.max(circle.y, circle.y + delta.y) + circle.radius;
-  const candidates = BALL_GEOMETRY.filter((_, i) => {
-    const bounds = ballBounds[i];
-    return (
-      minX <= bounds.maxX &&
-      maxX >= bounds.minX &&
-      minY <= bounds.maxY &&
-      maxY >= bounds.minY
-    );
-  });
-  return queryCircleGeometry(candidates, { kind: "sweep", circle, delta });
+  return { contacts: ballGeometry.sweepContacts(circle, delta) };
 }

@@ -142,22 +142,32 @@ function initial(p: GeometryVector, d: GeometryVector, center: GeometryVector, r
 }
 /** Static circle target only. Tangent entry hits; touching and separating misses. */
 export function circleSweepCircle(c: GeometryCircle, d: GeometryVector, target: GeometryCircle): number | null {
-  validateGeometryCircle(c); validateGeometryCircle(target); motion(c, d);
-  validateGeometryCircle({ ...c, x: c.x + d.x, y: c.y + d.y });
+  validateGeometryCircle(c); validateGeometryCircle(target);
+  validateCircleMotion(c, d);
+  return sweepCircle(c, d, target);
+}
+function validateCircleMotion(c: GeometryCircle, d: GeometryVector): void {
+  motion(c, d);
+  validateGeometryCircle({ x: c.x + d.x, y: c.y + d.y, radius: c.radius });
+}
+function sweepCircle(c: GeometryCircle, d: GeometryVector, target: GeometryCircle): number | null {
   const start = initial(c, d, target, c.radius + target.radius);
   return start === undefined ? diskEntry(c, d, target, c.radius + target.radius) : start;
 }
 /** True rounded-box Minkowski sweep: two face strips plus four circular corners.
  * Never substitutes the expanded square for a rounded corner. */
 export function circleSweepRect(c: GeometryCircle, d: GeometryVector, target: GeometryRect): number | null {
-  validateGeometryCircle(c); rect(target); motion(c, d);
-  validateGeometryCircle({ ...c, x: c.x + d.x, y: c.y + d.y });
+  validateGeometryCircle(c); rect(target);
+  validateCircleMotion(c, d);
   // Validate first, then reject a swept circle whose bounds cannot reach the
   // rectangle. Do not replace the rounded-corner narrowphase with this box.
   if (Math.max(c.x, c.x + d.x) + c.radius < target.x ||
       Math.min(c.x, c.x + d.x) - c.radius > target.x + target.width ||
       Math.max(c.y, c.y + d.y) + c.radius < target.y ||
       Math.min(c.y, c.y + d.y) - c.radius > target.y + target.height) return null;
+  return sweepRect(c, d, target);
+}
+function sweepRect(c: GeometryCircle, d: GeometryVector, target: GeometryRect): number | null {
   const start = initial(c, d, nearest(c, target), c.radius);
   if (start !== undefined) return start;
   const entries = [
@@ -199,6 +209,46 @@ function identity(id: string): void {
   if (typeof id !== "string" || id.length > 96 || !/^[A-Za-z0-9][A-Za-z0-9:_.\/-]*$/.test(id)) throw Error("Invalid circle geometry identity");
 }
 function lexical(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
+function shapeOrder(a: CircleGeometryShape, b: CircleGeometryShape): number {
+  return lexical(a.bodyId, b.bodyId) || lexical(a.shapeId, b.shapeId);
+}
+function contactOrder(a: CircleGeometryContact, b: CircleGeometryContact): number {
+  return a.time.n - b.time.n || a.priority - b.priority ||
+    lexical(a.bodyId, b.bodyId) || lexical(a.shapeId, b.shapeId);
+}
+function validateShape(s: CircleGeometryShape): void {
+  identity(s.bodyId); identity(s.shapeId); identity(s.owner);
+  circleInteger(s.priority, -1024, 1024);
+  if (!categories.includes(s.category) || !regions.includes(s.region) || typeof s.sensor !== "boolean" || "velocity" in s || "delta" in s) throw Error("Unsupported circle shape/static target pair");
+  if (s.kind === "circle") validateGeometryCircle(s.circle);
+  else if (s.kind === "rect") rect(s.rect);
+  else throw Error("Unsupported circle shape");
+}
+function copyShape(s: CircleGeometryShape): CircleGeometryShape {
+  return s.kind === "circle" ? { ...s, circle: { ...s.circle } } : { ...s, rect: { ...s.rect } };
+}
+function validateNeighbors(a: CircleGeometryShape, b: CircleGeometryShape): void {
+  if (a.bodyId === b.bodyId && a.shapeId === b.shapeId) throw Error("Duplicate circle geometry identity");
+  if (a.bodyId === b.bodyId && a.owner !== b.owner) throw Error("Conflicting circle movement owners");
+}
+function validateFilter(filter: GeometryFilter): void {
+  for (const [values, allowed] of [[filter.categories, categories], [filter.regions, regions]] as const)
+    if (values && (values.length > allowed.length || values.some(v => !allowed.includes(v)))) throw Error("Unsupported circle filter");
+  if (filter.sensors !== undefined && !["include", "exclude", "only"].includes(filter.sensors)) throw Error("Unsupported circle sensor filter");
+  if (filter.excludeBodyIds) {
+    if (filter.excludeBodyIds.length > CIRCLE_LIMITS.shapes) throw Error("Circle exclusion cap exceeded");
+    filter.excludeBodyIds.forEach(identity);
+  }
+}
+function matchesFilter(s: CircleGeometryShape, filter?: GeometryFilter): boolean {
+  return (!filter?.categories || filter.categories.includes(s.category)) &&
+    (filter?.regions ? filter.regions.includes(s.region) : s.region === "body") &&
+    !filter?.excludeBodyIds?.includes(s.bodyId) &&
+    (filter?.sensors === "only" ? s.sensor : filter?.sensors === "include" || !s.sensor);
+}
+function makeContact(c: GeometryCircle, d: GeometryVector, time: number, s: CircleGeometryShape): CircleGeometryContact {
+  return { bodyId: s.bodyId, shapeId: s.shapeId, owner: s.owner, category: s.category, region: s.region, sensor: s.sensor, priority: s.priority, time: { n: time, d: CIRCLE_LIMITS.timeScale }, normal: circleContactNormal(c, d, time, s) };
+}
 /** Validates the whole finite static snapshot before filtering. Unsupported moving
  * targets, rotating shapes and other pairs must be adapted by a separate owner. */
 export function queryCircleGeometry(shapes: readonly CircleGeometryShape[], query:
@@ -211,27 +261,13 @@ export function queryCircleGeometry(shapes: readonly CircleGeometryShape[], quer
     validateGeometryCircle(query.circle);
     if (query.kind === "sweep") { motion(query.circle, query.delta); validateGeometryCircle({ ...query.circle, x: query.circle.x + query.delta.x, y: query.circle.y + query.delta.y }); }
   } else throw Error("Unsupported circle query");
-  for (const [values, allowed] of [[filter.categories, categories], [filter.regions, regions]] as const)
-    if (values && (values.length > allowed.length || values.some(v => !allowed.includes(v)))) throw Error("Unsupported circle filter");
-  if (filter.sensors !== undefined && !["include", "exclude", "only"].includes(filter.sensors)) throw Error("Unsupported circle sensor filter");
-  if (filter.excludeBodyIds) {
-    if (filter.excludeBodyIds.length > CIRCLE_LIMITS.shapes) throw Error("Circle exclusion cap exceeded");
-    filter.excludeBodyIds.forEach(identity);
-  }
+  validateFilter(filter);
   const ordered = shapes.map(s => {
-    identity(s.bodyId); identity(s.shapeId); identity(s.owner);
-    circleInteger(s.priority, -1024, 1024);
-    if (!categories.includes(s.category) || !regions.includes(s.region) || typeof s.sensor !== "boolean" || "velocity" in s || "delta" in s) throw Error("Unsupported circle shape/static target pair");
-    if (s.kind === "circle") { validateGeometryCircle(s.circle); return { ...s, circle: { ...s.circle } }; }
-    if (s.kind === "rect") { rect(s.rect); return { ...s, rect: { ...s.rect } }; }
-    throw Error("Unsupported circle shape");
-  }).sort((a, b) => lexical(a.bodyId, b.bodyId) || lexical(a.shapeId, b.shapeId));
-  for (let i = 1; i < ordered.length; i++) {
-    const a = ordered[i - 1], b = ordered[i];
-    if (a.bodyId === b.bodyId && a.shapeId === b.shapeId) throw Error("Duplicate circle geometry identity");
-    if (a.bodyId === b.bodyId && a.owner !== b.owner) throw Error("Conflicting circle movement owners");
-  }
-  const candidates = ordered.filter(s => (!filter.categories || filter.categories.includes(s.category)) && (filter.regions ?? ["body"]).includes(s.region) && !(filter.excludeBodyIds ?? []).includes(s.bodyId) && (filter.sensors === "only" ? s.sensor : filter.sensors === "include" || !s.sensor));
+    validateShape(s);
+    return copyShape(s);
+  }).sort(shapeOrder);
+  for (let i = 1; i < ordered.length; i++) validateNeighbors(ordered[i - 1], ordered[i]);
+  const candidates = ordered.filter(s => matchesFilter(s, filter));
   const contacts: CircleGeometryContact[] = [];
   for (const s of candidates) {
     if (query.kind === "segment" && s.kind !== "circle") throw Error("P1 segment query supports circle targets only; use P0 for rectangles");
@@ -242,8 +278,125 @@ export function queryCircleGeometry(shapes: readonly CircleGeometryShape[], quer
       : query.kind === "segment" && s.kind === "circle" ? circleSegment(query.origin, d, s.circle)
       : s.kind === "circle" ? circleSweepCircle(c, d, s.circle) : circleSweepRect(c, d, s.rect);
     if (time === null) continue;
-    contacts.push({ bodyId: s.bodyId, shapeId: s.shapeId, owner: s.owner, category: s.category, region: s.region, sensor: s.sensor, priority: s.priority, time: { n: time, d: CIRCLE_LIMITS.timeScale }, normal: circleContactNormal(c, d, time, s) });
+    contacts.push(makeContact(c, d, time, s));
   }
-  contacts.sort((a, b) => a.time.n - b.time.n || a.priority - b.priority || lexical(a.bodyId, b.bodyId) || lexical(a.shapeId, b.shapeId));
+  contacts.sort(contactOrder);
   return { candidates, contacts, counters: { scanned: shapes.length, filtered: shapes.length - candidates.length, tested: candidates.length, contacts: contacts.length } };
+}
+
+export interface PreparedCircleSweepCounters {
+  /** Total static and dynamic targets considered, before filters and bounds. */
+  scanned: number;
+  filtered: number;
+  /** Targets surviving filters and conservative bounds. */
+  tested: number;
+  contacts: number;
+}
+
+interface SweepBounds {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+function shapeBounds(shape: CircleGeometryShape): SweepBounds {
+  if (shape.kind === "rect") {
+    const { x, y, width, height } = shape.rect;
+    return { minX: x, minY: y, maxX: x + width, maxY: y + height };
+  }
+  const { x, y, radius } = shape.circle;
+  return { minX: x - radius, minY: y - radius, maxX: x + radius, maxY: y + radius };
+}
+
+interface BodyIdentity {
+  readonly owner: string;
+  readonly shapes: Set<string>;
+}
+function checkBodyIdentity(body: BodyIdentity | undefined, shape: CircleGeometryShape): void {
+  if (body?.shapes.has(shape.shapeId)) throw Error("Duplicate circle geometry identity");
+  if (body && body.owner !== shape.owner) throw Error("Conflicting circle movement owners");
+}
+function addBodyIdentity(bodies: Map<string, BodyIdentity>, shape: CircleGeometryShape): void {
+  const body = bodies.get(shape.bodyId);
+  checkBodyIdentity(body, shape);
+  if (body) body.shapes.add(shape.shapeId);
+  else bodies.set(shape.bodyId, { owner: shape.owner, shapes: new Set([shape.shapeId]) });
+}
+
+export interface PreparedCircleGeometry {
+  sweepContacts(
+    circle: GeometryCircle,
+    delta: GeometryVector,
+    dynamic?: readonly CircleGeometryShape[],
+    filter?: GeometryFilter,
+    counters?: PreparedCircleSweepCounters,
+  ): CircleGeometryContact[];
+}
+
+/** Owns a validated, detached static snapshot and its conservative bounds.
+ * Dynamic targets are validated with each query and treated as fixed for that sweep. */
+export function prepareCircleGeometry(shapes: readonly CircleGeometryShape[]): PreparedCircleGeometry {
+  if (shapes.length > CIRCLE_LIMITS.shapes) throw Error("Circle shape cap exceeded");
+  const bodies = new Map<string, BodyIdentity>();
+  const statics = shapes.map(source => {
+    validateShape(source);
+    const shape = copyShape(source);
+    addBodyIdentity(bodies, shape);
+    return { shape, bounds: shapeBounds(shape) };
+  }).sort((a, b) => shapeOrder(a.shape, b.shape));
+
+  return Object.freeze({
+    sweepContacts(
+      circle: GeometryCircle,
+      delta: GeometryVector,
+      dynamic?: readonly CircleGeometryShape[],
+      filter?: GeometryFilter,
+      counters?: PreparedCircleSweepCounters,
+    ): CircleGeometryContact[] {
+      const scanned = statics.length + (dynamic?.length ?? 0);
+      if (scanned > CIRCLE_LIMITS.shapes) throw Error("Circle shape cap exceeded");
+      validateGeometryCircle(circle);
+      validateCircleMotion(circle, delta);
+      if (filter) validateFilter(filter);
+      if (dynamic?.length) {
+        const identities = dynamic.length > 1 ? new Map<string, BodyIdentity>() : undefined;
+        for (const shape of dynamic) {
+          validateShape(shape);
+          checkBodyIdentity(bodies.get(shape.bodyId), shape);
+          if (identities) addBodyIdentity(identities, shape);
+        }
+      }
+
+      const endX = circle.x + delta.x, endY = circle.y + delta.y;
+      const minX = Math.min(circle.x, endX) - circle.radius;
+      const minY = Math.min(circle.y, endY) - circle.radius;
+      const maxX = Math.max(circle.x, endX) + circle.radius;
+      const maxY = Math.max(circle.y, endY) + circle.radius;
+      const contacts: CircleGeometryContact[] = [];
+      let filtered = 0, tested = 0;
+      function sweep(shape: CircleGeometryShape, bounds: SweepBounds) {
+        if (!matchesFilter(shape, filter)) {
+          filtered++;
+          return;
+        }
+        if (maxX < bounds.minX || minX > bounds.maxX ||
+            maxY < bounds.minY || minY > bounds.maxY) return;
+        tested++;
+        const time = shape.kind === "circle"
+          ? sweepCircle(circle, delta, shape.circle)
+          : sweepRect(circle, delta, shape.rect);
+        if (time !== null) contacts.push(makeContact(circle, delta, time, shape));
+      }
+      for (const { shape, bounds } of statics) sweep(shape, bounds);
+      if (dynamic) for (const shape of dynamic) sweep(shape, shapeBounds(shape));
+      if (contacts.length > 1) contacts.sort(contactOrder);
+      if (counters) {
+        counters.scanned = scanned;
+        counters.filtered = filtered;
+        counters.tested = tested;
+        counters.contacts = contacts.length;
+      }
+      return contacts;
+    },
+  });
 }

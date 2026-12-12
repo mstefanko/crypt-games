@@ -37,7 +37,7 @@ describe("immutable court conservative broadphase", () => {
           );
         }
   });
-  it("retains closed touching boundaries and removes far shapes without changing input order", () => {
+  it("retains closed touching boundaries and misses all distant shapes", () => {
     const circle = {
         x: 0,
         y: (COURT.halfWidth - 3) * F,
@@ -50,7 +50,7 @@ describe("immutable court conservative broadphase", () => {
     );
     expect(
       queryCourtSweep({ x: 0, y: 0, radius: RULES.ballRadius }, { x: 0, y: 0 })
-        .candidates,
+        .contacts,
     ).toHaveLength(0);
   });
 });
