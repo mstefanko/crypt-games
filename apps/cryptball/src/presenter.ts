@@ -147,6 +147,7 @@ export class CryptballPresenter {
   private guardianImpact: {x:number;y:number;until:number;blocked:boolean} | null = null;
   private debug = false;
   private fps = 0;
+  private initReady?: Promise<void>;
   private loaded = false;
   private disposed = false;
   constructor(private stage: PixiStage) {
@@ -166,22 +167,71 @@ export class CryptballPresenter {
     stage.camera.reducedMotion = true;
   }
   async init(progress?: (fraction: number) => void) {
-    progress?.(0);
-    await this.atlas.loadUrl(
-      `${import.meta.env.BASE_URL}assets/cryptball/manifest.json`, atlasRevision,
-    );
-    await this.sportAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-sports/manifest.json`, atlasRevision);
-    await this.ballAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-balls/manifest.json`, atlasRevision);
-    await this.bannerAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-banners/manifest.json`, atlasRevision);
     if (this.disposed) return;
-    for (const style of ["kick", "volley"])
-      for (const [kind, count] of [["spin", 8], ["contact", 4]] as const)
-        for (let i=0;i<count;i++)
-          if (this.ballAtlas.texture(`balls.${style}.${kind}.${i}`) === Texture.EMPTY)
-            throw Error(`Missing mode ball art: ${style}.${kind}.${i}`);
-    for (const kind of ["set", "dig", "attack"])
-      if (this.getClip(`balls.fx.${kind}`).frames.length !== 5)
-        throw Error(`Missing airborne contact art: ${kind}`);
+    progress?.(0);
+    if (!this.loaded) {
+      this.initReady ??= this.initScene().finally(() => { this.initReady = undefined; });
+      await this.initReady;
+    }
+    if (!this.disposed) progress?.(1);
+  }
+
+  private async loadBaseAtlas(
+    group: "atlas" | "sportAtlas" | "ballAtlas" | "bannerAtlas",
+    asset: string,
+    validate?: (atlas: AtlasLoader) => void,
+  ) {
+    const atlas = this[group];
+    if (atlas.manifest) return;
+    try {
+      await atlas.loadUrl(`${import.meta.env.BASE_URL}assets/${asset}/manifest.json`, atlasRevision);
+      if (!this.disposed) validate?.(atlas);
+    } catch (error) {
+      if (!this.disposed) {
+        atlas.dispose();
+        this[group] = new AtlasLoader();
+      }
+      throw error;
+    }
+  }
+
+  private async initScene() {
+    const results = await Promise.allSettled([
+      this.loadBaseAtlas("atlas", "cryptball", atlas => this.validateArena(atlas)),
+      this.loadBaseAtlas("sportAtlas", "cryptball-sports", atlas => this.validateSportArt(atlas)),
+      this.loadBaseAtlas("ballAtlas", "cryptball-balls", atlas => this.validateBallArt(atlas)),
+      this.loadBaseAtlas("bannerAtlas", "cryptball-banners"),
+    ]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+    if (this.disposed) return;
+    this.image("arena.polished", "arena.polished", this.ground, 0, 0);
+    this.perimeter = new ArenaPerimeter();
+    this.ground.addChildAt(this.perimeter.layer, 0);
+    this.image("sports.floor", "sports.floor.volley", this.ground, 0, 0).visible = false;
+    this.ground.addChild(this.sportScenery);
+    this.addTeamBanners("rear", this.ground);
+    for (let i = 0; i < 24; i++) {
+      const segment = new Graphics();
+      this.netSegments.push(segment);
+      this.actors.addChild(segment);
+    }
+    this.stage.canvas.dataset.sportAtlasReady = "true";
+    // Extracted spectator pose groups sit on painted rear terrace steps.
+    for (const [i, p] of [[100,96],[160,113],[480,113],[540,96]].entries())
+      this.image(`crowd.polished.${i}`, `crowd.polished.${i}`, this.ground, p[0], p[1]);
+    this.ground.addChild(this.marks, this.specialMarks, this.youBrackets);
+    this.actors.addChild(this.trails);
+    // Foreground masonry/post cutouts sit above actors; the floor remains unobscured.
+    if (this.atlas.texture("arena.foreground") !== Texture.EMPTY)
+      this.image("arena.foreground", "arena.foreground", this.stadiumForeground, 0, 0);
+    this.addTeamBanners("front", this.stadiumForeground);
+    // Nets and crossbars are scenery behind athletes, not a screen-space overlay.
+    this.ground.addChild(this.goalNet);
+    this.paintRegisteredGoals();
+    this.loaded = true;
+  }
+
+  private validateArena(atlas: AtlasLoader) {
     for (const team of assetPrefixes)
       for (const role of ["warrior", "knight"])
         for (const action of [
@@ -216,50 +266,38 @@ export class CryptballPresenter {
             "SEE",
           ]) {
             if (
-              !this.getClip(`${team}.${role}.${action}.${heading}`).frames
-                .length
+              !atlas.manifest?.clips?.[`${team}.${role}.${action}.${heading}`]?.length
             )
               throw Error(
                 `Missing athlete clip: ${team}.${role}.${action}.${heading}`,
               );
           }
     for (const name of ["arena.polished", "orb.0", "goal.post.polished"])
-      if (this.atlas.texture(name) === Texture.EMPTY)
+      if (atlas.texture(name) === Texture.EMPTY)
         throw Error(`Missing polished court art: ${name}`);
-    if (this.getClip("arena.fire").frames.length < 2)
+    if ((atlas.manifest?.clips?.["arena.fire"]?.length ?? 0) < 2)
       throw Error("Missing generated animated flame clip");
-    this.image("arena.polished", "arena.polished", this.ground, 0, 0);
-    this.perimeter = new ArenaPerimeter();
-    this.ground.addChildAt(this.perimeter.layer, 0);
-    this.image("sports.floor", "sports.floor.volley", this.ground, 0, 0).visible = false;
-    this.ground.addChild(this.sportScenery);
-    this.addTeamBanners("rear", this.ground);
-    for (let i = 0; i < 24; i++) {
-      const segment = new Graphics();
-      this.netSegments.push(segment);
-      this.actors.addChild(segment);
-    }
+  }
+
+  private validateSportArt(atlas: AtlasLoader) {
     for (const team of assetPrefixes)
       for (const action of ["idle", "run", "slide", "slide-recover", "trap", "pass", "kick", "receive", "set", "spike", "dig", "dive", "dive-recover"])
         for (const heading of ["E", "SE", "S", "SW", "W", "NW", "N", "NE"])
-          if (!this.getClip(`sports.${team}.${action}.${heading}`).frames.length)
+          if (!atlas.manifest?.clips?.[`sports.${team}.${action}.${heading}`]?.length)
             throw Error(`Missing weapon-free sports clip: ${team}.${action}.${heading}`);
-    this.stage.canvas.dataset.sportAtlasReady = "true";
-    // Extracted spectator pose groups sit on painted rear terrace steps.
-    for (const [i, p] of [[100,96],[160,113],[480,113],[540,96]].entries())
-      this.image(`crowd.polished.${i}`, `crowd.polished.${i}`, this.ground, p[0], p[1]);
-    this.ground.addChild(this.marks, this.specialMarks, this.youBrackets);
-    this.actors.addChild(this.trails);
-    // Foreground masonry/post cutouts sit above actors; the floor remains unobscured.
-    if (this.atlas.texture("arena.foreground") !== Texture.EMPTY)
-      this.image("arena.foreground", "arena.foreground", this.stadiumForeground, 0, 0);
-    this.addTeamBanners("front", this.stadiumForeground);
-    // Nets and crossbars are scenery behind athletes, not a screen-space overlay.
-    this.ground.addChild(this.goalNet);
-    this.paintRegisteredGoals();
-    this.loaded = true;
-    progress?.(1);
   }
+
+  private validateBallArt(atlas: AtlasLoader) {
+    for (const style of ["kick", "volley"])
+      for (const [kind, count] of [["spin", 8], ["contact", 4]] as const)
+        for (let i=0;i<count;i++)
+          if (atlas.texture(`balls.${style}.${kind}.${i}`) === Texture.EMPTY)
+            throw Error(`Missing mode ball art: ${style}.${kind}.${i}`);
+    for (const kind of ["set", "dig", "attack"])
+      if (atlas.manifest?.clips?.[`balls.fx.${kind}`]?.length !== 5)
+        throw Error(`Missing airborne contact art: ${kind}`);
+  }
+
   /** The same observation identity drives athletes, HUD and both wall planes.
    * Opaque generated cloth replaces every baked colored flag, including its motif. */
   private addTeamBanners(layer: "rear" | "front", parent: Container) {
@@ -430,7 +468,7 @@ export class CryptballPresenter {
     let clip = this.clipCache.get(id);
     if (!clip) {
       clip = (id.startsWith("winter.") ? this.winterAtlas : id.startsWith("new.") ? this.newAtlas : id.startsWith("hockey.") ? this.hockeyAtlas : id.startsWith("balls.") ? this.ballAtlas : id.startsWith("sports.") ? this.sportAtlas : this.atlas).clip(id);
-      this.clipCache.set(id, clip);
+      if (clip.frames.length) this.clipCache.set(id, clip);
     }
     return clip;
   }
@@ -511,36 +549,10 @@ export class CryptballPresenter {
   async loadSport(sport: SportId): Promise<void> {
     if (this.disposed) return;
     if (isNewMode(sport)) {
-      this.newReady ??= this.newAtlas.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-new-modes/manifest.json`, atlasRevision).then(() => {
-        if (this.disposed) return;
-        const frames = this.newAtlas.manifest?.frames ?? {};
-        if (Object.keys(frames).length !== 456) throw Error("Incomplete new-mode atlas");
-        for (const [name, frame] of Object.entries(frames)) {
-          if (this.newAtlas.texture(name) === Texture.EMPTY) throw Error(`Missing mode art: ${name}`);
-          if (name.startsWith("new.guardian.") && !(frame.anchors as Record<string, {x:number;y:number}> | undefined)?.weapon) throw Error(`Missing guardian socket: ${name}`);
-        }
-        this.newLoaded = true;
-        this.stage.canvas.dataset.newModesAtlasReady = "true";
-      }).catch(error => { this.newReady = undefined; this.newAtlas.dispose(); this.newAtlas = new AtlasLoader(); throw error; });
+      if (!this.newReady) this.loadNewArt();
       if (!isSnowballSport(sport)) return this.newReady;
-      // The public atlas has stable filenames. Keep the manifest and textures
-      // on the same revision as the code that selects the winter poses.
-      this.winterReady ??= this.winterAtlas.loadUrl(
-        `${import.meta.env.BASE_URL}assets/snowball/manifest.json`,
-        atlasRevision,
-      ).then(() => {
-        if (this.disposed) return;
-        this.winter = new WinterArena(this.winterAtlas, this.actors);
-        this.ground.addChildAt(this.winter.backdrop, this.ground.getChildIndex(this.marks));
-        this.overlay.addChildAt(this.winter.weather, 0);
-        this.winter.show(false);
-        this.stage.canvas.dataset.winterAtlasReady = "true";
-      }).catch(error => {
-        this.winterReady = undefined;
-        this.winterAtlas.dispose();
-        this.winterAtlas = new AtlasLoader();
-        throw error;
-      });
+      // Winter keeps the new-mode dependencies used by shared mode effects.
+      if (!this.winterReady) this.loadWinterArt();
       await Promise.all([this.newReady, this.winterReady]);
       return;
     }
@@ -592,24 +604,90 @@ export class CryptballPresenter {
     this.hockeyReady = ready;
     return ready;
   }
-  /** Upload every team/effect variant while loading, before semantic time starts. */
-  async prewarm(observation: Observation): Promise<void> {
-    await this.loadSport(observation.sportId);
-    if (this.disposed) return;
-    const warmSprites: Sprite[] = [];
-    for (const atlas of [this.atlas, this.sportAtlas, this.ballAtlas, this.hockeyAtlas, this.newAtlas, this.winterAtlas]) {
-      const pages = new Set<string>();
-      for (const [id, frame] of Object.entries(atlas.manifest?.frames ?? {})) {
-        if (pages.has(frame.pageId)) continue;
-        pages.add(frame.pageId);
-        const sprite = new Sprite(atlas.texture(id));
-        sprite.position.set(0, 0);
-        this.hud.addChild(sprite);
-        warmSprites.push(sprite);
+  private loadNewArt() {
+    const candidate = this.newAtlas;
+    const ready = candidate.loadUrl(`${import.meta.env.BASE_URL}assets/cryptball-new-modes/manifest.json`, atlasRevision).then(() => {
+      if (this.disposed || this.newReady !== ready) return;
+      const frames = candidate.manifest?.frames ?? {};
+      if (Object.keys(frames).length !== 456) throw Error("Incomplete new-mode atlas");
+      for (const [name, frame] of Object.entries(frames)) {
+        if (candidate.texture(name) === Texture.EMPTY) throw Error(`Missing mode art: ${name}`);
+        if (name.startsWith("new.guardian.") && !(frame.anchors as Record<string, {x:number;y:number}> | undefined)?.weapon) throw Error(`Missing guardian socket: ${name}`);
       }
+      this.newLoaded = true;
+      this.stage.canvas.dataset.newModesAtlasReady = "true";
+    }).catch(error => {
+      if (!this.disposed && this.newReady === ready) {
+        this.newReady = undefined;
+        candidate.dispose();
+        this.newAtlas = new AtlasLoader();
+      }
+      throw error;
+    });
+    this.newReady = ready;
+  }
+
+  private loadWinterArt() {
+    const candidate = this.winterAtlas;
+    // Keep the public manifest and its stable page filenames on the same revision.
+    const ready = candidate.loadUrl(`${import.meta.env.BASE_URL}assets/snowball/manifest.json`, atlasRevision).then(() => {
+      if (this.disposed || this.winterReady !== ready) return;
+      const actors = new Container();
+      let winter: WinterArena | undefined;
+      try {
+        winter = new WinterArena(candidate, actors);
+        winter.show(false);
+        this.ground.addChildAt(winter.backdrop, this.ground.getChildIndex(this.marks));
+        this.overlay.addChildAt(winter.weather, 0);
+        this.actors.addChild(...actors.removeChildren());
+        this.winter = winter;
+        this.stage.canvas.dataset.winterAtlasReady = "true";
+      } catch (error) {
+        winter?.backdrop.destroy({ children: true });
+        winter?.weather.destroy({ children: true });
+        throw error;
+      } finally {
+        actors.destroy({ children: true });
+      }
+    }).catch(error => {
+      if (!this.disposed && this.winterReady === ready) {
+        this.winterReady = undefined;
+        candidate.dispose();
+        this.winterAtlas = new AtlasLoader();
+      }
+      throw error;
+    });
+    this.winterReady = ready;
+  }
+
+  /** Upload the selected sport's pages before semantic time starts. */
+  async prewarm(observation: Observation): Promise<void> {
+    const sport = observation.sportId;
+    await this.loadSport(sport);
+    if (this.disposed) return;
+    const atlases = [this.atlas];
+    if (!isSnowballSport(sport)) atlases.push(this.bannerAtlas);
+    if (sport === "cryptkick" || sport === "rift-volley") atlases.push(this.sportAtlas, this.ballAtlas);
+    if (sport === "cryptcheck") atlases.push(this.hockeyAtlas);
+    if (isNewMode(sport)) atlases.push(this.newAtlas);
+    if (isSnowballSport(sport)) atlases.push(this.winterAtlas);
+
+    const sources = new Set<Texture["source"]>();
+    const warmSprites: Sprite[] = [];
+    try {
+      for (const atlas of atlases) {
+        for (const texture of atlas.pageTextures) {
+          if (sources.has(texture.source)) continue;
+          sources.add(texture.source);
+          const sprite = new Sprite(texture);
+          this.hud.addChild(sprite);
+          warmSprites.push(sprite);
+        }
+      }
+      this.stage.render(0);
+    } finally {
+      for (const sprite of warmSprites) sprite.destroy();
     }
-    this.stage.render(0);
-    for (const sprite of warmSprites) sprite.destroy();
     for (let team = 0; team < 2; team++) {
       const scene = structuredClone(observation);
       scene.tick = 0;
@@ -651,6 +729,7 @@ export class CryptballPresenter {
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve()),
       );
+      if (this.disposed) return;
       this.clearTransient();
     }
     this.render(observation, [], false);
@@ -1837,6 +1916,7 @@ export class CryptballPresenter {
 
   }
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     this.stage.canvas.dataset.snowballFakes = "";
     this.stage.canvas.dataset.snowballLocal = "";
