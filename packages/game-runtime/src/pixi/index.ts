@@ -1,14 +1,10 @@
 import { Camera2D, type CameraTransform } from "../presentation/camera";
-import type {
-  SpriteAtlasMetadata,
-  SpriteClipMetadata,
-} from "@onepage/asset-library/sprite-atlas";
+import type { PhaseClip } from "./atlas-loader";
+export { AtlasLoader, type AtlasFrame, type AtlasManifest, type PhaseClip } from "./atlas-loader";
 import {
   Application,
-  Assets,
   Container,
   Graphics,
-  Rectangle,
   Sprite,
   Text,
   Texture,
@@ -317,165 +313,6 @@ export class LegacyCanvasPresenter implements PixiPresenter {
     this.overlay?.destroy(true);
   }
 }
-export interface AtlasFrame {
-  pageId: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  originalSize?: { width: number; height: number };
-  trim?: { x: number; y: number };
-  pivot?: { x: number; y: number };
-  duration?: number;
-  direction?: number;
-  mirrorable?: boolean;
-  markers?: readonly string[];
-  anchors?: {
-    hand?: { x: number; y: number };
-    weaponTip?: { x: number; y: number };
-  };
-}
-export interface AtlasManifest extends SpriteAtlasMetadata {
-  pages: Record<string, string>;
-  frames: Record<string, AtlasFrame>;
-  sampling?: "nearest" | "linear";
-  clips?: Record<string, string[]>;
-}
-/** Per-scene leases keep decoded pages alive until the last presenter releases them. */
-export class AtlasLoader {
-  private static pages = new Map<
-    string,
-    { ready: Promise<Texture>; refs: number }
-  >();
-  private urls: string[] = [];
-  private frames = new Map<string, Texture>();
-  private disposed = false;
-  manifest?: AtlasManifest;
-  async loadUrl(url: string, revision?: string): Promise<AtlasManifest> {
-    const versioned = (address: URL) => {
-      if (revision) address.searchParams.set("v", revision);
-      return address.href;
-    };
-    const manifestUrl = new URL(url, document.baseURI);
-    const response = await fetch(versioned(manifestUrl));
-    if (!response.ok) throw new Error(`Atlas could not load: ${url}`);
-    const manifest = (await response.json()) as AtlasManifest;
-    manifest.pages = Object.fromEntries(
-      Object.entries(manifest.pages).map(([id, page]) => [
-        id,
-        versioned(new URL(page, manifestUrl)),
-      ]),
-    );
-    await this.load(manifest);
-    return manifest;
-  }
-  async load(manifest: AtlasManifest): Promise<void> {
-    if (this.disposed) return;
-    this.manifest = manifest;
-    const framesByPage = new Map<string, [string, AtlasFrame][]>();
-    for (const entry of Object.entries(manifest.frames)) {
-      const id = entry[1].pageId;
-      const frames = framesByPage.get(id);
-      if (frames) frames.push(entry);
-      else framesByPage.set(id, [entry]);
-    }
-    for (const [id, url] of Object.entries(manifest.pages)) {
-      if (this.disposed) return;
-      let page = AtlasLoader.pages.get(url);
-      if (!page) {
-        page = { ready: Assets.load<Texture>(url), refs: 0 };
-        AtlasLoader.pages.set(url, page);
-      }
-      page.refs++;
-      this.urls.push(url);
-      const texture = await page.ready;
-      if (this.disposed) return;
-      texture.source.scaleMode = manifest.sampling ?? "linear";
-      for (const [name, f] of framesByPage.get(id) ?? [])
-        this.frames.set(
-          name,
-          new Texture({
-            source: texture.source,
-            frame: new Rectangle(f.x, f.y, f.width, f.height),
-          }),
-        );
-    }
-  }
-  /** Adopt an externally owned atlas page, including legacy CPU-packed art.
-   * Frame handles are owned here; the caller retains the page's lifetime. */
-  adopt(
-    page: Texture,
-    frames: Readonly<
-      Record<string, { x: number; y: number; width: number; height: number }>
-    >,
-  ) {
-    if (this.disposed) return;
-    for (const [name, f] of Object.entries(frames)) {
-      this.frames.get(name)?.destroy();
-      this.frames.set(
-        name,
-        new Texture({
-          source: page.source,
-          frame: new Rectangle(f.x, f.y, f.width, f.height),
-        }),
-      );
-    }
-  }
-  clip(id: string): PhaseClip {
-    return {
-      frames: (this.manifest?.clips?.[id] ?? []).map((name) => ({
-        texture: this.texture(name),
-        ...this.manifest!.frames[name],
-      })),
-      metadata:
-        this.manifest?.clipMetadata?.[id] ??
-        this.manifest?.clipMetadata?.[id.replace(/:\d+$/, "")],
-      mirrorable: false,
-    };
-  }
-  texture(id: string) {
-    return this.frames.get(id) ?? Texture.EMPTY;
-  }
-  dispose() {
-    this.disposed = true;
-    for (const t of this.frames.values()) t.destroy();
-    this.frames.clear();
-    for (const url of this.urls) {
-      const page = AtlasLoader.pages.get(url);
-      if (!page) continue;
-      page.refs--;
-      if (page.refs === 0)
-        void page.ready.then(
-          () => {
-            if (page.refs === 0 && AtlasLoader.pages.get(url) === page) {
-              AtlasLoader.pages.delete(url);
-              void Assets.unload(url);
-            }
-          },
-          () => {
-            if (AtlasLoader.pages.get(url) === page)
-              AtlasLoader.pages.delete(url);
-          },
-        );
-    }
-    this.urls = [];
-  }
-}
-export interface PhaseClip {
-  metadata?: SpriteClipMetadata;
-  frames: readonly {
-    texture: Texture;
-    duration?: number;
-    pivot?: { x: number; y: number };
-    trim?: { x: number; y: number };
-    markers?: readonly string[];
-    anchors?: {
-      hand?: { x: number; y: number };
-      weaponTip?: { x: number; y: number };
-    };
-  }[];
-  mirrorable?: boolean;
-}
 export class ClipPlayer {
   readonly sprite = new Sprite();
   sampledAnchors?: {
@@ -514,6 +351,11 @@ export class ClipPlayer {
       this.sprite.scale.x =
         Math.abs(this.sprite.scale.x) *
         (mirror && clip.mirrorable !== false ? -1 : 1);
+    } else {
+      this.sampledAnchors = undefined;
+      this.sampledPivot = { x: 0, y: 0 };
+      this.sprite.texture = Texture.EMPTY;
+      this.sprite.pivot.set(0, 0);
     }
     this.instance = instance;
     this.phase = p;
