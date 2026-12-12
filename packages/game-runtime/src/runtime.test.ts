@@ -188,3 +188,53 @@ describe("interpolation discontinuities", () => {
     });
   });
 });
+
+describe("reassigned input sources", () => {
+  it("cancels the displaced hold before pressing its replacement and ignores stale releases", () => {
+    const queue = new InputQueue();
+    queue.set("source", 0, "attack", true);
+    queue.set("source", 0, "heavy", true);
+    queue.set("source", 0, "attack", false);
+    expect(queue.consume().slots[0]).toMatchObject({
+      held: { attack: false, heavy: true },
+      edges: [
+        { action: "attack", kind: "pressed" },
+        { action: "attack", kind: "cancel" },
+        { action: "heavy", kind: "pressed" },
+      ],
+    });
+    queue.axis("source", 1, 64);
+    queue.set("source", 0, "heavy", false);
+    const { slots } = queue.consume();
+    expect(slots[0].edges).toEqual([{ action: "heavy", kind: "cancel" }]);
+    expect(slots[1].axes.moveX).toBe(64);
+  });
+
+  it("preserves other sources and reconciles a move between slots", () => {
+    const queue = new InputQueue();
+    queue.set("shared:1", 0, "jump", true);
+    queue.set("shared:2", 0, "jump", true);
+    queue.consume();
+    queue.set("shared:1", 1, "jump", true);
+    queue.set("shared:1", 0, "jump", false);
+    const { slots } = queue.consume();
+    expect(slots[0]).toMatchObject({ held: { jump: true }, edges: [] });
+    expect(slots[1]).toMatchObject({ held: { jump: true }, edges: [{ action: "jump", kind: "pressed" }] });
+    queue.cancelSource("shared:");
+    expect(queue.consume().slots.map(({ edges }) => edges)).toEqual([
+      [{ action: "jump", kind: "cancel" }],
+      [{ action: "jump", kind: "cancel" }],
+    ]);
+  });
+
+  it("discards the replacement too if displacing a source overflows the queue", () => {
+    const queue = new InputQueue();
+    queue.set("source", 0, "attack", true);
+    queue.set("edge", 0, "heavy", true);
+    for (let i = 0; i < 30; i++) queue.set("edge", 0, "heavy", i % 2 !== 0);
+    queue.set("source", 1, "guard", true);
+    expect(queue.consume().slots.every(({ held, edges }) =>
+      Object.values(held).every((down) => !down) && edges.every(({ kind }) => kind === "cancel"),
+    )).toBe(true);
+  });
+});

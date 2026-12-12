@@ -65,12 +65,24 @@ export class InputQueue<A extends string = Action> {
       !this.names.includes(action)
     )
       return;
-    if (down) this.sources.set(sourceId, { slot, action });
-    else this.sources.delete(sourceId);
+    const previous = this.sources.get(sourceId);
+    const matches = previous?.slot === slot && previous.action === action;
+    if (down) {
+      if (matches) return;
+      this.sources.set(sourceId, { slot, action });
+      if (previous?.action && !this.reconcile(previous.slot, previous.action, true)) return;
+    } else {
+      if (!matches) return;
+      this.sources.delete(sourceId);
+    }
+    this.reconcile(slot, action, cancel);
+  }
+
+  private reconcile(slot: number, action: A, cancel: boolean): boolean {
     const value = [...this.sources.values()].some(
       (s) => s.slot === slot && s.action === action,
     );
-    if (value === this.held[slot][action]) return;
+    if (value === this.held[slot][action]) return true;
     this.held[slot][action] = value;
     this.pending[slot].push({
       action,
@@ -79,7 +91,9 @@ export class InputQueue<A extends string = Action> {
     if (this.pending[slot].length > 32) {
       this.cancelAll(true);
       this.diagnostic("Input transition limit reached; controls canceled.");
+      return false;
     }
+    return true;
   }
 
   axis(sourceId: string, slot: number, value: number): void {
@@ -90,10 +104,12 @@ export class InputQueue<A extends string = Action> {
       !Number.isFinite(value)
     )
       return;
+    const previous = this.sources.get(sourceId);
     this.sources.set(sourceId, {
       slot,
       axis: Math.max(-127, Math.min(127, Math.round(value))),
     });
+    if (previous?.action) this.reconcile(previous.slot, previous.action, true);
   }
 
   cancelSource(prefix: string): void {
