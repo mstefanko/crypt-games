@@ -64,7 +64,9 @@ it("discards partially validated hockey clips before publishing a successful ret
       return { frames: id === firstClip ? [{ texture: stale }] : [] };
     return { frames: [{ texture: Texture.WHITE }] };
   });
-  vi.spyOn(AtlasLoader.prototype, "texture").mockReturnValue(Texture.WHITE);
+  vi.spyOn(AtlasLoader.prototype, "texture").mockImplementation(function (this: AtlasLoader, id: string) {
+    return this === load.mock.instances[1] && id === "hockey.floor" ? Texture.EMPTY : Texture.WHITE;
+  });
 
   try {
     await expect(presenter.loadSport("cryptcheck")).rejects.toThrow("Missing hockey clip");
@@ -72,6 +74,9 @@ it("discards partially validated hockey clips before publishing a successful ret
     expect(internals.sprites.has("hockey.floor")).toBe(false);
     expect(canvas.dataset.hockeyAtlasReady).toBeUndefined();
 
+    await expect(presenter.loadSport("cryptcheck")).rejects.toThrow("Missing hockey floor");
+    expect(internals.clipCache.has(firstClip)).toBe(false);
+    expect(internals.sprites.has("hockey.floor")).toBe(false);
     await presenter.loadSport("cryptcheck");
     expect(internals.clipCache.get(firstClip)?.frames[0].texture).toBe(Texture.WHITE);
   } finally {

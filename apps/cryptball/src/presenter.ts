@@ -576,7 +576,9 @@ export class CryptballPresenter {
           throw Error(`Missing rigid puck frame: ${i}`);
       const floorIndex = this.ground.getChildIndex(this.sprites.get("arena.polished")!) + 1;
       const meta = candidate.manifest?.frames["hockey.floor"];
-      const floor = new Sprite(candidate.texture("hockey.floor"));
+      const texture = candidate.texture("hockey.floor");
+      if (texture === Texture.EMPTY) throw Error("Missing hockey floor");
+      const floor = new Sprite(texture);
       floor.pivot.set(
         (meta?.pivot?.x ?? 0) - (meta?.trim?.x ?? 0),
         (meta?.pivot?.y ?? 0) - (meta?.trim?.y ?? 0),

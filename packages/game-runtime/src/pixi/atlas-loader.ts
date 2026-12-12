@@ -242,7 +242,7 @@ export class AtlasLoader {
     const manifest = this.manifest;
     const names = manifest?.clips && Object.hasOwn(manifest.clips, id) ? manifest.clips[id] : [];
     return {
-      frames: names.map(name => ({ texture: this.texture(name), ...manifest!.frames[name] })),
+      frames: names.map(name => ({ ...manifest!.frames[name], texture: this.texture(name) })),
       metadata: manifest?.clipMetadata?.[id] ?? manifest?.clipMetadata?.[id.replace(/:\d+$/, "")],
       mirrorable: false,
     };
