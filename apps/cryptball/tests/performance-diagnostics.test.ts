@@ -13,6 +13,13 @@ describe('performance diagnostic event recording', () => {
     expect(d.export().events).toHaveLength(12_000);
     expect(d.export().dropped).toBe(1);
   });
+  it('keeps the last valid frame timestamp when an invalid timestamp is discarded', () => {
+    const d = createPerformanceDiagnostics({ enabled: true });
+    d.frame(10, 1, 2);
+    d.frame(NaN, 1, 2);
+    d.frame(26, 1, 2);
+    expect(d.export().events.map(e => e.fields.intervalMs)).toEqual([0, 16]);
+  });
   it('records each input application/submission once and labels synthetic capture', () => {
     const d = createPerformanceDiagnostics({ enabled: true });
     const id = d.captureInput('synthetic', 10, 11);
