@@ -4,8 +4,8 @@ import { SnowballGamepad } from "../src/snowball-gamepad";
 afterEach(() => vi.unstubAllGlobals());
 
 it("samples movement, aim and action edges and requires a neutral controller after suspension", () => {
-  const buttons = Array.from({length: 16}, () => ({pressed: false}));
-  vi.stubGlobal("navigator", {getGamepads: () => [{connected: true, mapping: "standard", axes: [.05, -.8, .6, 0], buttons}]});
+  const buttons = Array.from({length: 16}, () => ({pressed: false, value: 0}));
+  vi.stubGlobal("navigator", {getGamepads: () => [{connected: true, mapping: "standard", id: "controller", index: 0, axes: [.05, -.8, .6, 0], buttons}]});
   const pad = new SnowballGamepad();
   expect(pad.sample()).toMatchObject({ move: {x: 0, y: -.8}, aim: {x: .6, y: 0} });
   for (const i of [0, 1, 2, 4, 5]) buttons[i].pressed = true;
@@ -21,8 +21,8 @@ it("samples movement, aim and action edges and requires a neutral controller aft
 });
 
 it.each([0, 2, 4, 5])("disconnect with button %i cancels only an unfinished throw", (button) => {
-  const buttons = Array.from({length: 16}, () => ({pressed: false}));
-  const controller = {index: 0, connected: true, mapping: "standard", axes: [0, 0, 0, 0], buttons};
+  const buttons = Array.from({length: 16}, () => ({pressed: false, value: 0}));
+  const controller = {index: 0, connected: true, mapping: "standard", id: "controller", axes: [0, 0, 0, 0], buttons};
   vi.stubGlobal("navigator", {getGamepads: () => [controller]});
   const pad = new SnowballGamepad();
   pad.sample();
@@ -36,8 +36,8 @@ it.each([0, 2, 4, 5])("disconnect with button %i cancels only an unfinished thro
 
 it("uses LB only for crouch and RB only for the dive edge", () => {
   const pad = new SnowballGamepad();
-  const buttons = Array.from({ length: 6 }, () => ({ pressed: false }));
-  vi.stubGlobal("navigator", { getGamepads: () => [{ buttons, axes: [], mapping: "standard", connected: true, index: 0 }] });
+  const buttons = Array.from({ length: 6 }, () => ({ pressed: false, value: 0 }));
+  vi.stubGlobal("navigator", { getGamepads: () => [{ buttons, axes: [], mapping: "standard", connected: true, index: 0, id: "controller" }] });
   pad.sample();
   buttons[4].pressed = true;
   expect(pad.sample()).toMatchObject({ duckHeld: true, slide: false });
@@ -50,7 +50,7 @@ it("uses LB only for crouch and RB only for the dive edge", () => {
 
 it("uses RT analog hysteresis and emits one primary edge across overlapping A and RT", () => {
   const buttons = Array.from({ length: 8 }, () => ({ pressed: false, value: 0 }));
-  vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, mapping: "standard", index: 0, axes: [], buttons }] });
+  vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, mapping: "standard", index: 0, id: "controller", axes: [], buttons }] });
   const pad = new SnowballGamepad();
   pad.sample();
   buttons[7].value = 0.51;
@@ -91,8 +91,8 @@ it("cancels an RT hold on same-slot replacement and re-arms after the replacemen
 });
 
 it("maps Y to a one-shot practice fake trigger", () => {
-  const buttons = Array.from({ length: 8 }, () => ({ pressed: false }));
-  vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, mapping: "standard", index: 0, axes: [], buttons }] });
+  const buttons = Array.from({ length: 8 }, () => ({ pressed: false, value: 0 }));
+  vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, mapping: "standard", index: 0, id: "controller", axes: [], buttons }] });
   const pad = new SnowballGamepad();
   pad.sample();
   buttons[3].pressed = true;
@@ -102,7 +102,7 @@ it("maps Y to a one-shot practice fake trigger", () => {
 
 it.each([false, true])("handles controller denial with an active throw: %s", (holding) => {
   const buttons = Array.from({ length: 8 }, () => ({ pressed: false, value: 0 }));
-  const controller = { connected: true, mapping: "standard", index: 0, axes: [], buttons };
+  const controller = { connected: true, mapping: "standard", index: 0, id: "controller", axes: [], buttons };
   let denied = !holding;
   const getGamepads = vi.fn(() => {
     if (denied) throw new DOMException("Controller access blocked", "SecurityError");
@@ -131,4 +131,22 @@ it.each([false, true])("handles controller denial with an active throw: %s", (ho
   pad.sample();
   buttons[7].value = 0.9;
   expect(pad.sample()?.strikePressed).toBe(true);
+});
+
+it.each(["axis", "button"])("treats a malformed controller %s as loss without releasing a charge", (control) => {
+  const buttons = Array.from({ length: 8 }, () => ({ pressed: false, value: 0 }));
+  const axes = [0, 0, 0, 0];
+  const controller = { connected: true, mapping: "standard", index: 0, id: "controller", axes, buttons };
+  const getGamepads = vi.fn(() => [controller]);
+  vi.stubGlobal("navigator", { getGamepads });
+  const pad = new SnowballGamepad();
+  pad.sample();
+  buttons[7].value = .8;
+  expect(pad.sample()?.strikePressed).toBe(true);
+  if (control === "axis") axes[2] = NaN;
+  else buttons[7].value = Infinity;
+  expect(pad.sample()).toMatchObject({ lost: true, cancel: true, strikeReleased: false });
+  pad.suspend();
+  expect(pad.sample()).toBeUndefined();
+  expect(getGamepads).toHaveBeenCalledTimes(3);
 });

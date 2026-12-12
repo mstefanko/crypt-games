@@ -14,7 +14,9 @@ export interface BrowserLifecycleOptions {
   onInputSuspension?: (suspended: boolean, reason?: string) => void;
   tick: () => void;
   frame: (time: number) => void;
-  cancelInput: () => void;
+  cancelInput: (reason?: "frame-error") => void;
+  /** A failed frame terminates this lifecycle. Recovery must start a fresh one. */
+  onFrameError?: (error: unknown) => void;
   onPause: (reason?: string) => void;
   onDebt: () => void;
   onPageExit: () => void;
@@ -28,6 +30,7 @@ export class BrowserLifecycle {
   private readonly abort = new AbortController();
   private raf?: number;
   private disposed = false;
+  private frameFaulted = false;
   private frameGeneration = 0;
   private focused = true;
   private suspended = false;
@@ -45,11 +48,13 @@ export class BrowserLifecycle {
       this.pause();
       options.onDebt();
     });
-    this.suspended = platform.document.hidden && !!options.releaseInputWhileVisible &&
+    this.suspended =
+      platform.document.hidden &&
+      !!options.releaseInputWhileVisible &&
       options.interruptionPolicy === "suspend-input";
     const signal = this.abort.signal;
     const interrupt = (reason?: string) => {
-      if (this.disposed) return;
+      if (this.disposed || this.frameFaulted) return;
       if (options.interruptionPolicy === "suspend-input") {
         options.cancelInput();
         this.reportInputSuspension(true, reason);
@@ -59,6 +64,7 @@ export class BrowserLifecycle {
       }
     };
     const interruptWindow = (reason: string) => {
+      if (this.disposed || this.frameFaulted) return;
       if (!platform.document.hidden && options.releaseInputWhileVisible?.())
         options.cancelInput();
       else interrupt(reason);
@@ -124,6 +130,7 @@ export class BrowserLifecycle {
   private reportInputSuspension(suspended: boolean, reason?: string): void {
     if (
       this.disposed ||
+      this.frameFaulted ||
       this.options.interruptionPolicy !== "suspend-input" ||
       this.suspended === suspended
     )
@@ -147,12 +154,26 @@ export class BrowserLifecycle {
     return this.raf === undefined ? 0 : 1;
   }
   schedule(): void {
-    if (this.disposed || this.raf !== undefined) return;
+    if (this.disposed || this.frameFaulted || this.raf !== undefined) return;
     const generation = this.frameGeneration;
     this.raf = this.platform.requestFrame((time) => {
       if (generation !== this.frameGeneration) return;
       this.raf = undefined;
-      if (!this.disposed) this.options.frame(time);
+      if (this.disposed) return;
+      try {
+        this.options.frame(time);
+      } catch (error) {
+        if (this.disposed) throw error;
+        this.frameFaulted = true;
+        this.stopFrames();
+        this.stopClock();
+        try {
+          this.options.cancelInput("frame-error");
+        } finally {
+          if (this.options.onFrameError) this.options.onFrameError(error);
+          else throw error;
+        }
+      }
     });
   }
   advance(time: number, rate = 1): number {
@@ -165,10 +186,10 @@ export class BrowserLifecycle {
   /** A user/browser interruption also cancels input. */
   pause(): void {
     this.stopClock();
-    this.options.cancelInput();
+    if (!this.frameFaulted) this.options.cancelInput();
   }
   resume(): void {
-    if (!this.disposed) this.scheduler.resume();
+    if (!this.disposed && !this.frameFaulted) this.scheduler.resume();
   }
   dispose(): void {
     if (this.disposed) return;
