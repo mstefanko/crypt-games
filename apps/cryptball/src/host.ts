@@ -139,12 +139,15 @@ export async function mountCryptball() {
   rendererNotice.append(rendererMessage, rendererRetry);
   game.append(rendererNotice);
   let rendererStatus: CourtStatus = "classic";
+  let classicBackground: number;
   let settingsRendererStatus: (() => void) | undefined;
   let lastCourtFrame: CourtFrame | undefined;
   const court = new CourtController(canvas, status => {
     rendererStatus = status;
     presenter.setDiorama(status === "three");
-    stage.app.renderer.background.alpha = status === "three" ? 0 : 1;
+    const background = stage.app.renderer.background;
+    background.color = status === "three" ? 0 : classicBackground;
+    background.alpha = status === "three" ? 0 : 1;
     if (status !== "three") lastCourtFrame = undefined;
     const message = rendererFallbackMessage();
     rendererNotice.hidden = !message;
@@ -3456,6 +3459,7 @@ export async function mountCryptball() {
   menu("Opening the gates", "Loading court and athletes…", []);
   try {
     await stage.init();
+    classicBackground = stage.app.renderer.background.color.toNumber();
     stage.app.renderer.background.alpha = 1;
     resize();
     await presenter.init((progress) => {

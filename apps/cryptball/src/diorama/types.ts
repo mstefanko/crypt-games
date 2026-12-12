@@ -20,6 +20,7 @@ export interface CourtFrame {
   state: Observation;
   tick: number;
   reduced: boolean;
+  weatherSeconds?: number; // Ambient time excludes pauses and hidden tabs.
   events: readonly CryptballEvent[];
   actors: readonly CourtActor[];
   balls: readonly CourtBall[];

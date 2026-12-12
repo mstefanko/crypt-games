@@ -1,3 +1,4 @@
+import { boundedBackingScale } from "@onepage/game-runtime/presentation/camera-math";
 import type { SportId } from "../contract";
 import type { CourtFrame, CourtSurface, CourtView, CreateCourt } from "./types";
 
@@ -21,6 +22,8 @@ export function courtView(
 interface Attempt {
   canvas?: HTMLCanvasElement;
   surface?: CourtSurface;
+  boosted?: boolean;
+  originalResolution?: boolean;
   timer: ReturnType<typeof setTimeout>;
   abort: AbortController;
 }
@@ -89,16 +92,16 @@ export class CourtController {
     if (this.stableFrames >= 6) return true;
     if (++this.startupFrames < 36) return false;
     if (!this.ready || force3D) return true;
-    this.retire("slow");
+    this.handleSlow();
     this.beginWarmup();
     return false;
   }
 
   /** The scheduler can pause before the sustained-frame watchdog has a
-   * chance to run. A second recent debt pause is enough to switch views. */
+   * chance to run. Two recent debt pauses indicate a slow renderer. */
   noteDebt(now: number) {
     if (!this.ready) return;
-    if (now - this.lastDebt < 12000) this.retire("slow");
+    if (now - this.lastDebt < 12000) this.handleSlow();
     else this.lastDebt = now;
   }
 
@@ -112,18 +115,28 @@ export class CourtController {
       this.setStatus("classic");
       return;
     }
+    const { canvas } = attempt;
+    const { width, height, style } = this.canvas;
+    // The viewport supplies the CSS size without a layout read. The camera
+    // and pointer transform still use Pixi's logical size.
+    const dpr = this.canvas.ownerDocument.defaultView?.devicePixelRatio || 1;
+    const requestedScale = attempt.originalResolution ? 1 : Math.max(1,
+      Math.min(2, parseFloat(style.width) * dpr / width, parseFloat(style.height) * dpr / height) || 1);
+    const scale = boundedBackingScale(width, height, requestedScale, 1280, 960);
+    const worldWidth = Math.round(width * scale);
+    const worldHeight = Math.round(height * scale);
+    attempt.boosted = worldWidth > width || worldHeight > height;
     const start = performance.now();
     try {
-      attempt.surface.draw(frame, view, this.canvas.width, this.canvas.height);
+      attempt.surface.draw(frame, view, worldWidth, worldHeight);
     } catch {
       this.retire("unavailable");
       return;
     }
     // A renderer can report context loss during the draw itself.
     if (this.attempt !== attempt) return;
-    const { canvas } = attempt;
-    canvas.style.width = this.canvas.style.width;
-    canvas.style.height = this.canvas.style.height;
+    if (canvas.style.width !== style.width) canvas.style.width = style.width;
+    if (canvas.style.height !== style.height) canvas.style.height = style.height;
     if (!canvas.parentNode) this.canvas.after(canvas);
     this.setStatus("three");
     if (sampleTime === undefined) return;
@@ -136,7 +149,18 @@ export class CourtController {
     if (previous === undefined) return;
     const slow = sampleTime - previous > SLOW_FRAME_MS || performance.now() - start > SLOW_FRAME_MS;
     this.slowScore = slow ? this.slowScore + 1 : Math.max(0, this.slowScore - 2);
-    if (this.slowScore >= SLOW_SCORE_LIMIT) this.retire("slow");
+    if (this.slowScore >= SLOW_SCORE_LIMIT) this.handleSlow();
+  }
+
+  private handleSlow() {
+    if (!this.attempt?.boosted || this.attempt.originalResolution) {
+      this.retire("slow");
+      return;
+    }
+    this.attempt.originalResolution = true;
+    this.warmFrames = 0;
+    this.lastDebt = -Infinity;
+    this.suspendMeasurement();
   }
 
   suspendMeasurement() {

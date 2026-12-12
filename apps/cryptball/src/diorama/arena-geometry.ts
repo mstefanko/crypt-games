@@ -30,22 +30,30 @@ export class Batch {
   private readonly positions: number[] = [];
   private readonly colors: number[] = [];
 
+  constructor(private readonly vertexAlpha = false) {}
+
   triangle(a: Vector3, b: Vector3, c: Vector3, paint: Paint): void {
     this.gradient(a, b, c, paint, paint, paint);
   }
 
-  private gradient(a: Vector3, b: Vector3, c: Vector3, ca: Paint, cb: Paint, cc: Paint): void {
+  gradient(a: Vector3, b: Vector3, c: Vector3, ca: Paint, cb: Paint, cc: Paint,
+    alphaA = 1, alphaB = 1, alphaC = 1): void {
     this.positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    for (const value of [ca, cb, cc]) {
+    const paint = (value: Paint, alpha: number) => {
       const color = value instanceof Color ? value : new Color(value);
       this.colors.push(color.r, color.g, color.b);
-    }
+      if (this.vertexAlpha) this.colors.push(alpha);
+    };
+    paint(ca, alphaA);
+    paint(cb, alphaB);
+    paint(cc, alphaC);
   }
 
-  shadedQuad(points: readonly [Vector3, Vector3, Vector3, Vector3], far: Paint, near: Paint): void {
+  shadedQuad(points: readonly [Vector3, Vector3, Vector3, Vector3], colors: readonly [Paint, Paint, Paint, Paint]): void {
     const [a, b, c, d] = points;
-    this.gradient(a, b, c, far, far, near);
-    this.gradient(a, c, d, far, near, near);
+    const [ca, cb, cc, cd] = colors;
+    this.gradient(a, b, c, ca, cb, cc);
+    this.gradient(a, c, d, ca, cc, cd);
   }
 
   face(points: readonly Vector3[], paint: Paint): void {
@@ -87,16 +95,10 @@ export class Batch {
     this.prism(offsets.map(offset => a.clone().add(offset)), offsets.map(offset => b.clone().add(offset)), paint);
   }
 
-  pool(x: number, depth: number, radius: number, paint: number): void {
-    const perimeter = ellipse(x, depth, radius, radius * 0.48, 16);
-    for (let i = 1; i < perimeter.length; i++)
-      this.gradient(art(x, depth, 0.08), art(...perimeter[i - 1], 0.08), art(...perimeter[i], 0.08), paint, 0, 0);
-  }
-
   mesh(name: string, material = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })): Mesh<BufferGeometry, MeshBasicMaterial> {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new Float32BufferAttribute(this.positions, 3));
-    geometry.setAttribute("color", new Float32BufferAttribute(this.colors, 3));
+    geometry.setAttribute("color", new Float32BufferAttribute(this.colors, this.vertexAlpha ? 4 : 3));
     geometry.computeBoundingSphere();
     const mesh = new Mesh(geometry, material);
     mesh.name = name;

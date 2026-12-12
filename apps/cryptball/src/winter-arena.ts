@@ -404,8 +404,15 @@ export class WinterArena {
   }
 
   setDiorama(active: boolean) {
+    if (this.backdrop.renderable === !active) return;
     this.backdrop.renderable = !active;
+    this.weather.renderable = !active;
     for (const { art } of this.coverSprites) art.renderable = !active;
+    this.clearTracks();
+    if (!active) {
+      this.positionFlakes();
+      this.drawSteam();
+    }
   }
 
   clearImpacts() {
@@ -424,6 +431,7 @@ export class WinterArena {
 
   step(id: string, foot: Foot, tick: number, stride: number, running: boolean, diving: boolean, visible: boolean,
     airborneMove?: { ready: number; airborne: boolean }, feetFirst = false) {
+    if (!this.backdrop.renderable) return;
     if (!visible) {
       this.steps.delete(id);
       return;
@@ -501,6 +509,8 @@ export class WinterArena {
     }
   }
 
+  get weatherSeconds() { return this.snowfallSeconds; }
+
   suspendWeather() {
     this.snowfallActive = false;
   }
@@ -532,20 +542,14 @@ export class WinterArena {
     const active = this.weather.visible && weatherActive;
     if (active && this.snowfallActive && weatherDelta > 0) {
       this.snowfallSeconds += Math.min(weatherDelta, 50) / 1000;
-      this.positionFlakes();
+      if (this.weather.renderable) this.positionFlakes();
     }
     this.snowfallActive = active;
-    for (const [i, puff] of this.steam.entries()) {
-      puff.visible = this.weather.visible;
-      if (!puff.visible) continue;
-      const t = (this.snowfallSeconds / 3.8 + i / this.steam.length) % 1;
-      this.frame(puff, `winter.steam-${1 + Math.floor(t * 4)}`);
-      puff.position.set(Math.round(this.chimney.x + t * t * 19), Math.round(this.chimney.y - 3 - t * 29));
-      puff.scale.set(.5 + .68 * t);
-      puff.alpha = .6 * Math.sin(t * Math.PI);
+    if (this.backdrop.renderable) {
+      this.drawSteam();
+      if (reducedMotion) this.clearTracks();
+      else this.drawTracks(tick);
     }
-    if (reducedMotion) this.clearTracks();
-    else this.drawTracks(tick);
     while (this.impacts.length && tick - this.impacts[0].tick >= 18) this.impacts.shift();
     for (const [i, sprite] of this.snowSplats.entries()) {
       const impact = this.impacts[i];
@@ -561,6 +565,18 @@ export class WinterArena {
       sprite.position.set(impact.x, impact.y - impact.lift);
       sprite.zIndex = impact.depth;
       sprite.alpha = reducedMotion ? .84 : Math.min(1, (18 - age) / 10);
+    }
+  }
+
+  private drawSteam() {
+    for (const [i, puff] of this.steam.entries()) {
+      puff.visible = this.weather.visible;
+      if (!puff.visible) continue;
+      const t = (this.snowfallSeconds / 3.8 + i / this.steam.length) % 1;
+      this.frame(puff, `winter.steam-${1 + Math.floor(t * 4)}`);
+      puff.position.set(Math.round(this.chimney.x + t * t * 19), Math.round(this.chimney.y - 3 - t * 29));
+      puff.scale.set(.5 + .68 * t);
+      puff.alpha = .6 * Math.sin(t * Math.PI);
     }
   }
 }

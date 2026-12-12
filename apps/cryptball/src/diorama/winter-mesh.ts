@@ -48,6 +48,11 @@ export class WinterMesh {
     this.triangle(a, c, d, rgb, far, far);
   }
 
+  shadedQuad(a: Point, b: Point, c: Point, d: Point, colors: readonly [number, number, number, number]) {
+    this.triangle(a, b, c, colors[0], colors[1], colors[2]);
+    this.triangle(a, c, d, colors[0], colors[2], colors[3]);
+  }
+
   /** A timber, block of ice or sill with a broad top and a stepped bevel. */
   block(x: number, y: number, z: number, width: number, depth: number, height: number,
     side: number, top: number, bevel = 0) {

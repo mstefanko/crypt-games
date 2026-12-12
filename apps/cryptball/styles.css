@@ -56,14 +56,14 @@ button:active {
   position: absolute;
   inset: 0;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   overflow: hidden;
   isolation: isolate;
 }
+#stage > canvas { grid-area: 1 / 1; }
 #stage > canvas:first-child { position: relative; z-index: 1; }
 #stage > canvas[data-diorama] {
-  position: absolute;
-  inset: 0 auto auto 0;
   image-rendering: pixelated;
   pointer-events: none;
 }
@@ -1457,7 +1457,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   --play-left: max(8px, env(safe-area-inset-left));
 }
 #game[data-surface="menu"] #stage canvas { align-self: start; }
-#game[data-surface="match"] #stage { display: block; }
+#game[data-surface="match"] #stage { align-items: start; }
 #game[data-surface="match"] #hud {
   inset: var(--play-top) auto auto 50%;
   translate: -50% 0;

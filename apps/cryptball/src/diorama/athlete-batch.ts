@@ -4,8 +4,11 @@ import {
   MeshBasicMaterial, MeshLambertMaterial, Quaternion, Shape, Vector3,
   type BufferGeometry, type Material,
 } from "three";
+import { SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS } from "../../sim/modes/snowball/spec";
+import { feltBrimGeometry, tailoredGeometry } from "./athlete-sculpt";
+import type { PoseBounds } from "./pose-bounds";
 
-type Solid = "bevel" | "box" | "gem" | "round" | "disc" | "pentagon" | "cone";
+type Solid = "bevel" | "box" | "gem" | "round" | "disc" | "pentagon" | "cone" | "tailored" | "brim";
 const solidGeometry: Record<Solid, () => BufferGeometry> = {
   bevel: () => {
     const shape = new Shape();
@@ -27,10 +30,12 @@ const solidGeometry: Record<Solid, () => BufferGeometry> = {
   disc: () => new CylinderGeometry(.5, .5, 1, 12, 1),
   pentagon: () => new CylinderGeometry(.5, .5, 1, 5, 1),
   cone: () => new CylinderGeometry(.15, .5, 1, 7, 1),
+  tailored: tailoredGeometry,
+  brim: feltBrimGeometry,
 };
 
-function solidMaterial(unlit = false) {
-  const material = unlit ? new MeshBasicMaterial() : new MeshLambertMaterial();
+function solidMaterial(unlit = false, vertexColors = false) {
+  const material = unlit ? new MeshBasicMaterial() : new MeshLambertMaterial({ vertexColors });
   // Ordered coverage lets translucent knocked-out athletes and reconciliation
   // corrections retain per-pixel depth with opaque, shared geometry.
   material.onBeforeCompile = shader => {
@@ -53,6 +58,7 @@ function solidMaterial(unlit = false) {
 export class PartInstances {
   readonly mesh: InstancedMesh;
   readonly opacity: InstancedBufferAttribute;
+  dropped = 0;
   constructor(root: Group, geometry: BufferGeometry, material: Material, capacity: number) {
     this.opacity = new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage);
     geometry.setAttribute("partAlpha", this.opacity);
@@ -66,7 +72,10 @@ export class PartInstances {
     root.add(this.mesh);
   }
   push(matrix: Matrix4, color: Color, alpha: number) {
-    if (this.mesh.count >= this.opacity.count) return -1;
+    if (this.mesh.count >= this.opacity.count) {
+      this.dropped++;
+      return -1;
+    }
     const index = this.mesh.count++;
     this.mesh.setMatrixAt(index, matrix);
     this.mesh.setColorAt(index, color);
@@ -75,6 +84,7 @@ export class PartInstances {
   }
   reset() {
     this.mesh.count = 0;
+    this.dropped = 0;
   }
   finish() {
     if (!this.mesh.count) return;
@@ -99,23 +109,29 @@ export class AthleteBatch {
   private readonly white = new Color(0xd1f2ff);
   private readonly direction = new Vector3();
   private readonly up = new Vector3(0, 1, 0);
+  bounds?: PoseBounds;
   alpha = 1;
   flash = false;
 
   constructor() {
     this.root.name = "athletes-and-projectiles";
     const material = solidMaterial();
+    const carved = solidMaterial(false, true);
     this.batches = {
       bevel: new PartInstances(this.root, solidGeometry.bevel(), material, 640),
       box: new PartInstances(this.root, solidGeometry.box(), material, 400),
-      gem: new PartInstances(this.root, solidGeometry.gem(), material, 180),
+      gem: new PartInstances(this.root, solidGeometry.gem(), material, 224),
       round: new PartInstances(this.root, solidGeometry.round(), material, 100),
       disc: new PartInstances(this.root, solidGeometry.disc(), material, 180),
       pentagon: new PartInstances(this.root, solidGeometry.pentagon(), material, 36),
       cone: new PartInstances(this.root, solidGeometry.cone(), material, 32),
+      tailored: new PartInstances(this.root, solidGeometry.tailored(), carved, SNOWBALL_SEATS * 20),
+      brim: new PartInstances(this.root, solidGeometry.brim(), carved, SNOWBALL_SEATS),
     };
     for (const [shape, batch] of Object.entries(this.batches)) batch.mesh.name = `athlete-${shape}`;
-    this.light = new PartInstances(this.root, solidGeometry.gem(), solidMaterial(true), 128);
+    // Eight charge clusters plus every charged flight's eight tail pieces
+    // and its ground dot. Leave space for glow in other court modes.
+    this.light = new PartInstances(this.root, solidGeometry.gem(), solidMaterial(true), SNOWBALL_SEATS * 3 + SNOWBALL_MAX_SHOTS * 9 + 16);
     this.light.mesh.name = "athlete-light";
   }
 
@@ -126,8 +142,13 @@ export class AthleteBatch {
     this.flash = false;
   }
   finish() {
-    for (const batch of Object.values(this.batches)) batch.finish();
+    let dropped = this.light.dropped;
+    for (const batch of Object.values(this.batches)) {
+      batch.finish();
+      dropped += batch.dropped;
+    }
     this.light.finish();
+    return dropped;
   }
   part(parent: Matrix4, shape: Solid, color: number, x: number, y: number, z: number,
     width: number, height: number, depth: number, pitch = 0, yaw = 0, roll = 0,
@@ -151,6 +172,7 @@ export class AthleteBatch {
   private submit(parent: Matrix4, target: PartInstances, color: number, alpha: number) {
     if (alpha <= 0) return;
     this.matrix.premultiply(parent);
+    this.bounds?.part(this.matrix);
     this.color.setHex(color);
     if (this.flash) this.color.lerp(this.white, .35);
     target.push(this.matrix, this.color, alpha);

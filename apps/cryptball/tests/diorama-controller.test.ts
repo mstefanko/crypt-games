@@ -5,8 +5,8 @@ import type { CourtFrame, CourtSurface } from "../src/diorama/types";
 
 class Canvas extends EventTarget {
   readonly dataset: Record<string, string> = {};
-  readonly style = { width: "1001px", height: "595px" };
-  readonly ownerDocument = { createElement: () => new Canvas() };
+  readonly style = { width: "950px", height: "565px" };
+  readonly ownerDocument = { createElement: () => new Canvas(), defaultView: { devicePixelRatio: 1 } };
   width = 950;
   height = 565;
   parentNode?: Canvas;
@@ -30,6 +30,8 @@ const frame = (sportId: CourtFrame["state"]["sportId"] = "cryptball"): CourtFram
 describe("diorama court lifecycle", () => {
   it("loads only in an eligible match and inserts one underlay after its first successful draw", async () => {
     const canvas = new Canvas();
+    canvas.style.width = "1001px";
+    canvas.style.height = "595px";
     const surface = { draw: vi.fn(), dispose: vi.fn() };
     const createCourt = vi.fn(async () => surface);
     const load = vi.fn(async () => ({ createCourt }));
@@ -46,7 +48,7 @@ describe("diorama court lifecycle", () => {
     controller.draw(first, view);
     expect(canvas.next?.style).toEqual(canvas.style);
     expect(canvas.dataset.courtRenderer).toBe("three");
-    expect(surface.draw).toHaveBeenCalledWith(first, view, 950, 565);
+    expect(surface.draw).toHaveBeenCalledWith(first, view, 1000, 595);
     canvas.width = 407;
     canvas.height = 715;
     canvas.style.width = "402px";
@@ -61,6 +63,36 @@ describe("diorama court lifecycle", () => {
     expect(canvas.next).toBeUndefined();
     expect(canvas.dataset.courtRenderer).toBe("classic");
   });
+
+  it.each([
+    [640, 400, 1280, 800, 1, 1280, 800],
+    [640, 400, 640, 400, 2, 1280, 800],
+    [640, 400, 640, 400, 1, 640, 400],
+    [336, 728, 390, 844, 2, 443, 960],
+    [800, 500, 1440, 900, 3, 1280, 800],
+    [300, 200, 800, 500, 3, 600, 400],
+    [500, 400, 300, 250, 1, 500, 400],
+    [333, 961, 390, 844, 2, 333, 960],
+  ])("uses bounded world pixels for %i×%i Pixi, %i×%i CSS and DPR %i",
+    async (width, height, cssWidth, cssHeight, dpr, worldWidth, worldHeight) => {
+      const canvas = new Canvas();
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.width = `${cssWidth}px`;
+      canvas.style.height = `${cssHeight}px`;
+      canvas.ownerDocument.defaultView.devicePixelRatio = dpr;
+      const surface = { draw: vi.fn(), dispose: vi.fn() };
+      const controller = new CourtController(canvas as unknown as HTMLCanvasElement, vi.fn(), async () =>
+        ({ createCourt: async () => surface }));
+      controller.select("cryptball", "auto");
+      await nextMicrotask();
+      const state = frame();
+      controller.draw(state, view);
+      expect(surface.draw).toHaveBeenCalledExactlyOnceWith(state, view, worldWidth, worldHeight);
+      expect(canvas.next?.style).toEqual({ width: `${cssWidth}px`, height: `${cssHeight}px` });
+      expect([canvas.width, canvas.height]).toEqual([width, height]);
+      controller.dispose();
+    });
 
   it("keeps a failed view retired across title and sport changes until retry or preference change", async () => {
     const canvas = new Canvas();
@@ -182,6 +214,57 @@ describe("diorama court lifecycle", () => {
     expect(changed).toHaveBeenLastCalledWith("three");
     controller.noteDebt(17000);
     expect(changed).toHaveBeenLastCalledWith("slow");
+  });
+
+  it.each(["frames", "warmup", "debt"] as const)("steps down on slow %s before retiring", async trigger => {
+    const canvas = new Canvas();
+    canvas.width = 640;
+    canvas.height = 400;
+    canvas.ownerDocument.defaultView.devicePixelRatio = 2;
+    const surface = { draw: vi.fn(), dispose: vi.fn() };
+    const changed = vi.fn();
+    const createCourt = vi.fn(async () => surface);
+    const controller = new CourtController(canvas as unknown as HTMLCanvasElement, changed, async () => ({ createCourt }));
+    controller.select("cryptball", "auto");
+    await nextMicrotask();
+    const state = frame();
+    const draw = (sample?: number) => controller.draw(state, view, sample);
+    draw();
+    expect(surface.draw).toHaveBeenLastCalledWith(state, view, 1280, 800);
+    const slow = (at: number) => {
+      if (trigger === "frames") {
+        for (let i = 0; i < 57; i++) draw(at + i * 40);
+        expect(changed).toHaveBeenLastCalledWith("three");
+        draw(at + 57 * 40);
+      } else if (trigger === "warmup") {
+        for (let i = 0; i < 35; i++) expect(controller.warmed(60, false)).toBe(false);
+        expect(changed).toHaveBeenLastCalledWith("three");
+        expect(controller.warmed(60, false)).toBe(false);
+      } else {
+        controller.noteDebt(at);
+        expect(changed).toHaveBeenLastCalledWith("three");
+        controller.noteDebt(at + 500);
+      }
+    };
+    slow(0);
+    expect(changed.mock.calls).toEqual([["loading"], ["three"]]);
+    expect(createCourt).toHaveBeenCalledTimes(1);
+    expect(surface.dispose).not.toHaveBeenCalled();
+    for (let i = 0; i < 20; i++) draw();
+    expect(surface.draw).toHaveBeenLastCalledWith(state, view, 640, 400);
+    canvas.width = 330;
+    canvas.height = 570;
+    draw();
+    expect(surface.draw).toHaveBeenLastCalledWith(state, view, 330, 570);
+    slow(5000);
+    expect(changed).toHaveBeenLastCalledWith("slow");
+    expect(surface.dispose).toHaveBeenCalledTimes(1);
+    controller.retry();
+    await nextMicrotask();
+    draw();
+    expect(changed).toHaveBeenLastCalledWith("three");
+    expect(surface.draw).toHaveBeenLastCalledWith(state, view, 556, 960);
+    controller.dispose();
   });
 
   it("bounds a stalled import and permits an immediate retry without an existing context", async () => {

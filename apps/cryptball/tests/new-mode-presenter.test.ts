@@ -270,3 +270,24 @@ it('guardian modules follow pose sockets at legal sizes and keep broken cover lo
   expect(canvas.dataset.guardianPose).toBe('rubble');expect(sprites.get('mode.weapon')!.visible).toBe(false);
   presenter.dispose();
 });
+
+it("puts a crowded 3D Teams tag beside its player instead of over the teammate behind", () => {
+  const { presenter } = setup("snowball-teams");
+  const winterAtlas = new AtlasLoader();
+  winterAtlas.manifest = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifest.json", import.meta.url), "utf8"));
+  Object.assign(presenter, { winter: new WinterArena(winterAtlas, new Container()), winterAtlas });
+  const state = createCryptballSession({ sportId: "snowball-teams", mode: "practice" }).observe();
+  state.phase = "play";
+  const [back, front] = state.players;
+  Object.assign(back, { x: -190 * 256, y: -67 * 256 });
+  Object.assign(front, { x: -180 * 256, y: -18 * 256 });
+  const foot = projectCourt(front.x / 256, front.y / 256, "snowball-teams");
+  presenter.setDiorama(true);
+  presenter.render(state, [], false, {}, 10, 1, true, false, false, null, undefined, true);
+  const labels = (presenter as unknown as { labels: Map<string, Container> }).labels;
+  const tag = labels.get(`player-name.winter.${front.id}`)!;
+  expect(tag.visible).toBe(true);
+  expect(tag.x).toBeLessThan(foot.x - 18);
+  expect(Math.abs(tag.y - (foot.y - 23))).toBeLessThan(1);
+  presenter.dispose();
+});

@@ -1,66 +1,92 @@
-import { AdditiveBlending, DoubleSide, Group, MeshBasicMaterial } from "three";
+import { Group } from "three";
 import { TEAM_IDS, TEAMS, type TeamId } from "../../sim/team-identities";
+import { buildAtmosphere, HALL_FIXTURES } from "./arena-atmosphere";
 import { HALL_STYLE, type HallSport } from "./arena-floor";
-import { art, Batch, ellipse, mix, variant, type Point } from "./arena-geometry";
+import { art, Batch, mix, variant, type Point } from "./arena-geometry";
 
 const CAST = [0x9c665d, 0xcb957a, 0x73505c, 0x684653, 0xd2a186, 0x7b5867];
-const COATS = [0x43446c, 0x4d6c73, 0x785a6b, 0x59648c, 0x7a6867, 0x383d58, 0x3e5963];
+const COATS = [0x48446c, 0x46707a, 0x82546c, 0x586483, 0x9a7054, 0x393d56, 0x416158];
 
-function spectator(batch: Batch, x: number, depth: number, base: number, seed: number): void {
-  const stature = 0.84 + variant(seed + 61) * 0.3;
+function spectator(batch: Batch, sport: HallSport, x: number, depth: number, base: number, seed: number, row: number): void {
+  const stance = variant(seed + 34);
+  const stature = (stance < 0.23 ? 0.72 : 0.88) + variant(seed + 61) * 0.25;
   const at = (a: number, y: number, z: number) => art(x + a * stature, depth + y, base + z * stature);
-  const skin = CAST[Math.floor(variant(seed + 18) * CAST.length)];
-  const coat = COATS[Math.floor(variant(seed + 53) * COATS.length)];
-  const hair = variant(seed + 82) > 0.54 ? 0x3c2d3b : 0x725653;
+  const amber = Math.max(0, 1 - Math.min(Math.abs(x - 112), Math.abs(x - 528)) / 68);
+  const cool = Math.max(0, 1 - Math.min(Math.abs(x - 277), Math.abs(x - 363)) / 64);
+  const light = (color: number) => mix(color, 0x353349, row * 0.13)
+    .lerp(mix(0x765e54, 0xffbd86, amber), amber * 0.31)
+    .lerp(mix(0x46586a, HALL_STYLE[sport].fire, cool * 0.55), cool * 0.23);
+  const skin = light(CAST[Math.floor(variant(seed + 18) * CAST.length)]);
+  const coat = light(COATS[Math.floor(variant(seed + 53) * COATS.length)]);
+  const hair = light(variant(seed + 82) > 0.54 ? 0x3c2d3b : 0x725653);
   batch.beam(at(-1.25, 0.7, 0.55), at(-1.25, 2.4, 3), 1.35, 0x30354b);
   batch.beam(at(1.25, 0.7, 0.55), at(1.25, 2.4, 3), 1.35, 0x30354b);
   batch.prism(
     [at(-1.8, -1, 2.2), at(1.8, -1, 2.2), at(2, 1.6, 2.2), at(-2, 1.6, 2.2)],
     [at(-2.65, -1, 6), at(2.65, -1, 6), at(2.5, 1.6, 6), at(-2.5, 1.6, 6)], coat);
-  const cheers = variant(seed + 99) > 0.81;
+  const cheers = stance > 0.72;
   for (const side of [-1, 1]) {
     const up = cheers && (side < 0 || seed % 2 === 0);
     const elbow = at(side * 3.55, 1.2, up ? 7.8 : 4);
     const hand = at(side * (up ? 3.2 : 2.4), up ? 1 : 2.8, up ? 10 : 3.6);
-    batch.beam(at(side * 2.05, 0.5, 5.4), elbow, 1.35, coat);
-    batch.beam(elbow, hand, 1.2, coat);
+    batch.beam(at(side * 2.05, 0.5, 5.4), up ? elbow : hand, 1.35, coat);
+    if (up) batch.beam(elbow, hand, 1.2, coat);
     batch.ring(x + side * (up ? 3.2 : 2.4) * stature, depth + (up ? 1 : 2.8),
-      0.75 * stature, base + (up ? 9.9 : 3.7) * stature, base + (up ? 10.7 : 4.5) * stature, skin, 6, 0.8);
+      0.81 * stature, base + (up ? 9.9 : 3.7) * stature, base + (up ? 10.7 : 4.5) * stature, skin, 4, 0.8);
   }
   const head = 1.9 * stature;
-  batch.ring(x, depth + 0.2, head * 0.82, base + 6 * stature, base + 6.7 * stature, skin, 6, 1.2);
-  batch.ring(x, depth + 0.2, head, base + 6.7 * stature, base + 9.6 * stature, skin, 7, 0.83);
-  batch.ring(x, depth, head * 1.06, base + 9.25 * stature, base + 10.35 * stature, seed % 4 ? hair : coat, 7, 0.66);
-  if (seed % 4 === 0) batch.box(x - 2.2 * stature, depth + 0.4, 4.4 * stature, 1.7, base + 8.8 * stature, base + 9.25 * stature, coat);
-  if (seed % 3 === 0) batch.beam(at(-1.9, 1.65, 5.65), at(1.75, 1.65, 5.65), 0.77, 0x9d826c);
+  batch.ring(x, depth + 0.33, head, base + 6.1 * stature, base + 9.6 * stature, skin, 6, 0.89);
+  const hood = seed % 4 === 0;
+  batch.ring(x, depth, head * (hood ? 1.27 : 1.06), base + (hood ? 8.75 : 9.25) * stature,
+    base + (hood ? 11.4 : 10.35) * stature, hood ? coat : hair, 6, hood ? 0.49 : 0.72);
+  if (seed % 3 === 0 || hood) {
+    const scarf = light(seed % 2 ? 0xb18e68 : 0x8da699);
+    batch.face([at(-2, 1.64, 6), at(2, 1.64, 6), at(1.6, 1.64, 5.2), at(-1.6, 1.64, 5.2)], scarf);
+    batch.face([at(0.9, 1.69, 5.5), at(1.8, 1.69, 5.5), at(1.9, 1.69, 3.2), at(1.05, 1.69, 3.4)], scarf);
+  }
   for (const side of [-1, 1]) {
-    batch.face([at(side * 0.7 - 0.21, 1.34, 8.55), at(side * 0.7 + 0.21, 1.34, 8.55),
-      at(side * 0.7 + 0.21, 1.34, 8.15), at(side * 0.7 - 0.21, 1.34, 8.15)], 0x483944);
+    batch.face([at(side * 0.7 - 0.21, 1.4, 8.55), at(side * 0.7 + 0.21, 1.4, 8.55),
+      at(side * 0.7 + 0.21, 1.4, 8.05), at(side * 0.7 - 0.21, 1.4, 8.05)], 0x483944);
   }
 }
 
 function terraces(batch: Batch, sport: HallSport): void {
   const style = HALL_STYLE[sport];
   for (const [left, width, seed] of [[104, 157, 0], [379, 157, 120]] as const) {
-    batch.box(left - 6, 99, width + 12, 28, -0.1, 3.4, style.stone);
+    const facing = mix(style.stone, 0x20243b, 0.62);
+    const coping = mix(style.stone, style.trim, 0.29);
+    batch.box(left - 6, 99, width + 12, 28, -0.1, 3.4, facing);
     for (let row = 2; row >= 0; row--) {
       const height = 4 + row * 4.2;
       const depth = 117 - row * 5.7;
-      batch.box(left, depth - 0.4, width, 5.6, 0.1, height, style.stone);
-      batch.box(left - 0.5, depth + 4.2, width + 1, 1.7, height - 0.7, height + 0.15, 0x666380);
-      for (let col = 0; col < 14; col++) {
-        const index = seed + col + row * 17;
-        if (variant(index + 31) < 0.14) continue;
-        spectator(batch, left + 6 + col * 11 + variant(index) * 2.2,
-          depth + 0.5 + variant(index + 3) * 1.65, height - 0.03, index);
+      const aisle = left + (seed === 0 ? 64 : 85);
+      for (const [from, to] of [[left, aisle], [aisle + 8, left + width]]) {
+        batch.box(from, depth - 0.7, to - from, 5.9, 0.1, height, facing);
+        batch.box(from, depth + 3.9, to - from, 1.6, height - 0.65, height + 0.22, coping);
+      }
+      for (let step = 0; step < 2; step++) {
+        const top = height - 1.8 - step * 1.9;
+        batch.box(aisle, depth + step * 2.85, 8, 2.85, 0.08, top, style.stone);
+        batch.box(aisle + 0.25, depth + (step + 1) * 2.85 - 0.6, 7.5, 0.6, top, top + 0.22, coping);
+      }
+      for (let col = 0; col < 15; col++) {
+        const index = seed + col + row * 19;
+        const x = left + 5 + col * 10.4 + (row % 2 - 0.5) * 2 + variant(index) * 2;
+        if ((x > aisle - 3 && x < aisle + 11) || variant(index + 31) < 0.12) continue;
+        spectator(batch, sport, x, depth + 0.45 + variant(index + 3) * 1.65, height - 0.03, index, row);
       }
     }
-    batch.box(left - 5, 124, width + 10, 2.9, 0, 4.7, style.stone);
-    batch.box(left - 5, 124, width + 10, 3.2, 4.7, 5.5, style.trim);
-    for (let i = 0; i <= 8; i++) {
-      const x = left - 3 + i * (width + 3) / 8;
-      batch.box(x - 0.5, 123, 2.8, 4, 0, 6.6, 0x59617c);
-      batch.box(x - 0.95, 122.7, 3.7, 4.9, 6.6, 7.25, style.trim);
+    batch.box(left - 5, 123.5, width + 10, 2.5, 0, 4.7, facing);
+    batch.box(left - 5, 123.5, width + 10, 3.5, 4.7, 5.7, coping);
+    for (let i = 0; i < 8; i++) {
+      const x = left - 4 + i * (width + 6) / 7;
+      batch.box(x - 0.7, 123, 2.8, 4.15, 0, 6.6, style.stone);
+      batch.box(x - 1.35, 122.7, 4.1, 4.9, 6.6, 7.4, coping);
+      if (i === 7) continue;
+      const crown = x + (width + 6) / 14;
+      const recess = [[-8, 0.7], [-8, 2.15], [-5, 3.3], [0, 4.35], [5, 3.3], [8, 2.15], [8, 0.7]] as const;
+      batch.face(recess.map(([a, z]) => art(crown + a, 126.03, z)), 0x202438);
+      verticalPath(batch, crown, 126.4, 0, recess, 0.72, style.stone);
     }
   }
 }
@@ -134,6 +160,15 @@ function heraldry(sport: HallSport, side: 0 | 1, architecture: Batch) {
 function centerpiece(batch: Batch, sport: HallSport): void {
   const style = HALL_STYLE[sport];
   const x = 320.25, y = 118;
+  const plinth = mix(style.stone, 0x20243c, 0.45);
+  batch.box(x - 27, y - 7, 54, 16, -0.8, -0.05, plinth);
+  batch.box(x - 26, y - 6, 52, 13.5, -0.05, 1.1, mix(style.stone, style.trim, 0.19));
+  for (const side of [-1, 1]) {
+    const buttress = x + side * 30.5;
+    batch.box(buttress - 2.7, y - 8, 5.4, 13, -0.4, 2.7, plinth);
+    batch.box(buttress - 1.9, y - 8, 3.8, 8, 2.7, 9.7, style.stone);
+    batch.box(buttress - 2.8, y - 9, 5.6, 10, 9.7, 10.6, mix(style.stone, style.fire, 0.23));
+  }
   switch (sport) {
     case "cryptball":
       batch.box(x - 19, y - 5, 38, 10, 0, 3, style.stone);
@@ -161,8 +196,11 @@ function centerpiece(batch: Batch, sport: HallSport): void {
       batch.box(x - 25, y - 4, 50, 11, 0, 5, 0x52617b);
       batch.box(x - 23, y - 3, 46, 8, 5, 7, 0xabc1d2);
       for (const a of [-15, 0, 15]) {
-        batch.box(x + a - 5, y - 1, 10, 7, 7, 12, 0x7494a9);
-        batch.box(x + a - 4, y + 5, 8, 1, 9.5, 11.3, 0x91d3e1);
+        batch.box(x + a - 5, y - 1, 10, 6.25, 7, 12, 0x527487);
+        batch.box(x + a - 4, y + 5.25, 8, 0.6, 8, 10.7, 0x283b58);
+        batch.box(x + a - 5.3, y - 1.4, 10.6, 7.4, 12, 12.85, 0x91bbc9);
+        batch.face([art(x + a - 3, y + 5.88, 10.25), art(x + a + 2.8, y + 5.88, 10.25),
+          art(x + a + 1.9, y + 5.88, 9.45), art(x + a - 2.3, y + 5.88, 9.45)], 0x70bfd7);
       }
       break;
     case "rift-volley":
@@ -202,8 +240,9 @@ function sideGalleries(batch: Batch, sport: HallSport): void {
   for (const side of [-1, 1]) {
     const x = 320 + side * 278;
     const depth = 212;
-    batch.box(x - 13, depth - 9, 26, 18, -2, 1.2, style.stone);
-    batch.box(x - 12, depth - 8, 24, 16, 1.2, 2.2, style.trim);
+    batch.box(x - 14, depth - 10, 28, 20, -2, -0.5, mix(style.stone, 0x181c31, 0.58));
+    batch.box(x - 13, depth - 9, 26, 18, -0.5, 1.2, style.stone);
+    batch.box(x - 12, depth - 8, 24, 16, 1.2, 2.2, mix(style.stone, style.trim, 0.5));
     switch (sport) {
       case "cryptball": {
         const horn = [[-9, 9], [-7, 13], [-3, 13.5], [0, 10], [3, 13.5], [7, 13], [9, 9]] as const;
@@ -229,11 +268,10 @@ function sideGalleries(batch: Batch, sport: HallSport): void {
         break;
       case "cryptcheck":
         batch.box(x - 11, depth - 3, 22, 7, 2.2, 9.2, 0x4d6480);
-        batch.box(x - 12, depth - 4, 24, 9, 9.2, 10.3, 0x9ebbd1);
-        for (let i = 0; i < 7; i++) {
-          const a = x - 9 + i * 3;
-          batch.box(a, depth + 4.05, 1.4, 0.75, 4.2, 8, 0x252e4e);
-        }
+        batch.box(x - 9, depth + 4.01, 18, 0.45, 3.5, 8.6, 0x222e48);
+        for (let i = 0; i < 8; i++)
+          batch.beam(art(x - 8 + i * 2.27, depth + 4.5, 4), art(x - 8 + i * 2.27, depth + 4.5, 8.3), 0.64, 0x668094);
+        batch.box(x - 12, depth - 4, 24, 9, 9.2, 10.3, 0x8eb4ca);
         for (const a of [-9, 4, 8]) {
           batch.face([art(x + a, depth + 4.8, 10.4), art(x + a + 2.5, depth + 4.8, 10.4),
             art(x + a + 0.8, depth + 4.2, 7.3 - Math.abs(a) * 0.13)], 0x7cb1ce);
@@ -271,20 +309,21 @@ export function buildStands(sport: HallSport) {
   const style = HALL_STYLE[sport];
   const architecture = new Batch();
   const flames = new Batch();
-  const spill = new Batch();
   terraces(architecture, sport);
   centerpiece(architecture, sport);
   sideGalleries(architecture, sport);
   const clubs = [heraldry(sport, 0, architecture), heraldry(sport, 1, architecture)] as const;
 
-  const fixtures = [[62, 154], [578, 154], [277, 120], [363, 120], [27, 278], [614, 278]] as const;
-  for (const [i, [x, y]] of fixtures.entries()) {
+  for (const [i, [x, y]] of HALL_FIXTURES.entries()) {
     const tall = i === 0 || i === 1;
     const base = tall ? 13 : 8;
-    architecture.ring(x, y, 6.5, 0, 2.4, style.stone);
-    architecture.ring(x, y, 3.6, 2.4, base - 2, style.stone, 6, 0.77);
-    architecture.ring(x, y, 3.1, base - 2, base + 1.8, style.trim, 8, 1.54);
-    architecture.ring(x, y, 5.05, base + 1.4, base + 2.25, style.trim);
+    const bounce = mix(style.stone, style.fire, 0.18);
+    const rim = mix(style.trim, style.fire, 0.29);
+    architecture.ring(x, y, 7.3, 0, 1.2, mix(style.stone, 0x14192a, 0.5), 8, 0.9);
+    architecture.ring(x, y, 6.57, 1.2, 2.6, bounce, 8, 0.72);
+    architecture.ring(x, y, 3.6, 2.6, base - 2, style.stone, 6, 0.77);
+    architecture.ring(x, y, 3.1, base - 2, base + 1.8, bounce, 8, 1.54);
+    architecture.ring(x, y, 5.05, base + 1.8, base + 2.25, rim);
     if (sport === "cryptcheck" || sport === "rift-volley" || sport === "crypt-guardian") {
       flames.ring(x, y, 2.65, base + 2.5, base + 7, style.fire, 5, 0.75);
       flames.ring(x, y, 1.95, base + 7, base + (tall ? 13 : 10.5), style.core, 5, 0.1);
@@ -295,21 +334,15 @@ export function buildStands(sport: HallSport) {
       flames.ring(x + 1.7, y, 1.8, base + 4.3, base + 8.6, style.fire, 5, 0.07);
       flames.ring(x - 0.15, y + 0.65, 2.35, base + 2.5, base + 7.4, style.core, 6, 0.02);
     }
-    spill.pool(x, y, tall ? 26 : 19, style.fire);
   }
 
   const lamp = flames.mesh("lamp-flames");
-  const pool = spill.mesh("lamp-spill", new MeshBasicMaterial({
-    vertexColors: true, side: DoubleSide, transparent: true, forceSinglePass: true,
-    blending: AdditiveBlending, depthWrite: false, opacity: 0.17,
-  }));
   return {
-    objects: [architecture.mesh("terraces-and-fixtures"), ...clubs.map(club => club.group), lamp, pool],
+    objects: [architecture.mesh("terraces-and-fixtures"), ...clubs.map(club => club.group), lamp, buildAtmosphere(sport)],
     clubs,
     sample(tick: number, reduced: boolean) {
       const beat = reduced ? 0 : 0.62 * Math.sin(tick * 0.11) + 0.38 * Math.sin(tick * 0.19 + 1.2);
       lamp.material.color.setScalar(0.88 + beat * 0.12);
-      pool.material.opacity = 0.17 + beat * 0.033;
     },
   };
 }

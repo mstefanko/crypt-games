@@ -4,7 +4,9 @@ import { SNOW_TEAM_BALL_LIMIT } from "../../sim/modes/crypt-dodge/spec";
 import {
   SNOW_COVER, SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS,
 } from "../../sim/modes/snowball/spec";
-import type { CourtFrame } from "./types";
+import { addWeather } from "./winter-weather";
+import type { PoseBounds } from "./pose-bounds";
+import type { CourtFrame, CourtView } from "./types";
 import { buildCover, cabinChimney } from "./winter-cover";
 import { WinterMesh } from "./winter-mesh";
 import { addWinterRings } from "./winter-rings";
@@ -15,7 +17,7 @@ const maskLimit = SNOWBALL_SEATS + Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_L
 const groundDepth = 1 / DEPTH_SCALE;
 const lift = 1 / LIFT_SCALE;
 
-function addCover(group: Group, prop: (typeof SNOW_COVER)[number]) {
+function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: ReadonlyMap<string, PoseBounds>) {
   const batch = new WinterMesh();
   buildCover(batch, prop);
   const material = winterMaterial();
@@ -79,11 +81,11 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number]) {
     count.value = 0;
     for (const actor of frame.actors) {
       if (actor.alpha <= .08) continue;
-      const skating = actor.clip.startsWith("slide-") || actor.clip === "dive-extend" || actor.clip === "dive-land";
-      const crouching = skating || actor.clip === "duck" || actor.clip === "dive-kneel" || actor.clip === "gather";
-      const height = skating ? 24 : crouching ? 32 : 43;
-      const foot = actor.y - actor.lift;
-      mask(actor.x, foot - height / 2 + 1, skating ? 19.5 : 14.5, height / 2 + 5, (actor.y + .35) * DEPTH_SCALE);
+      const bounds = poses.get(actor.id);
+      if (!bounds || !(bounds.left < bounds.right && bounds.top < bounds.bottom)) continue;
+      const { left, right, top, bottom } = bounds;
+      mask((left + right) / 2, (top + bottom) / 2, (right - left) / 2 + 3, (bottom - top) / 2 + 3,
+        (actor.y + .35) * DEPTH_SCALE);
     }
     for (const ball of frame.balls) {
       if (ball.holderId !== null || ball.alpha <= .08) continue;
@@ -94,16 +96,18 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number]) {
 }
 
 /** Both Snowball modes share the same yard and projected collision rectangles. */
-export function createWinter(scene: Scene): (frame: CourtFrame) => void {
+export function createWinter(scene: Scene, poses: ReadonlyMap<string, PoseBounds>): (frame: CourtFrame, view?: CourtView) => void {
   const yard = new Group();
   yard.name = "alpine snowball yard";
   scene.add(yard);
   buildWinterYard(yard);
-  const reveals = SNOW_COVER.map(prop => addCover(yard, prop));
+  const reveals = SNOW_COVER.map(prop => addCover(yard, prop, poses));
   const rings = addWinterRings(yard);
   const tracks = addTracks(yard);
   const steam = addSteam(yard, cabinChimney(SNOW_COVER.find(prop => prop.kind === "yard-cabin")!));
-  return frame => {
+  const weather = addWeather(yard);
+  return (frame, view) => {
+    weather(frame, view);
     for (const reveal of reveals) reveal(frame);
     rings(frame);
     tracks(frame);

@@ -1,5 +1,5 @@
 import {
-  NearestFilter, Mesh, MirroredRepeatWrapping, PlaneGeometry, ShaderMaterial,
+  LinearFilter, LinearMipmapLinearFilter, NearestFilter, Mesh, MirroredRepeatWrapping, PlaneGeometry, ShaderMaterial,
   SRGBColorSpace, Texture, Vector4, type Scene,
 } from "three";
 import type { CourtView } from "./types";
@@ -7,7 +7,7 @@ import type { CourtView } from "./types";
 export async function loadVista(winter: boolean, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const img = new Image();
-  img.src = `${import.meta.env.BASE_URL}assets/diorama/${winter ? "winter" : "hall"}.webp`;
+  img.src = `${import.meta.env.BASE_URL}assets/diorama/${winter ? "alpenglow" : "hall"}.webp`;
   const cancel = () => img.removeAttribute("src");
   signal?.addEventListener("abort", cancel, { once: true });
   try {
@@ -18,9 +18,10 @@ export async function loadVista(winter: boolean, signal?: AbortSignal) {
   }
   const texture = new Texture(img);
   texture.colorSpace = SRGBColorSpace;
-  texture.minFilter = texture.magFilter = NearestFilter;
-  texture.generateMipmaps = false;
-  texture.wrapS = MirroredRepeatWrapping;
+  texture.minFilter = winter ? LinearMipmapLinearFilter : NearestFilter;
+  texture.magFilter = winter ? LinearFilter : NearestFilter;
+  texture.generateMipmaps = winter;
+  if (!winter) texture.wrapS = MirroredRepeatWrapping;
   texture.needsUpdate = true;
   return texture;
 }
@@ -45,26 +46,47 @@ export function addVista(scene: Scene, texture: Texture, winter: boolean) {
       uniform sampler2D vista;
       varying vec2 art;
       void main() {
-        #ifdef ALPINE
-          const float horizon = 0.433;
-          const float rail = 118.;
-        #else
-          const float horizon = 0.461;
-          const float rail = 119.;
-        #endif
-        float span = art.y > rail ? 525. : 292.;
-        vec2 point = vec2((art.x + 40.) / 720., 1. - horizon + (rail - art.y) / span);
-        vec3 paint = texture2D(vista, point).rgb;
+        vec2 point;
         vec3 edge = vec3(.005, .008, .025);
         #ifdef ALPINE
-          float dusk = smoothstep(0., 315., -art.y);
-          edge = mix(vec3(.171, .074, .44), edge, dusk);
-          vec2 cell = floor(art);
-          float star = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
-          edge += vec3(.53, .6, .74) * step(.9986, star) * smoothstep(0., 70., -art.y);
+          // The back rail crops the 3:1 painting at two texels per art unit.
+          point = vec2((art.x + 16.) / 672., (120. - art.y) / 224.);
+          if (point.y > .93) {
+            float dusk = smoothstep(1., 2.4, point.y);
+            edge = mix(vec3(.0003, .0044, .099), edge, dusk);
+            // A faint second aurora above the painted peaks fills the extra
+            // portrait sky. Sample in world space so it stays put on follow.
+            float arc = point.y - 1.42 - .21 * sin(point.x * 7.) - .06 * sin(point.x * 16.);
+            float veil = smoothstep(-.025, .04, arc) * (1. - smoothstep(.04, .42, arc));
+            float ray = .78 + .12 * sin(art.x * .19) + .1 * sin(art.x * .41);
+            edge += vec3(.002, .10, .115) * veil * ray * (1. - smoothstep(.15, .8, point.x));
+            vec2 cell = floor(art);
+            float star = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+            edge += vec3(.53, .6, .74) * step(.9986, star) * smoothstep(1., 1.5, point.y);
+          }
+        #else
+          const float rail = 119.;
+          float span = art.y > rail ? 525. : 292.;
+          point = vec2((art.x + 40.) / 720., .539 + (rail - art.y) / span);
         #endif
+        vec2 sampleAt = point;
+        #ifdef ALPINE
+          // On landscape phones the view reaches just past the painting.
+          // Fold only the outer treetops into the haze instead of smearing
+          // the last texture column horizontally across the margin.
+          sampleAt.x = clamp(point.x, 0., 1.) * 2. - point.x;
+        #endif
+        vec3 paint = texture2D(vista, sampleAt).rgb;
         paint = mix(paint, edge, smoothstep(.93, 1., point.y));
-        paint = mix(vec3(.008, .019, .047), paint, smoothstep(0., .24, point.y));
+        #ifdef ALPINE
+          // Fade out past the edges on ultrawide displays. Repeating this
+          // asymmetric landscape would produce a second village and tower.
+          float side = smoothstep(.48, .53, abs(point.x - .5));
+          vec3 haze = mix(vec3(.008, .013, .064), vec3(.026, .066, .26), smoothstep(.0, .25, point.y));
+          paint = mix(paint, mix(haze, edge, smoothstep(.25, .94, point.y)), side);
+        #else
+          paint = mix(vec3(.008, .019, .047), paint, smoothstep(0., .24, point.y));
+        #endif
         gl_FragColor = vec4(paint, 1.);
         #include <colorspace_fragment>
       }`,

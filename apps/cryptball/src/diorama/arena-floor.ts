@@ -1,3 +1,4 @@
+import { Color } from "three";
 import { COURT } from "../../sim/spec";
 import { projectCourt } from "../projection";
 import { art, Batch, ellipse, mix, variant, type Point } from "./arena-geometry";
@@ -7,7 +8,7 @@ export type HallSport = "cryptball" | "cryptkick" | "cryptcheck" | "rift-volley"
 export const HALL_STYLE = {
   cryptball:       { floor: 0x374758, seam: 0x283444, mark: 0xaf9b77, trim: 0xb29158, stone: 0x424059, fire: 0xff9b45, core: 0xffe0a1 },
   cryptkick:       { floor: 0x31534c, seam: 0x284844, mark: 0xbcd0a9, trim: 0xa8aa7c, stone: 0x334e4b, fire: 0x75e297, core: 0xd6ffd0 },
-  cryptcheck:      { floor: 0x628aa2, seam: 0x55788e, mark: 0xb06584, trim: 0xa7ccd9, stone: 0x3b4d6b, fire: 0x73d6fb, core: 0xd9fcff },
+  cryptcheck:      { floor: 0x638ca5, seam: 0x3d657e, mark: 0xa75776, trim: 0xa3c6d3, stone: 0x364761, fire: 0x73d6fb, core: 0xd9fcff },
   "rift-volley":   { floor: 0x494362, seam: 0x3c354f, mark: 0xb7c4cf, trim: 0xbc9caf, stone: 0x454369, fire: 0xbd8df7, core: 0xf2daff },
   "crypt-dodge":   { floor: 0x554551, seam: 0x463944, mark: 0xd9ac7e, trim: 0xc29664, stone: 0x534251, fire: 0xf97b53, core: 0xffdda9 },
   "crypt-guardian":{ floor: 0x293c49, seam: 0x212e39, mark: 0x7b9999, trim: 0x709889, stone: 0x30484e, fire: 0x54dfcf, core: 0xbdf6ed },
@@ -20,18 +21,48 @@ export function courtPoint(sport: HallSport, x: number, y: number, lift = 0) {
   return art(projected.x, projected.y, lift);
 }
 
-function rect(x: number, y: number, width: number, depth: number): Point[] {
+function rect(x: number, y: number, width: number, depth: number): [Point, Point, Point, Point] {
   return [[x, y], [x + width, y], [x + width, y + depth], [x, y + depth]];
+}
+
+function surfaceLight(sport: HallSport, x: number, y: number, paint: Color): Color {
+  const rim = Math.min(1 - Math.abs(x / L), 1 - Math.abs(y / W));
+  const shade = 1 - Math.min(1, rim * 4.5);
+  const light = Math.max(0, 1 - ((x + 24) / 187) ** 2 - ((y + 19) / 105) ** 2);
+  const color = paint.clone().lerp(new Color(0x243252), shade * shade * 0.32)
+    .lerp(new Color(sport === "cryptcheck" ? 0xa7cadd : 0xa49894), light * 0.14);
+  if (sport === "cryptkick") {
+    const worn = Math.max(0, 1 - ((Math.abs(x) - (L - 10)) / 39) ** 2 - (y / 32) ** 2);
+    color.lerp(new Color(0x78674b), worn * 0.28);
+  }
+  return color;
+}
+
+function iceLight(x: number, y: number, paint: Color): Color {
+  const color = surfaceLight("cryptcheck", x, y, paint);
+  // The five lancet windows catch in the ice below the back boards. Shorten
+  // and break the panes toward center ice where the finish is scuffed.
+  const depth = (y + W) / (2 * W);
+  const pane = Math.abs(Math.cos(Math.PI * (x + depth * 5) / 71));
+  const fade = Math.max(0, 1 - depth * 2.6);
+  const reflection = Math.max(0, (pane - 0.61) / 0.39) * fade * (0.74 + 0.26 * Math.cos(depth * 60));
+  color.lerp(new Color(pane > 0.95 ? 0x99c1cc : 0x9b9bd3), reflection * 0.36);
+  return color;
 }
 
 export function buildFloor(sport: HallSport): Batch {
   const floor = new Batch();
   const style = HALL_STYLE[sport];
   const point = (p: Point, lift = 0) => courtPoint(sport, ...p, lift);
-  const patch = (points: readonly Point[], paint: number | ReturnType<typeof mix>, level = 0) => {
+  const patch = (points: readonly Point[], paint: number | Color, level = 0) => {
     floor.face(points.map(p => point(p, level)), paint);
   };
-  const line = (points: readonly Point[], width: number, color: number, height = 0.12) => {
+  const litTile = (corners: [Point, Point, Point, Point], paint: Color, level = 0) => {
+    const [a, b, c, d] = corners;
+    const tint = ([x, y]: Point) => sport === "cryptcheck" ? iceLight(x, y, paint) : surfaceLight(sport, x, y, paint);
+    floor.shadedQuad([point(a, level), point(b, level), point(c, level), point(d, level)], [tint(a), tint(b), tint(c), tint(d)]);
+  };
+  const line = (points: readonly Point[], width: number, color: number | Color, height = 0.12) => {
     const projected = points.map(([x, y]) => projectCourt(x, y, sport));
     for (let i = 1; i < projected.length; i++) {
       const a = projected[i - 1], b = projected[i];
@@ -46,7 +77,9 @@ export function buildFloor(sport: HallSport): Batch {
   };
 
   floor.prism(rect(-L - 18, -W - 10, 2 * L + 36, 2 * W + 24).map(p => point(p, -6)),
-    rect(-L - 16, -W - 9, 2 * L + 32, 2 * W + 22).map(p => point(p, -1.3)), style.stone);
+    rect(-L - 16, -W - 9, 2 * L + 32, 2 * W + 22).map(p => point(p, -1.3)), mix(style.stone, 0x172538, 0.34));
+  floor.prism(rect(-L - 16, -W - 9, 2 * L + 32, 2 * W + 22).map(p => point(p, -1.3)),
+    rect(-L - 14, -W - 7, 2 * L + 28, 2 * W + 18).map(p => point(p, -0.95)), mix(style.stone, 0x8d9db2, 0.13));
   patch(rect(-L - 14, -W - 7, 2 * L + 28, 2 * W + 18), style.seam, -0.8);
   patch(rect(-L, -W, 2 * L, 2 * W), style.seam, -0.1);
 
@@ -66,38 +99,55 @@ export function buildFloor(sport: HallSport): Batch {
           if (edge <= left) continue;
           const seed = row * columns + col;
           const y = -W + row * depth;
-          const color = mix(style.floor, style.seam, variant(seed) * 0.37);
-          patch(rect(left + 0.26, y + 0.35, edge - left - 0.52, depth - 0.7), color);
-          if (sport !== "crypt-guardian" && variant(seed + 29) > 0.49) {
-            patch(rect(left + 1.8, y + 1.5, (edge - left) * 0.59, 0.8), mix(style.floor, 0x8a90a6, 0.19), 0.035);
+          const color = mix(style.floor, style.seam, variant(seed) * 0.38);
+          const material = sport === "crypt-dodge" ? 0x916351 : sport === "crypt-guardian" ? 0x406773 : 0x78758d;
+          color.lerp(new Color(material), variant(seed + 13) * 0.13);
+          litTile(rect(left + 0.26, y + 0.35, edge - left - 0.52, depth - 0.7), color);
+          const lip = surfaceLight(sport, left, y, color).lerp(new Color(material), 0.22);
+          patch([[left + 0.26, y + 0.35], [edge - 0.26, y + 0.35], [edge - 0.95, y + 0.96],
+            [left + 0.84, y + 0.96]], lip, 0.025);
+          if (variant(seed + 29) > 0.68) {
+            const x = left + 2 + variant(seed + 47) * (edge - left - 11);
+            patch([[x, y + 3], [x + 7, y + 4.2], [x + 10, y + 7.5], [x + 6, y + 5]],
+              surfaceLight(sport, x, y, color).lerp(new Color(style.seam), 0.49), 0.035);
           }
         }
       }
       break;
     }
     case "cryptkick":
-      for (let col = 0; col < 12; col++)
-        patch(rect(-L + col * L / 6, -W, L / 6, 2 * W),
-          mix(style.floor, col % 2 ? 0x6e8a66 : style.seam, 0.21));
-      for (let i = 0; i < 140; i++) {
+      for (let col = 0; col < 12; col++) {
+        const color = mix(style.floor, col % 2 ? 0x6e8a66 : style.seam, 0.23);
+        for (let row = 0; row < 8; row++)
+          litTile(rect(-L + col * L / 6, -W + row * W / 4, L / 6, W / 4), color);
+      }
+      for (let i = 0; i < 104; i++) {
         const x = 4 - L + variant(i + 10) * (2 * L - 11);
         const y = 4 - W + variant(i + 201) * (2 * W - 9);
-        patch([[x, y], [x + 3.5, y - 0.4], [x + 0.9, y + 0.7]], mix(style.floor, 0x84a275, 0.19), 0.045);
+        const pale = i % 3 === 0;
+        patch([[x, y], [x + (pale ? 4.5 : 2.6), y - 0.5], [x + 1.1, y + 0.7]],
+          surfaceLight(sport, x, y, new Color(style.floor)).lerp(new Color(pale ? 0x79936e : 0x233e3a), 0.24), 0.045);
       }
       break;
     case "cryptcheck": {
-      const iceTint = (depth: number) => mix(style.floor, 0xabd8e4, 0.36 * Math.abs(depth / W - 0.18));
-      for (let i = 0; i < 8; i++) {
-        const far = -W + i * W / 4;
-        const near = far + W / 4;
-        floor.shadedQuad([point([-L, far]), point([L, far]), point([L, near]), point([-L, near])],
-          iceTint(far), iceTint(near));
+      const base = new Color(style.floor);
+      const columns = 48;
+      const rows = 16;
+      const width = 2 * L / columns, depth = 2 * W / rows;
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < columns; col++)
+          litTile(rect(-L + col * width, -W + row * depth, width, depth), base);
       }
-      for (let i = 0; i < 35; i++) {
-        const x = -L + 16 + variant(i + 91) * (2 * L - 45);
-        const y = -W + 9 + variant(i + 123) * (2 * W - 20);
-        const length = 4 + variant(i + 137) * 23;
-        line([[x, y], [x + length * 0.45, y + 1.3], [x + length, y + 1.8]], 0.5, i % 2 ? 0x91b6c7 : 0x7099ae, 0.045);
+      for (let i = 0; i < 42; i++) {
+        const x = -L + 16 + variant(i + 91) * (2 * L - 51);
+        const y = -W + 9 + variant(i + 123) * (2 * W - 22);
+        const length = 6 + variant(i + 137) * 21;
+        const bend = 1 + variant(i + 4) * 3;
+        const at = (u: number, v: number) => point([x + u, y + v], 0.04 + 0.00015 * i);
+        const color = iceLight(x, y, base);
+        const nick = color.clone().lerp(new Color(i % 2 ? 0xd4e7ee : 0x395f83), i % 2 ? 0.24 : 0.32);
+        floor.gradient(at(0, 0), at(length * 0.41, bend), at(length * 0.4, bend + 0.57), color, nick, nick);
+        floor.gradient(at(length * 0.41, bend), at(length, bend + 0.8), at(length * 0.4, bend + 0.57), nick, color, nick);
       }
       break;
     }
@@ -109,8 +159,11 @@ export function buildFloor(sport: HallSport): Batch {
           const left = side < 0 ? -L : 0;
           const joint = left + (0.3 + variant(row + side * 12) * 0.4) * L;
           const color = mix(style.floor, side < 0 ? 0x38757f : 0x755477, 0.22 + variant(row) * 0.2);
-          patch(rect(left, y, joint - left - 0.34, depth - 0.38), color);
-          patch(rect(joint, y, left + L - joint, depth - 0.38), color.clone().multiplyScalar(0.95));
+          litTile(rect(left, y, joint - left - 0.34, depth - 0.38), color);
+          litTile(rect(joint, y, left + L - joint, depth - 0.38), color.clone().multiplyScalar(0.92));
+          const x = left + 9 + 18 * variant(row + side * 19);
+          const grain = surfaceLight(sport, x, y, color).lerp(new Color(0xa49baa), 0.14);
+          patch([[x, y + 2], [x + 45, y + 2.7], [x + 33, y + 3], [x + 6, y + 2.55]], grain, 0.034);
         }
       }
       break;
@@ -153,7 +206,7 @@ export function buildFloor(sport: HallSport): Batch {
         patch(crease, 0x7bb8ce, 0.065);
         line(crease, 1.1, 0x4a899f);
         line([[x, -W], [x, W]], 1.1, style.mark);
-        line([[55 * side, -W], [55 * side, W]], 2, 0x5983b5);
+        line([[55 * side, -W], [55 * side, W]], 2, 0x4f76a4);
         for (const y of [-49, 49]) {
           line(ellipse(107 * side, y, 15, 15), 1, 0xb4738b);
           patch(ellipse(107 * side, y, 1.4, 1.8, 8), style.mark, 0.18);

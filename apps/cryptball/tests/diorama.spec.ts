@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { aimHeading, projectCourt } from "../src/projection";
 
 const hud = "canvas:not([data-diorama])";
 const world = "canvas[data-diorama]";
@@ -27,22 +28,86 @@ async function registered(page: Page) {
     const overlay = document.querySelector<HTMLCanvasElement>(hud)!;
     const court = document.querySelector<HTMLCanvasElement>(world)!;
     const a = overlay.getBoundingClientRect(), b = court.getBoundingClientRect();
-    return a.width > 0 && a.height > 0 && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 &&
-      Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1 &&
-      overlay.width === court.width && overlay.height === court.height &&
-      getComputedStyle(court).pointerEvents === "none" &&
-      Number(court.dataset.triangles) > 100 && Number(court.dataset.calls) > 1;
-  }, [hud, world])).toBe(true);
+    const requestedScale = Math.max(1, Math.min(2,
+      parseFloat(overlay.style.width) * devicePixelRatio / overlay.width,
+      parseFloat(overlay.style.height) * devicePixelRatio / overlay.height));
+    const scale = Math.min(requestedScale, 1280 / overlay.width, 960 / overlay.height);
+    const wants = [Math.round(overlay.width * scale), Math.round(overlay.height * scale)];
+    return {
+      css: a.width > 0 && a.height > 0 && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height,
+      backing: court.width === wants[0] && court.height === wants[1],
+      pointer: getComputedStyle(court).pointerEvents,
+      rendered: Number(court.dataset.triangles) > 100 && Number(court.dataset.calls) > 1,
+    };
+  }, [hud, world])).toEqual({ css: true, backing: true, pointer: "none", rendered: true });
+  await clearColor(page, [0, 0, 0, 0]);
+}
+
+async function clearColor(page: Page, rgba: number[]) {
+  await expect.poll(() => page.locator(hud).evaluate((canvas: HTMLCanvasElement) => {
+    const gl = canvas.getContext("webgl2")!;
+    return Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array, channel => Math.round(channel * 255));
+  })).toEqual(rgba);
+}
+
+async function clearComposite(page: Page) {
+  const style = "#game > :not(#stage) { visibility: hidden !important; }";
+  const composite = await page.screenshot({ style, scale: "css" });
+  const worldOnly = await page.screenshot({ style: style + hud + " { visibility: hidden !important; }", scale: "css" });
+  const samples = await page.evaluate(async images => {
+    const pixels = async (png: string) => {
+      const blob = await (await fetch("data:image/png;base64," + png)).blob();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [0.06, 0.10, 0.90, 0.94].flatMap(x => [0.06, 0.10, 0.90, 0.94].map(y =>
+        Array.from(ctx.getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1).data)));
+    };
+    return await Promise.all(images.map(pixels));
+  }, [composite.toString("base64"), worldOnly.toString("base64")]);
+  const [overlay, court] = samples;
+  expect(new Set(court.map(pixel => pixel.join(","))).size).toBeGreaterThan(1);
+  for (const [i, pixel] of court.entries()) {
+    expect(Math.max(...overlay[i].map((value, channel) => Math.abs(value - pixel[channel])))).toBeLessThanOrEqual(1);
+  }
+}
+
+async function aimAcrossCourt(page: Page) {
+  const game = page.locator("#game");
+  const player = await game.evaluate(el => ({
+    x: Number(el.dataset.playerX) / 256,
+    y: Number(el.dataset.playerY) / 256,
+  }));
+  const dx = player.x < 0 ? 64 : -64;
+  const point = projectCourt(player.x + dx, player.y, "snowball");
+  const target = await page.locator(hud).evaluate((canvas, point) => {
+    const rect = canvas.getBoundingClientRect();
+    const scale = Number(canvas.dataset.cameraScale);
+    return {
+      x: rect.left + (point.x - Number(canvas.dataset.cameraX)) * scale,
+      y: rect.top + (point.y - Number(canvas.dataset.cameraY)) * scale,
+    };
+  }, point);
+  const heading = String(aimHeading(dx, 0));
+  await page.mouse.move(target.x, target.y + 60);
+  await expect(game).not.toHaveAttribute("data-aim", heading);
+  await page.mouse.move(target.x, target.y);
+  await expect(game).toHaveAttribute("data-aim", heading);
 }
 
 test("Classic skips 3D downloads and keeps Snowball playable", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", req => {
-    if (/\/(?:court-[^/]+\.js|diorama\/(?:winter|hall)\.webp)/.test(req.url())) requests.push(req.url());
+    if (/\/(?:court-[^/]+\.js|diorama\/(?:winter|alpenglow|hall)\.webp)/.test(req.url())) requests.push(req.url());
   });
   await page.goto("/games/cryptball/?sport=snowball&renderer=classic");
   await begin(page);
   await expect(page.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
+  await clearColor(page, [20, 37, 45, 255]);
   await expect(page.locator(world)).toHaveCount(0);
   await page.keyboard.down("c");
   await expect(page.locator("#game")).toHaveAttribute("data-controlled-action", "duck");
@@ -55,7 +120,7 @@ for (const teams of [false, true]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     let vistas = 0;
-    page.on("request", request => { if (request.url().includes("/diorama/winter.webp")) vistas++; });
+    page.on("request", request => { if (request.url().includes("/diorama/alpenglow.webp")) vistas++; });
     await page.goto("/games/cryptball/?sport=snowball&renderer=three");
     await expect(button(page, "Single player")).toBeVisible();
     expect(vistas).toBe(0);
@@ -64,6 +129,13 @@ for (const teams of [false, true]) {
     expect(vistas).toBe(1);
     await expect(page.locator("#touch-cues")).toBeHidden();
     await expect(page.locator(hud)).toHaveAttribute("data-rendered-players", "8");
+    const budget = await page.locator(world).evaluate(canvas => {
+      const { calls, triangles, dropped } = canvas.dataset;
+      return { calls: Number(calls), triangles: Number(triangles), dropped: Number(dropped) };
+    });
+    expect(budget.calls).toBeLessThanOrEqual(36);
+    expect(budget.triangles).toBeLessThanOrEqual(85_000);
+    expect(budget.dropped).toBe(0);
     for (const [width, height] of [[390, 844], [844, 390]]) {
       await page.setViewportSize({ width, height });
       await expect(page.locator(hud)).toHaveAttribute("data-camera-mode", !teams && width < height ? "follow" : "overview");
@@ -74,6 +146,7 @@ for (const teams of [false, true]) {
     await page.locator(world).evaluate((canvas: HTMLCanvasElement) =>
       canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
     await expect(page.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
+    await clearColor(page, [20, 37, 45, 255]);
     await expect(page.locator(world)).toHaveCount(0);
     await playing(page, tick + 5);
     await expect(page.locator(hud)).toHaveAttribute("data-rendered-players", "8");
@@ -86,7 +159,7 @@ for (const teams of [false, true]) {
 
 test("a missing vista only disables the optional court", async ({ page }) => {
   let failed = false;
-  await page.route("**/diorama/winter.webp*", route => {
+  await page.route("**/diorama/alpenglow.webp*", route => {
     failed = true;
     return route.abort();
   });
@@ -96,6 +169,72 @@ test("a missing vista only disables the optional court", async ({ page }) => {
   await playing(page, await ticks(page) + 15);
   await expect(page.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
   await expect(page.locator(world)).toHaveCount(0);
+});
+
+test.describe("Retina 3D court", () => {
+  test.use({ deviceScaleFactor: 2, reducedMotion: "reduce" });
+
+  test("lowers the world backing before warmup falls back to Classic", async ({ page }) => {
+    await page.addInitScript(([hud, world]) => {
+      const backings: string[] = [];
+      Object.defineProperty(window, "courtBackings", { value: backings });
+      const request = window.requestAnimationFrame.bind(window);
+      let previous = 0;
+      let offset = 0;
+      window.requestAnimationFrame = callback => request(time => {
+        // Feed slow frame intervals into the startup gate on any GPU.
+        if (time !== previous && document.querySelector('#game[data-surface="match"]') &&
+          !document.querySelector("#court-renderer-notice:not([hidden])")) offset += 60;
+        previous = time;
+        callback(time + offset);
+        const overlay = document.querySelector<HTMLCanvasElement>(hud);
+        const court = document.querySelector<HTMLCanvasElement>(world);
+        if (overlay && court) {
+          const backing = `${overlay.width}×${overlay.height}/${court.width}×${court.height}`;
+          if (backings.at(-1) !== backing) backings.push(backing);
+        }
+      });
+    }, [hud, world]);
+    await page.goto("/games/cryptball/?sport=snowball");
+    await button(page, "Practice").click();
+    await button(page, "Begin").click();
+    await expect(page.locator("#court-renderer-notice")).toContainText("3D was running slowly", { timeout: 25000 });
+    await expect(page.locator(world)).toHaveCount(0);
+    await clearColor(page, [20, 37, 45, 255]);
+    expect(await page.evaluate(() => Reflect.get(window, "courtBackings")))
+      .toEqual(["640×400/1280×800", "640×400/640×400"]);
+    await playing(page);
+  });
+
+  test("matches the world at clear pixels and preserves input through resize, Classic and retry", async ({ page }) => {
+    await page.goto("/games/cryptball/?sport=snowball&renderer=three");
+    await button(page, "Practice").click();
+    await button(page, "Begin").click();
+    await playing(page);
+    await registered(page);
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Resume")).toBeVisible();
+    await clearComposite(page);
+    await button(page, "Resume").click();
+    for (const [width, height, mode] of [[390, 844, "follow"], [844, 390, "overview"]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator(hud)).toHaveAttribute("data-camera-mode", mode);
+      await registered(page);
+      await playing(page);
+      await aimAcrossCourt(page);
+    }
+    await page.locator(world).evaluate((canvas: HTMLCanvasElement) =>
+      canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
+    await expect(page.locator(world)).toHaveCount(0);
+    await clearColor(page, [20, 37, 45, 255]);
+    await aimAcrossCourt(page);
+    await button(page, "Retry 3D").click();
+    await registered(page);
+    await aimAcrossCourt(page);
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Resume")).toBeVisible();
+    await clearComposite(page);
+  });
 });
 
 for (const sport of ["cryptball", "cryptkick", "rift-volley", "cryptcheck", "crypt-dodge", "crypt-guardian"]) {
@@ -128,6 +267,7 @@ test("Auto starts a real court, swaps views in pause and releases it on the way 
   await view.selectOption("classic");
   await expect(page.locator(world)).toHaveCount(0);
   await expect(page.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
+  await clearColor(page, [20, 37, 45, 255]);
   await view.selectOption("three");
   await button(page, "Back").click();
   expect(await ticks(page)).toBe(tick);

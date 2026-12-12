@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { SNOW_COVER } from "../sim/modes/snowball/spec";
 import { createCryptballSession } from "../sim/session";
 import type { CourtActor, CourtBall, CourtFrame } from "../src/diorama/types";
+import { PoseBounds } from "../src/diorama/pose-bounds";
 import { createWinter } from "../src/diorama/winter";
 import { projectCourt } from "../src/projection";
 
@@ -11,11 +12,12 @@ function yard(sportId: "snowball" | "snowball-teams" = "snowball") {
   const state = createCryptballSession({ sportId, mode: "practice", seed: 90 }).observe();
   state.phase = "play";
   const scene = new Scene();
-  const draw = createWinter(scene);
+  const poses = new Map<string, PoseBounds>();
+  const draw = createWinter(scene, poses);
   scene.updateMatrixWorld(true);
   const frame = (tick: number, actors: CourtActor[] = [], balls: CourtBall[] = [], reduced = false): CourtFrame =>
     ({ state, tick, actors, balls, events: [], reduced });
-  return { scene, draw, frame };
+  return { scene, draw, frame, poses };
 }
 
 function actor(x: number, y: number, properties: Partial<CourtActor> = {}): CourtActor {
@@ -45,7 +47,7 @@ describe("alpine diorama", () => {
   });
 
   it("opens visibility windows for actors and flying snowballs behind cabin geometry", () => {
-    const { scene, draw, frame } = yard();
+    const { scene, draw, frame, poses } = yard();
     const cabin = scene.getObjectByName("yard-cabin") as Mesh;
     const material = cabin.material as MeshBasicMaterial;
     const shader = { uniforms: {}, fragmentShader: "#include <common>\n#include <color_fragment>",
@@ -54,16 +56,29 @@ describe("alpine diorama", () => {
 
     const behind = projectCourt(-29, -66, "snowball");
     const ahead = projectCourt(-29, -21, "snowball");
+    const pose = new PoseBounds();
+    pose.held(artPoint(behind.x - 11, behind.y, 6), 3);
+    pose.held(artPoint(behind.x + 23, behind.y, 32), 5);
+    poses.set("player-0", pose);
+    const front = new PoseBounds();
+    front.held(artPoint(ahead.x, ahead.y, 40), 12);
+    poses.set("front", front);
     const liveBall: CourtBall = { id: "shot", ...behind, lift: 41, radius: 3, holderId: null, alpha: 1 };
     const heldBall = { ...liveBall, id: "held", holderId: "player-0" };
     draw(frame(100, [actor(behind.x, behind.y, { lift: 6 }), actor(ahead.x, ahead.y, { id: "front" })],
       [liveBall, heldBall]));
     expect(shader.uniforms.maskCount!.value).toBe(2);
-    expect(shader.uniforms.masks!.value[0].y).toBeCloseTo(behind.y - 6 - 43 / 2 + 1);
+    expect(shader.uniforms.masks!.value[0].x).toBeCloseTo(behind.x + 7);
+    expect(shader.uniforms.masks!.value[0].y).toBeCloseTo(behind.y - 20);
+    expect(shader.uniforms.masks!.value[0].z).toBeCloseTo(24);
     expect(shader.uniforms.masks!.value[1].y).toBeCloseTo(behind.y - 41);
     expect(shader.uniforms.maskDepth!.value[0]).toBeCloseTo((behind.y + .35) * DEPTH_SCALE);
 
     draw(frame(101, [actor(behind.x, behind.y, { alpha: 0 })], [heldBall]));
+    expect(shader.uniforms.maskCount!.value).toBe(0);
+
+    pose.reset();
+    draw(frame(102, [actor(behind.x, behind.y)]));
     expect(shader.uniforms.maskCount!.value).toBe(0);
   });
 
@@ -82,7 +97,7 @@ describe("alpine diorama", () => {
     expect(rings.count).toBe(0);
   });
 
-  it("leaves tracks on foot plants, skips airborne samples and keeps static prints with reduced motion and clears on rewind", () => {
+  it("leaves tracks on foot plants, skips airborne samples and clears for reduced motion or rewind", () => {
     const { scene, draw, frame } = yard();
     const prints = scene.getObjectByName("snowball boot prints and skids") as InstancedMesh;
     const steam = scene.getObjectByName("chimney steam") as InstancedMesh;
@@ -98,6 +113,6 @@ describe("alpine diorama", () => {
     draw(frame(6, [actor(280, 244, { clip: "run", phase: .4 })], [], true));
     draw(frame(7, [actor(283, 244, { clip: "run", phase: .6 })], [], true));
     expect(steam.visible).toBe(false);
-    expect(prints.count).toBe(1);
+    expect(prints.count).toBe(0);
   });
 });

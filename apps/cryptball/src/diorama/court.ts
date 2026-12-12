@@ -1,9 +1,10 @@
-import { DirectionalLight, HemisphereLight } from "three";
+import { addCourtLights } from "./lighting";
 import { addVista, loadVista } from "./vista";
 import { DioramaStage } from "@onepage/game-runtime-three";
 import { isSnowballSport } from "../../sim/sports-spec";
 import type { CreateCourt } from "./types";
 import { createAthletes } from "./athletes";
+import type { PoseBounds } from "./pose-bounds";
 import { createWinter } from "./winter";
 import { createArena } from "./arena";
 
@@ -27,11 +28,10 @@ export const createCourt: CreateCourt = async (canvas, sport, signal) => {
   };
   try {
     const placeVista = addVista(scene, vista, winter);
-    const sun = new DirectionalLight(0xffebc7, 1.8);
-    sun.position.set(-4, 8, 3);
-    scene.add(sun, new HemisphereLight(0xfff9ff, 0xadbde5, 2));
-    const scenery = winter ? createWinter(scene) : createArena(scene, sport);
-    const athletes = await createAthletes(scene, signal);
+    addCourtLights(scene, winter);
+    const poses = winter ? new Map<string, PoseBounds>() : undefined;
+    const scenery = poses ? createWinter(scene, poses) : createArena(scene, sport);
+    const athletes = await createAthletes(scene, signal, poses);
     signal?.throwIfAborted();
     // Submit all program variants while the surface is still detached.
     // Disposing on cancellation also releases any pending compile checks.
@@ -49,10 +49,11 @@ export const createCourt: CreateCourt = async (canvas, sport, signal) => {
           throw Error("Court surface is no longer available");
         }
         placeVista(view);
-        scenery(frame);
-        athletes(frame);
+        const dropped = athletes(frame);
+        scenery(frame, view);
         stage.render(view, width, height);
         const { calls, triangles } = renderer.info.render;
+        if (dropped !== Number(canvas.dataset.dropped)) canvas.dataset.dropped = String(dropped);
         if (calls !== Number(canvas.dataset.calls)) canvas.dataset.calls = String(calls);
         if (triangles !== Number(canvas.dataset.triangles)) canvas.dataset.triangles = String(triangles);
       },

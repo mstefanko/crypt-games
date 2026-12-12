@@ -298,6 +298,7 @@ for (const [sportId, label] of [
       fixture.send("ready");
       const url = new URL("/games/cryptball/", baseURL);
       url.searchParams.set("room", fixture.roomId);
+      if (sportId === "snowball-teams") url.searchParams.set("renderer", "classic");
       const nextCharacter = creator.getByRole("button", { name: "Next character" });
       if (sportId === "snowball") {
         await creator.addInitScript(() => {
@@ -319,6 +320,7 @@ for (const [sportId, label] of [
         await nextCharacter.focus();
       }
       if (winter) url.searchParams.set("sport", sportId);
+      if (sportId === "snowball-teams") url.searchParams.set("renderer", "three");
       await returning.goto(url.href);
       if (sportId === "snowball") {
         await returning.setViewportSize({ width: 390, height: 844 });
@@ -420,6 +422,13 @@ for (const [sportId, label] of [
       }
       for (const page of [creator, returning])
         await enterOnlineCourt(page, sportId, label);
+      if (sportId === "snowball-teams") {
+        const hud = "canvas:not([data-diorama])";
+        await expect(creator.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
+        await expect(returning.locator(hud)).toHaveAttribute("data-court-renderer", "three", { timeout: 15000 });
+        await expect(returning.locator("canvas[data-diorama]")).toHaveAttribute("data-dropped", "0");
+        for (const page of [creator, returning]) await expect(page.locator(hud)).toHaveAttribute("data-rendered-players", "4");
+      }
       if (winter) {
         const touch = await returning.context().newCDPSession(returning);
         await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -624,6 +633,11 @@ test("Snowball Fight shows a full eight-player match on two independent screens"
   const options = {build: BUILD, protocol: PROTOCOL, sportId: "snowball"};
   const sockets: Room[] = [];
   const pages = await Promise.all([browser.newPage(), browser.newPage()]);
+  const classicDownloads: string[] = [];
+  pages[0].on("request", request => {
+    if (/\/(?:court-[^/]+\.js|diorama\/(?:alpenglow|hall)\.webp)/.test(request.url()))
+      classicDownloads.push(request.url());
+  });
   try {
     const names = ["Cedar", "Aspen", "Birch", "Pine", "Maple", "Spruce"];
     const host = await client.create("cryptball", {...options, private: true, name: names[0]});
@@ -631,7 +645,7 @@ test("Snowball Fight shows a full eight-player match on two independent screens"
     host.onMessage("*", () => {});
     host.send("ready");
     for (const [i, page] of pages.entries()) {
-      await page.goto(`/games/cryptball/?room=${host.roomId}&sport=snowball`);
+      await page.goto(`/games/cryptball/?room=${host.roomId}&sport=snowball&renderer=${i ? "three" : "classic"}`);
       await enterName(page, i ? "Winter" : "Frost");
       await expect(page.locator(".lobby-roster")).toContainText(names[0]);
       await page.getByRole("button", { name: i ? "Next character" : "Previous character" }).click();
@@ -649,9 +663,32 @@ test("Snowball Fight shows a full eight-player match on two independent screens"
     }
     const ids = await Promise.all(pages.map(page => page.locator("#game").getAttribute("data-controlled-id")));
     expect(new Set(ids).size).toBe(2);
+    await Promise.all(pages.map(async (page, i) => {
+      const hud = page.locator("canvas:not([data-diorama])");
+      await expect(hud).toHaveAttribute("data-court-renderer", i ? "three" : "classic", { timeout: 15000 });
+      await expect(hud).toHaveAttribute("data-rendered-players", "8");
+      const tick = () => page.locator("#game").getAttribute("data-tick").then(Number);
+      const start = await tick();
+      await expect.poll(tick).toBeGreaterThan(start + 10);
+    }));
+    expect(classicDownloads).toEqual([]);
+    await expect(pages[1].locator("canvas[data-diorama]")).toHaveAttribute("data-dropped", "0");
     await pages[1].keyboard.press("j");
     await pages[1].keyboard.press("j");
     await pages[1].screenshot({path: ".local-game-tests/cryptball-online-menu-regression/snowball-full.png"});
+    // Losing the optional context must be local. Both clients keep their
+    // original seats and the clock keeps advancing through recovery.
+    const before = await Promise.all(pages.map(page => page.locator("#game").getAttribute("data-tick").then(Number)));
+    await pages[1].locator("canvas[data-diorama]").evaluate((canvas: HTMLCanvasElement) =>
+      canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
+    await expect(pages[1].locator("canvas[data-diorama]")).toHaveCount(0);
+    await Promise.all(pages.map(async (page, i) => {
+      await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-court-renderer", "classic");
+      const game = page.locator("#game");
+      await expect.poll(() => game.getAttribute("data-tick").then(Number)).toBeGreaterThan(before[i] + 10);
+      await expect(game).toHaveAttribute("data-controlled-id", ids[i]!);
+      await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "8");
+    }));
   } finally {
     await Promise.allSettled(sockets.map(socket => socket.leave()));
     await Promise.all(pages.map(page => page.close()));

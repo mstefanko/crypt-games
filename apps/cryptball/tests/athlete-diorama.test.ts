@@ -1,16 +1,20 @@
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
-import { LIFT_SCALE } from "@onepage/game-runtime-three";
-import { InstancedMesh, Matrix4, Texture, Vector3 } from "three";
-import { describe, expect, it } from "vitest";
+import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { Color, DirectionalLight, HemisphereLight, InstancedMesh, Matrix4, Scene, Texture, Vector3 } from "three";
+import { describe, expect, it, vi } from "vitest";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
-import { SNOWBALL_STANDING_HEIGHT, SNOWBALL_CHARGE_TICKS } from "../sim/modes/snowball/spec";
+import { SNOWBALL_STANDING_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
 import { snowballHeightAt, snowballLaunch } from "../sim/modes/snowball/flight";
+import { DEFAULT_TEAM_IDS, TEAMS } from "../sim/team-identities";
 import { ballCentre, DioramaBalls, snowTracePosition, visibleSnowFlight } from "../src/diorama/athlete-ball";
 import { AthleteEffects, motionFrame, parseAthleteAtlas } from "../src/diorama/athlete-effects";
+import * as athleteEffects from "../src/diorama/athlete-effects";
 import { AthleteBatch } from "../src/diorama/athlete-batch";
+import { createAthletes } from "../src/diorama/athletes";
 import { AthleteRig } from "../src/diorama/athlete-rig";
+import { addCourtLights } from "../src/diorama/lighting";
 import { athleteHasFullCharge, createAthleteMotion, sampleAthleteMotion } from "../src/diorama/athlete-motion";
 import type { CourtActor, CourtBall, CourtFrame } from "../src/diorama/types";
 import { projectCourt } from "../src/projection";
@@ -45,7 +49,78 @@ describe("diorama rig and motion atlas", () => {
       return vertices.map(x => Math.round(x * 100)).join(",");
     });
     expect(new Set(costumeSignatures).size).toBe(SNOWBALL_SKINS.length);
-    expect(batch.root.children.length).toBe(8);
+    // The carved cloth and hat brims add at most two shared draw calls.
+    expect(batch.root.children.length).toBe(10);
+  });
+
+  it("keeps standing silhouettes within the cover reveal width and height across headings", () => {
+    const batch = new AthleteBatch();
+    const rig = new AthleteRig(batch);
+    const matrix = new Matrix4();
+    const position = new Vector3();
+    const foot = artPoint(actor.x, actor.y);
+    for (const skin of SNOWBALL_SKINS) {
+      let width = 0, height = 0;
+      for (let heading = 0; heading < 256; heading += 4) {
+        batch.reset();
+        rig.draw({ ...actor, skin, heading }, "snowball", 64, true, false, false);
+        for (const mesh of batch.root.children as InstancedMesh[]) {
+          const vertices = mesh.geometry.getAttribute("position");
+          for (let i = 0; i < mesh.count; i++) {
+            mesh.getMatrixAt(i, matrix);
+            for (let j = 0; j < vertices.count; j++) {
+              position.fromBufferAttribute(vertices, j).applyMatrix4(matrix).sub(foot);
+              width = Math.max(width, Math.abs(position.x));
+              height = Math.max(height, position.y / LIFT_SCALE - position.z / DEPTH_SCALE);
+            }
+          }
+        }
+      }
+      expect(width, skin).toBeLessThanOrEqual(14.5);
+      expect(height, skin).toBeLessThanOrEqual(47);
+    }
+  });
+
+  it("keeps coat values off the snow and retains a distinct team hue under the alpine fill", () => {
+    const scene = new Scene();
+    addCourtLights(scene, true);
+    const normal = new Vector3(0, .22, 1).normalize();
+    const light = new Color(0);
+    for (const source of scene.children) {
+      if (source instanceof DirectionalLight) {
+        const facing = Math.max(0, normal.dot(source.position.clone().normalize()));
+        light.add(source.color.clone().multiplyScalar(source.intensity * facing));
+      } else if (source instanceof HemisphereLight) {
+        light.add(source.groundColor.clone().lerp(source.color, (normal.y + 1) / 2).multiplyScalar(source.intensity));
+      }
+    }
+    light.multiplyScalar(1 / Math.PI);
+    const luminance = (c: Color) => .2126 * c.r + .7152 * c.g + .0722 * c.b;
+    const contrast = (a: Color, b: Color) => {
+      const values = [luminance(a), luminance(b)];
+      return (Math.max(...values) + .05) / (Math.min(...values) + .05);
+    };
+    const distance = (a: Color, b: Color) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+    const snow = new Color(0xbac6e9);
+    const teams = DEFAULT_TEAM_IDS.map(id => new Color(TEAMS[id].color).multiply(light));
+    expect(distance(teams[0], teams[1])).toBeGreaterThan(.42);
+    for (const accent of teams) expect(distance(accent, snow)).toBeGreaterThan(.29);
+
+    const batch = new AthleteBatch();
+    const rig = new AthleteRig(batch);
+    const carved = batch.root.getObjectByName("athlete-tailored") as InstancedMesh;
+    const coats: Color[] = [];
+    for (const skin of SNOWBALL_SKINS) {
+      batch.reset();
+      rig.draw({ ...actor, skin }, "snowball-teams", 64, true, false, false);
+      const coat = new Color();
+      carved.getColorAt(1, coat); // Torso shell follows the coat hem in the carved batch.
+      coat.multiply(light);
+      expect(contrast(coat, snow), skin).toBeGreaterThan(3.75);
+      for (const accent of teams) expect(contrast(coat, accent), skin).toBeGreaterThan(1.95);
+      for (const other of coats) expect(distance(coat, other), skin).toBeGreaterThan(.02);
+      coats.push(coat);
+    }
   });
 
   it("keeps grounded feet during independent charge aim and preserves the supplied jump lift", () => {
@@ -103,6 +178,72 @@ describe("diorama rig and motion atlas", () => {
       expect(motionFrame(clip, clip.frameTicks * clip.frames, false, false)).toBe(-1);
       expect(motionFrame(clip, clip.frameTicks * clip.frames, true, false)).toBe(0);
     }
+  });
+});
+
+describe("diorama athlete capacity", () => {
+  async function renderer() {
+    const load = vi.spyOn(athleteEffects, "loadAthleteAtlas").mockResolvedValue({ atlas: atlas(), texture: new Texture() });
+    const scene = new Scene();
+    try {
+      const draw = await createAthletes(scene);
+      const mesh = (name: string) => scene.getObjectByName(`athlete-${name}`) as InstancedMesh;
+      return { draw, count: (name: string) => mesh(name).count, capacity: (name: string) => mesh(name).instanceMatrix.count };
+    } finally {
+      load.mockRestore();
+    }
+  }
+
+  it("draws eight matching skins, eight charges and every trail piece at the shot limit", async () => {
+    const { draw, count, capacity } = await renderer();
+    const state = createCryptballSession({ sportId: "snowball" }).observe();
+    state.phase = "play";
+    state.tick = 110;
+    expect(state.players).toHaveLength(8);
+    const actors = state.players.map((player, i) => {
+      player.charging = true;
+      player.chargeTicks = SNOWBALL_CHARGE_TICKS;
+      player.vx = 45 * 256;
+      player.distance = i * 5 * 256;
+      return { ...actor, id: player.id, x: actor.x + i * 14, heading: i * 32, phase: i / 8,
+        clip: ["throw-coil", "throw-follow", "jump-coil", "carry-run"][i % 4],
+        flash: i % 2 === 1, alpha: i % 2 ? .6 : 1 };
+    });
+    const launch = snowballLaunch(0, SNOWBALL_CHARGE_TICKS, 60);
+    const shots = Array.from({ length: SNOWBALL_MAX_SHOTS }, (_, i) => {
+      const ownerId = actors[i % 8].id;
+      state.snowball!.shots.push({
+        ownerId, sequence: i, spawnTick: 100, expiresTick: 184, x: 5500 + 256 * i, y: 1600,
+        z: SNOWBALL_STANDING_HEIGHT, vx: launch.velocity.x, vy: launch.velocity.y,
+      });
+      return { ...ball, id: `snowball:${ownerId}:${i}`, lift: 24 };
+    });
+    expect(shots).toHaveLength(24);
+    const held = actors.map(a => ({ ...ball, id: `held:${a.id}`, holderId: a.id }));
+    for (const skin of SNOWBALL_SKINS) {
+      const frame: CourtFrame = { state, tick: 110, reduced: false, events: [],
+        actors: actors.map(a => ({ ...a, skin })), balls: [...held, ...shots] };
+      expect(draw(frame), skin).toBe(0);
+      expect(capacity("tailored") - count("tailored"), skin).toBeGreaterThanOrEqual(actors.length * 2);
+      expect(count("light"), skin).toBe(8 * 3 + shots.length * 9);
+      expect(count("round"), skin).toBe(held.length + shots.length);
+      expect(count("shadow"), skin).toBe(actors.length + shots.length);
+      expect(count("cue"), skin).toBe(8);
+      expect(draw({ ...frame, reduced: true }), skin).toBe(0);
+      expect(count("light"), skin).toBe(8 * 3 + shots.length * 3);
+    }
+  });
+
+  it("reports effect and solid overflow and resets the count for the next frame", async () => {
+    const { draw, count } = await renderer();
+    const state = createCryptballSession({ sportId: "snowball" }).observe();
+    const frame: CourtFrame = { state, tick: 0, reduced: false, actors: [], events: [],
+      balls: Array.from({ length: 105 }, (_, i) => ({ ...ball, id: `loose:${i}` })) };
+    expect(draw(frame)).toBe((105 - 64) + (105 - 100) + (105 * 4 - 224));
+    expect(count("shadow")).toBe(64);
+    expect(count("round")).toBe(100);
+    expect(draw({ ...frame, balls: [ball] })).toBe(0);
+    expect(count("shadow")).toBe(1);
   });
 });
 

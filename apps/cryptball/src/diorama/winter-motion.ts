@@ -1,10 +1,12 @@
 import {
-  DynamicDrawUsage, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
+  Color, DynamicDrawUsage, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
   MeshBasicMaterial, Object3D, type Group,
 } from "three";
 import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { RULES } from "../../sim/rules";
 import type { CourtActor, CourtFrame } from "./types";
 import { winterPoint, WinterMesh, type Point } from "./winter-mesh";
+import { addSnowMotes, windTravel } from "./winter-weather";
 import { winterMaterial } from "./winter-yard";
 
 function instances(mesh: InstancedMesh, count: number) {
@@ -32,11 +34,17 @@ interface Track {
   x: number; y: number; tick: number; angle: number; skid: boolean;
 }
 interface Step {
-  x: number; y: number; tick: number; plant: number; traveled: number; side: number;
+  x: number; y: number; lift: number; tick: number; plant: number; traveled: number; side: number;
+}
+interface Powder {
+  x: number; y: number; tick: number; dx: number; dy: number; strength: number; wind: number;
 }
 
 const maximumTracks = 96;
 const trackLifetime = 108;
+const maximumBursts = 24;
+const powderLifetime = 22;
+const soleClearance = 1.25;
 
 function printGeometry() {
   const shoe = new WinterMesh(([x, z, y]) => [x, y, z]);
@@ -46,9 +54,13 @@ function printGeometry() {
   ] as const;
   for (const [i, [x, z]] of contour.entries()) {
     const [nx, nz] = contour[(i + 1) % contour.length]!;
-    shoe.triangle([0, 0, 0], [x, z, 0], [nx, nz, 0], i % 4 === 0 ? 0x8489b5 : 0x767eae);
-    if (i < 5) shoe.quad([x, z, .016], [nx, nz, .016],
-      [nx * 1.11, nz - .16, .016], [x * 1.11, z - .16, .016], 0xdbe3f5, 0xf1edf7);
+    shoe.triangle([0, 0, 0], [x, z, 0], [nx, nz, 0], 0x838bb6,
+      i % 4 === 0 ? 0x8c93bc : 0x757eac, i < 5 ? 0x7c81af : 0x9ca5c9);
+    if (i < 5) {
+      const ridge = i === 2 ? .09 : .19;
+      shoe.quad([x, z, .016], [nx, nz, .016],
+        [nx * 1.11, nz - ridge, .016], [x * 1.11, z - ridge, .016], 0xd3dff4, 0xebe9f6);
+    }
   }
   const material = winterMaterial();
   const geometry = shoe.mesh(material, "").geometry;
@@ -63,24 +75,29 @@ function plant(actor: CourtActor, tick: number, previous?: Step) {
   const dx = actor.x - (previous?.x ?? actor.x), dy = actor.y - (previous?.y ?? actor.y);
   const distance = Math.hypot(dx, dy);
   const traveled = (previous?.traveled ?? 0) + distance;
-  const step: Step = { x: actor.x, y: actor.y, tick, plant: cycle, traveled, side: previous?.side ?? -1 };
-  if (!previous || elapsed <= 0 || elapsed > 5 || distance > elapsed * 9 || !(running || skid)) {
+  const step: Step = { x: actor.x, y: actor.y, lift: actor.lift, tick, plant: cycle, traveled, side: previous?.side ?? -1 };
+  if (!previous || elapsed <= 0 || elapsed > 5 || distance > elapsed * 9 || actor.lift >= soleClearance) {
     step.traveled = 0;
     return { step };
   }
-  if (distance < .25 || (skid ? traveled < 5 : previous.plant === cycle && traveled < 8 || traveled < 2.1)) {
+  const landing = previous.lift >= soleClearance;
+  if (!landing && !(running || skid)) step.traveled = 0;
+  const planted = landing || (running || skid) && distance >= .25 &&
+    (skid ? traveled >= 5 : traveled >= 2.1 && (previous.plant !== cycle || traveled >= 8));
+  if (!planted) {
     return { step };
   }
 
-  const side = skid ? 0 : 1.57 * step.side;
-  step.side *= -1;
+  const direction = distance > .001 ? Math.atan2(dy, dx) : actor.heading * Math.PI / 128;
+  const side = skid || landing ? 0 : 1.57 * step.side;
+  if (!skid && !landing) step.side *= -1;
   step.traveled = 0;
   const track: Track = {
-    x: actor.x - dy / distance * side,
-    y: actor.y + dx / distance * side,
-    tick, angle: -Math.atan2(dy * DEPTH_SCALE, dx), skid,
+    x: actor.x - Math.sin(direction) * side,
+    y: actor.y + Math.cos(direction) * side,
+    tick, angle: -Math.atan2(Math.sin(direction) * DEPTH_SCALE, Math.cos(direction)), skid,
   };
-  return { step, track };
+  return { step, track, strength: landing ? 1 : skid ? .87 : .34 };
 }
 
 export function addTracks(group: Group) {
@@ -90,32 +107,46 @@ export function addTracks(group: Group) {
   mesh.count = 0;
   mesh.renderOrder = -1;
   group.add(mesh);
+  const powder = addSnowMotes(group, "snowball footfall powder", maximumBursts * 4);
+  const powderColor = new Color(0xe0ebff);
   const transform = new Object3D();
   const steps = new Map<string, Step>();
   const prints: Track[] = [];
+  const bursts: Powder[] = [];
   let lastTick = -1;
-  let lastRound = -1;
+  let lastRound = "";
   return (frame: CourtFrame) => {
     const tick = Math.floor(frame.tick);
-    const round = frame.state.dodge?.round ?? 0;
-    if (frame.state.phase !== "play" || tick < lastTick || round !== lastRound) {
+    const { dodge, phase, sportId } = frame.state;
+    const round = `${sportId}:${dodge?.round}:${dodge?.drawnRounds}`;
+    const playing = !frame.reduced && phase === "play" && dodge?.subphase !== "countdown" && dodge?.subphase !== "round-end";
+    if (!playing || tick < lastTick || round !== lastRound) {
       steps.clear();
       prints.length = 0;
+      bursts.length = 0;
       mesh.count = 0;
+      if (lastTick !== -1) powder.finish(0);
       lastTick = -1;
       lastRound = round;
     }
-    if (frame.state.phase !== "play" || tick === lastTick) return;
+    if (!playing || tick === lastTick) return;
     lastTick = tick;
 
     for (const id of steps.keys()) {
-      if (!frame.actors.some(actor => actor.id === id && actor.alpha > .15 && actor.lift < 1.25)) steps.delete(id);
+      if (!frame.actors.some(actor => actor.id === id && actor.alpha > .15)) steps.delete(id);
     }
     for (const actor of frame.actors) {
-      if (actor.alpha <= .15 || actor.lift >= 1.25) continue;
-      const { step, track } = plant(actor, tick, steps.get(actor.id));
+      if (actor.alpha <= .15) continue;
+      const { step, track, strength } = plant(actor, tick, steps.get(actor.id));
       steps.set(actor.id, step);
-      if (track) prints.push(track);
+      if (!track) continue;
+      prints.push(track);
+      if (strength !== undefined) {
+        const time = frame.weatherSeconds ?? 0;
+        const wind = (windTravel(time) - windTravel(time - .15)) / .15 / RULES.hz;
+        bursts.push({ x: track.x, y: track.y, tick, dx: Math.cos(track.angle),
+          dy: -Math.sin(track.angle) / DEPTH_SCALE, strength, wind });
+      }
     }
     const excess = prints.length - maximumTracks;
     if (excess > 0) prints.splice(0, excess);
@@ -130,38 +161,67 @@ export function addTracks(group: Group) {
       opacity.setX(i, Math.min(1, (trackLifetime - tick + print.tick) / 56) * (print.skid ? .29 : .49));
     });
     mesh.instanceMatrix.needsUpdate = opacity.needsUpdate = true;
+
+    const excessBursts = bursts.length - maximumBursts;
+    if (excessBursts > 0) bursts.splice(0, excessBursts);
+    while (bursts.length && tick - bursts[0]!.tick >= powderLifetime) bursts.shift();
+    let grains = 0;
+    for (const { x, y, tick: started, dx, dy, strength, wind } of bursts) {
+      const age = tick - started;
+      const t = age / powderLifetime;
+      const opacity = Math.min(1, (age + 1) / 3) * (1 - t) ** 2 * (.24 + strength * .33);
+      for (let i = 0; i < (strength < .5 ? 2 : 4); i++) {
+        const side = (i - 1.5) * (1 + t * 3);
+        const distance = (1 + t * (4 + i * 1.7)) * strength;
+        powder.set(grains++, x - dx * distance - dy * side + wind * age * .62, y - dy * distance + dx * side,
+          1.35 + strength * Math.sin(Math.PI * t) * (3 + i * .76),
+          1.9 + strength + t * 3.2, 1.25 + strength + t * 1.3, -.32, opacity, powderColor, 2);
+      }
+    }
+    powder.finish(grains);
   };
 }
 
 export function addSteam(group: Group, chimney: Point) {
   const cloudCount = 6, lobes = 3;
   const mesh = new InstancedMesh(new IcosahedronGeometry(1, 0),
-    new MeshBasicMaterial({ color: 0xe7d8ee, toneMapped: false }), cloudCount * lobes);
+    new MeshBasicMaterial({ toneMapped: false }), cloudCount * lobes);
   const opacity = instances(mesh, cloudCount * lobes);
   mesh.name = "chimney steam";
   mesh.renderOrder = 2;
   group.add(mesh);
   const center = winterPoint(...chimney);
   const transform = new Object3D();
-  return ({ tick, reduced }: CourtFrame) => {
+  const amber = new Color(0xffc9ae), frost = new Color(0xb8d5ff), color = new Color();
+  mesh.setColorAt(0, amber);
+  mesh.instanceColor!.setUsage(DynamicDrawUsage);
+  let lastTime = NaN;
+  return ({ weatherSeconds = 0, reduced }: CourtFrame) => {
     mesh.visible = !reduced;
-    if (reduced) return;
+    if (reduced || weatherSeconds === lastTime) return;
+    lastTime = weatherSeconds;
+    const lifetime = 4.25;
+    const drift = windTravel(weatherSeconds);
     for (let i = 0; i < cloudCount; i++) {
-      const t = ((tick / 242 + i / cloudCount) % 1 + 1) % 1;
-      const width = 1.8 + t * 6.7;
-      const alpha = Math.sin(Math.PI * t) * (1 - t * .55);
+      const t = ((weatherSeconds / lifetime + i / cloudCount) % 1 + 1) % 1;
+      const push = drift - windTravel(weatherSeconds - t * lifetime);
+      const width = 1.85 + t * 5.8;
+      const alpha = Math.sin(Math.PI * t) * (1 - t * .69);
+      color.copy(amber).lerp(frost, Math.min(1, t * 1.6));
       for (let j = 0; j < lobes; j++) {
         const k = i * lobes + j;
-        transform.position.set(center.x + t * t * 29 + (j - 1) * width * .75 + t * Math.sin(t * 7 + i) * 1.4,
-          center.y + (2.1 + t * 30) * LIFT_SCALE + (j % 2) * width * .56,
-          center.z - t * 1.5 + j * .42);
-        transform.rotation.set(j * .22, i * .39 + t, t * .9);
+        const curl = Math.sin(t * 7 + i);
+        transform.position.set(center.x + push * (.18 + .48 * t) + (j - 1) * width * .66 + t * curl * 1.6,
+          center.y + (2.2 + t * 29) * LIFT_SCALE + (j % 2) * width * .52,
+          center.z - t * (2.8 + curl) + j * .42);
+        transform.rotation.set(j * .22, i * .39 + t, t * 1.2);
         transform.scale.set(width * (j === 1 ? 1 : .65), width * .7, width * .61);
         transform.updateMatrix();
         mesh.setMatrixAt(k, transform.matrix);
-        opacity.setX(k, alpha * (j === 1 ? .37 : .21));
+        mesh.setColorAt(k, color);
+        opacity.setX(k, alpha * (j === 1 ? .34 : .18));
       }
     }
-    mesh.instanceMatrix.needsUpdate = opacity.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = opacity.needsUpdate = true;
   };
 }

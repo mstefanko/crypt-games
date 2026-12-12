@@ -1,8 +1,9 @@
+import type { Color } from "three";
 import { COURT } from "../../sim/spec";
 import { VOLLEY_RULES } from "../../sim/sports-spec";
 import { projectCourt } from "../projection";
 import { courtPoint, HALL_STYLE, type HallSport } from "./arena-floor";
-import { art, Batch, ellipse } from "./arena-geometry";
+import { art, Batch, ellipse, mix, variant } from "./arena-geometry";
 
 const { halfLength: L, halfWidth: W, goalHalfMouth: mouth, netDepth } = COURT;
 
@@ -93,22 +94,34 @@ export function buildVolleyNet(): Batch {
 export function buildBoards(sport: HallSport): Batch {
   const boards = new Batch();
   const style = HALL_STYLE[sport];
-  const height = sport === "cryptcheck" ? 11 : 5.8;
-  const plank = (left: number, right: number, far: number, near: number, bottom: number, top: number, paint: number) => {
-    const corners = [[left, far], [right, far], [right, near], [left, near]] as const;
-    boards.prism(corners.map(([x, y]) => courtPoint(sport, x, y, bottom)),
-      corners.map(([x, y]) => courtPoint(sport, x, y, top)), paint);
+  const rink = sport === "cryptcheck";
+  const height = rink ? 11 : 5.8;
+  const plank = (left: number, right: number, far: number, near: number, bottom: number, top: number,
+    paint: number | Color, bevel = 0) => {
+    boards.prism(
+      [courtPoint(sport, left, far, bottom), courtPoint(sport, right, far, bottom),
+        courtPoint(sport, right, near, bottom), courtPoint(sport, left, near, bottom)],
+      [courtPoint(sport, left + bevel, far + bevel, top), courtPoint(sport, right - bevel, far + bevel, top),
+        courtPoint(sport, right - bevel, near - bevel, top), courtPoint(sport, left + bevel, near - bevel, top)], paint);
   };
   for (let i = 0; i < 16; i++) {
     const span = 2 * L / 16;
     const x = -L + i * span;
-    const lower = sport === "cryptcheck" ? 0x627e96 : style.stone;
+    const lower = mix(rink ? 0x59728e : style.stone, 0x2b3248, variant(i + 3) * 0.23);
+    const trim = mix(style.trim, style.stone, 0.12 + variant(i + 9) * 0.15);
     // Keep the near rail below athlete feet and ball silhouettes.
-    plank(x, x + span - 0.32, W + 2, W + 7, -2, 1.95, lower);
-    plank(x, x + span - 0.23, W + 2.3, W + 6.7, 1.95, 2.6, style.trim);
+    plank(x, x + span - 0.32, W + 2, W + 7, -2, 1.75, lower);
+    plank(x, x + span - 0.23, W + 2.75, W + 6.7, 1.75, 2.55, trim, 0.18);
     plank(x, x + span - 0.32, -W - 5, -W, -1.1, height, lower);
-    plank(x, x + span - 0.22, -W - 5.2, -W, height, height + 1.2, style.trim);
-    if (sport === "cryptcheck") plank(x, x + span - 0.34, -W - 5, -W + 0.08, 0.1, 2.1, 0xb2a777);
+    plank(x, x + span - 0.22, -W - 5.2, -W, height, height + 1.2, trim, 0.3);
+    // Frame the darker panel with a shallow lip under the cap. All of the
+    // insets stay on the boards' vertical faces above the registered lines.
+    const panel = (left: number, right: number, low: number, high: number, depth: number, paint: number | Color) =>
+      boards.face([courtPoint(sport, left, depth, low), courtPoint(sport, right, depth, low),
+        courtPoint(sport, right, depth, high), courtPoint(sport, left, depth, high)], paint);
+    panel(x + 1.5, x + span - 1.55, 1.5, height - 0.8, -W + 0.015, lower.clone().multiplyScalar(0.94));
+    panel(x + 1.8, x + span - 1.85, 2.2, height - 1.45, -W + 0.025, lower.clone().multiplyScalar(0.68));
+    if (rink) plank(x, x + span - 0.34, -W - 5, -W + 0.08, 0.1, 2.1, 0x9c9369);
   }
 
   for (const side of [-1, 1]) {
@@ -121,9 +134,9 @@ export function buildBoards(sport: HallSport): Batch {
       for (let i = 0; i < panels; i++) {
         const y = lo + i * (hi - lo) / panels;
         const right = y + (hi - lo) / panels - 0.35;
-        const top = sport === "cryptcheck" ? 5.3 : 3.7;
-        plank(x0, x1, y, right, -1.2, top, style.stone);
-        plank(x0, x1, y, right, top, top + 0.7, style.trim);
+        const top = rink ? 5.3 : 3.7;
+        plank(x0, x1, y, right, -1.2, top, mix(style.stone, 0x1c2738, variant(i + 31) * 0.27));
+        plank(x0, x1, y, right, top, top + 0.7, style.trim, 0.23);
       }
     }
   }

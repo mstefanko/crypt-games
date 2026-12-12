@@ -1,0 +1,164 @@
+import {
+  Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, MeshBasicMaterial, Object3D,
+  PlaneGeometry, type Group,
+} from "three";
+import { artPoint, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../../sim/modes/snowball/spec";
+import { projectCourt, VIEW } from "../projection";
+import type { CourtFrame, CourtView } from "./types";
+import { randomSequence } from "./winter-mesh";
+
+const fullCourt: CourtView = { x: 0, y: 0, width: VIEW.width, height: VIEW.height };
+const tilt = Math.acos(1 / LIFT_SCALE);
+
+// Analytic wind lets a frozen or revisited time produce the same weather. The
+// derivative of this drift is also the wind acting on the chimney plume.
+export function windTravel(time: number) {
+  return 12 * time - 21 * Math.cos(.43 * time) - 3 * Math.cos(1.37 * time + .8);
+}
+
+function wrap(value: number, span: number) {
+  return ((value % span) + span) % span;
+}
+
+export function addSnowMotes(group: Group, name: string, limit: number) {
+  const geometry = new PlaneGeometry(1, 1);
+  const fade = new InstancedBufferAttribute(new Float32Array(limit), 1).setUsage(DynamicDrawUsage);
+  const shape = new InstancedBufferAttribute(new Float32Array(limit), 1).setUsage(DynamicDrawUsage);
+  geometry.setAttribute("moteFade", fade);
+  geometry.setAttribute("moteShape", shape);
+  const material = new MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>
+      attribute float moteFade, moteShape;
+      varying vec2 moteUV;
+      varying float snowOpacity, snowProfile;`).replace("#include <begin_vertex>", `#include <begin_vertex>
+      moteUV = uv * 2.0 - 1.0;
+      snowOpacity = moteFade;
+      snowProfile = moteShape;`);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
+      varying vec2 moteUV;
+      varying float snowOpacity, snowProfile;`).replace("#include <color_fragment>", `#include <color_fragment>
+      float r = dot(moteUV, moteUV);
+      float density = 1.0 - smoothstep(.12, 1.0, r);
+      if (snowProfile > 1.5) {
+        density *= 1.0 - smoothstep(.08, .9, r);
+      } else if (snowProfile > .5) {
+        density *= .34 + .66 * (1.0 - smoothstep(.05, .52, min(abs(moteUV.x), abs(moteUV.y))));
+      }
+      diffuseColor.a *= density * snowOpacity;`);
+  };
+  const mesh = new InstancedMesh(geometry, material, limit);
+  mesh.name = name;
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  mesh.setColorAt(limit - 1, new Color());
+  mesh.instanceColor!.setUsage(DynamicDrawUsage);
+  group.add(mesh);
+
+  const pose = new Object3D();
+  return {
+    set(index: number, x: number, ground: number, lift: number, width: number, height: number,
+        angle: number, opacity: number, color: Color, profile: 0 | 1 | 2) {
+      artPoint(x, ground, lift, pose.position);
+      pose.rotation.set(-tilt, 0, angle);
+      pose.scale.set(width, height, 1);
+      pose.updateMatrix();
+      mesh.setMatrixAt(index, pose.matrix);
+      mesh.setColorAt(index, color);
+      fade.setX(index, opacity);
+      shape.setX(index, profile);
+    },
+    finish(count: number) {
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = fade.needsUpdate = shape.needsUpdate = true;
+    },
+  };
+}
+
+const snowfall = [
+  { count: 52, diameter: .88, drift: .39, fall: 10, lift: 16, opacity: .54 },
+  { count: 36, diameter: 1.52, drift: .71, fall: 18, lift: 42, opacity: .63 },
+  { count: 16, diameter: 2.52, drift: 1.23, fall: 30, lift: 83, opacity: .62 },
+] as const;
+const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
+const lodge = projectCourt(cabin.x, cabin.y + cabin.depth / 2, "snowball");
+const lamps = [
+  { x: lodge.x, y: lodge.y - 34, radius: 53 },
+  ...[-1, 1].flatMap(side => [-SNOW_HALF_WIDTH - 7, SNOW_HALF_WIDTH + 23].map((y, index) => {
+    const point = projectCourt(side * (SNOW_HALF_LENGTH + 11), y, "snowball");
+    return { x: point.x, y: point.y - (index ? 16 : 21), radius: 27 };
+  })),
+];
+
+export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) => void {
+  const random = randomSequence(137291);
+  const flakes = snowfall.flatMap(layer => Array.from({ length: layer.count }, () => ({
+    layer, u: random(), v: random(), phase: random() * 2 * Math.PI,
+    scale: .72 + random() * .65, glint: random() > .68,
+  })));
+  // Low streaks stay around the rail and apron, leaving the throwing lanes open.
+  const powder = Array.from({ length: 20 }, (_, i) => ({
+    near: i < 12, side: i % 2 === 0 ? -1 : 1, u: random(), v: random(), phase: random() * 2 * Math.PI,
+  }));
+  const motes = addSnowMotes(yard, "alpine snowfall and drifting powder", flakes.length + powder.length);
+  const cold = new Color(0xb8d7ff), warm = new Color(0xffdbad), ground = new Color(0xe2ebff);
+  const color = new Color();
+  let lastTime = NaN;
+  let lastX: number, lastY: number, lastWidth: number, lastHeight: number;
+
+  return (frame, view = fullCourt) => {
+    if (frame.reduced) {
+      if (!Number.isNaN(lastTime)) motes.finish(0);
+      lastTime = NaN;
+      return;
+    }
+    const time = frame.weatherSeconds ?? 0;
+    if (time === lastTime && view.x === lastX && view.y === lastY && view.width === lastWidth && view.height === lastHeight) return;
+    lastTime = time;
+    ({ x: lastX, y: lastY, width: lastWidth, height: lastHeight } = view);
+
+    // Snap the repeating field's span to broad bands so camera pans keep the
+    // flakes in world space. The extra border keeps wraps beyond the crop.
+    const margin = 12;
+    const left = view.x - margin, top = view.y - margin;
+    const width = Math.ceil((Math.max(VIEW.width, view.width) + 2 * margin) / 80) * 80;
+    const height = Math.ceil((Math.max(VIEW.height, view.height) + 2 * margin) / 80) * 80;
+    const drift = windTravel(time);
+    const gust = (drift - windTravel(time - .2)) / .2;
+
+    for (let i = 0; i < flakes.length; i++) {
+      const { layer, u, v, phase, scale, glint } = flakes[i]!;
+      const sway = Math.sin(time * 1.71 + phase);
+      const x = left + wrap(u * width + layer.drift * (drift + 2.8 * sway) - left, width);
+      const y = top + wrap(v * height + layer.fall * time * scale + 1.7 * sway - top, height);
+      const lane = Math.min(1, Math.max(0, Math.min((y - 103) / 28, (333 - y) / 26,
+        (x - 28) / 56, (611 - x) / 56)));
+      let amber = 0;
+      for (const lamp of lamps) {
+        const dx = x - lamp.x, dy = y - lamp.y;
+        amber = Math.max(amber, 1 - (dx * dx + dy * dy) / (lamp.radius * lamp.radius));
+      }
+      color.copy(cold).lerp(warm, amber * (glint ? .93 : .57));
+      const shimmer = glint ? .78 + .22 * Math.sin(time * 2.6 + phase) : 1;
+      const opacity = layer.opacity * shimmer * (1 - lane * .76);
+      const diameter = layer.diameter * scale * (1 - lane * .24);
+      motes.set(i, x, y + layer.lift, layer.lift, diameter * (1.12 + Math.abs(gust) * .016), diameter,
+        -.39, opacity, color, glint ? 1 : 0);
+    }
+
+    for (let i = 0; i < powder.length; i++) {
+      const { near, side, u, v, phase } = powder[i]!;
+      const span = near ? 760 : 67;
+      const progress = wrap(u * span + drift * (.63 + v * .37), span) / span;
+      const x = (near ? -60 : side < 0 ? 10 : 560) + progress * span;
+      const sway = Math.sin(time * .82 + phase);
+      const y = near ? 332 + v * 61 + sway * 2.6 : 239 + v * 59 + sway * 2.1;
+      const opacity = Math.sin(progress * Math.PI) * (.052 + .042 * (1 + sway) / 2);
+      motes.set(flakes.length + i, x, y, 1.1, 14 + v * 19 + Math.max(0, gust) * .3, 1 + v * 1.65,
+        -.09, opacity, ground, 2);
+    }
+    motes.finish(flakes.length + powder.length);
+  };
+}

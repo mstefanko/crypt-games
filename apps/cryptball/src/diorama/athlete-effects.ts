@@ -77,6 +77,7 @@ function makeShadowBatch(root: Group) {
         #include <alphatest_fragment>`);
   };
   const batch = new PartInstances(root, new PlaneGeometry(), material, 64);
+  batch.mesh.name = "athlete-shadow";
   batch.mesh.renderOrder = 1;
   return batch;
 }
@@ -111,6 +112,7 @@ export class AthleteEffects {
       );
     };
     this.sprites = new PartInstances(root, geometry, material, 96);
+    this.sprites.mesh.name = "athlete-cue";
     this.sprites.mesh.renderOrder = 2;
   }
 
@@ -126,6 +128,7 @@ export class AthleteEffects {
       this.frames.addUpdateRange(0, this.sprites.mesh.count * this.frames.itemSize);
       this.frames.needsUpdate = true;
     }
+    return this.shade.dropped + this.sprites.dropped;
   }
   shadow(x: number, y: number, width: number, depth: number, lift: number, alpha: number, winter: boolean) {
     this.matrix.makeRotationX(this.shadePitch);

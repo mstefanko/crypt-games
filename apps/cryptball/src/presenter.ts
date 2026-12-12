@@ -1190,23 +1190,50 @@ export class CryptballPresenter {
         }
         const half = label.width / 2 + 2;
         const view = this.safeView;
-        const x = Math.round(Math.max(view.x + half, Math.min(view.x + view.width - half, foot.x)));
-        const candidates = [y, foot.y + 16, y - 12, foot.y + 28, y - 24, foot.y + 40];
+        const center = Math.round(Math.max(view.x + half, Math.min(view.x + view.width - half, foot.x)));
+        const alpine = winter && this.diorama;
         const badgeBounds = this.youBadgeBounds;
-        const available = candidates.find(candidate =>
-          this.labelIsClear(x, candidate, half) &&
+        const clear = (x: number, cy: number) =>
+          this.labelIsClear(x, cy, half) &&
           (!this.youBadge.visible || x + half < badgeBounds.x || x - half > badgeBounds.x + badgeBounds.width ||
-            candidate + 7 < badgeBounds.y || candidate - 7 > badgeBounds.y + badgeBounds.height) &&
-          (!winter || !uncoveredFeet.some((other, j) => other && j !== i && Math.abs(x - other.x) < half + 14 &&
-              candidate + 5 > other.y - 43 && candidate - 5 < other.y + 7)) &&
-          !placedNames.some(name => Math.abs(x - name.x) < half + name.width / 2 + 2 && Math.abs(candidate - name.y) < 12)
-        );
+            cy + 7 < badgeBounds.y || cy - 7 > badgeBounds.y + badgeBounds.height) &&
+          (!winter || !winterFeet.some((ground, j) => {
+            // Revealed 3D players can be seen through the cabin and trees.
+            const other = alpine ? ground : uncoveredFeet[j];
+            if (!other || j === i || Math.abs(x - other.x) >= half + (alpine ? 18 : 14)) return false;
+            const bottom = other.y - (alpine ? winterPoses[j].lift ?? 0 : 0);
+            return cy + 5 > bottom - 43 && cy - 5 < bottom + (alpine ? 12 : 7);
+          })) &&
+          !placedNames.some(name => Math.abs(x - name.x) < half + name.width / 2 + 2 && Math.abs(cy - name.y) < 12);
+        let x = center;
+        let available: number | undefined = clear(x, y) ? y : undefined;
+        let side = 0;
+        if (alpine && available === undefined) {
+          // A label below a tightly stacked player reads as the next player's
+          // name. Prefer a short pointer at shoulder height, toward the rail.
+          const outside = foot.x < VIEW.originX ? -1 : 1;
+          const shoulder = cp.sprite.y - 23;
+          for (const dir of [outside, -outside]) {
+            const beside = Math.round(foot.x + dir * (half + 19));
+            if (!clear(beside, shoulder)) continue;
+            x = beside;
+            available = shoulder;
+            side = dir;
+            break;
+          }
+        }
+        available ??= [foot.y + 16, y - 12, foot.y + 28, y - 24, foot.y + 40]
+          .find(candidate => clear(x, candidate));
         label.visible = available !== undefined && foot.x >= view.x && foot.x <= view.x + view.width &&
           foot.y >= view.y && foot.y <= view.y + view.height;
         if (label.visible) {
           label.position.set(x, Math.round(available!));
           if (winter) this.polish.roundRect(label.x - half, label.y - 6, half * 2, 12, 2)
             .fill({ color: 0x222639, alpha: .83 });
+          if (side) {
+            const edge = label.x - side * half;
+            this.polish.poly([edge, label.y - 4, edge - side * 5, label.y, edge, label.y + 4]).fill(accent);
+          }
           placedNames.push({ x, y: label.y, width: label.width });
         }
       }
@@ -1524,7 +1551,8 @@ export class CryptballPresenter {
     );
     debug.visible = this.debug;
     debug.scale.set(1 / this.scale);
-    if (actors && balls) return { state: s, tick: presentationTick, reduced: reducedMotion, events, actors, balls };
+    if (actors && balls) return { state: s, tick: presentationTick, reduced: reducedMotion,
+      weatherSeconds: winter ? this.winter?.weatherSeconds : undefined, events, actors, balls };
   }
   private paintControlRing(x: number, y: number, presentationTick: number, reducedMotion: boolean) {
     const offset = reducedMotion

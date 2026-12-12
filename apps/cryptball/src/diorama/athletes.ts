@@ -4,12 +4,13 @@ import { AthleteBatch } from "./athlete-batch";
 import { AthleteEffects, loadAthleteAtlas, type AthleteAtlas } from "./athlete-effects";
 import { DioramaBalls, fullChargeTicks, visibleSnowFlight, type VisibleFlight } from "./athlete-ball";
 import { athleteHasFullCharge } from "./athlete-motion";
+import { PoseBounds } from "./pose-bounds";
 import { AthleteRig } from "./athlete-rig";
 import type { CourtFrame } from "./types";
 
 const identity = new Matrix4();
 
-export async function createAthletes(scene: Scene, signal?: AbortSignal): Promise<(frame: CourtFrame) => void> {
+export async function createAthletes(scene: Scene, signal?: AbortSignal, poses?: Map<string, PoseBounds>): Promise<(frame: CourtFrame) => number> {
   const { atlas, texture } = await loadAthleteAtlas(signal);
   const batch = new AthleteBatch();
   const effects = new AthleteEffects(batch.root, atlas, texture);
@@ -67,7 +68,17 @@ export async function createAthletes(scene: Scene, signal?: AbortSignal): Promis
         : s.guardian ? s.guardian.outcome === "victory" && s.guardian.athletes[actor.id]?.status === "active"
           : !!player && (s.dodge?.subphase === "round-end" ? s.dodge.roundWinner === player.team
             : s.phase === "results" && s.winner === player.team);
+      if (poses) {
+        let bounds = poses.get(actor.id);
+        if (!bounds) poses.set(actor.id, bounds = new PoseBounds());
+        batch.bounds = bounds.reset();
+      }
       rig.draw(actor, sportId, tick, reduced, holding, won, player);
+      if (holding && batch.bounds) {
+        const ball = frame.balls.find(b => b.holderId === actor.id);
+        if (ball) batch.bounds.held(rig.socket, ball.radius);
+      }
+      batch.bounds = undefined;
       if (holding) {
         renderedHolders.add(actor.id);
         let socket = sockets.get(actor.id);
@@ -108,8 +119,7 @@ export async function createAthletes(scene: Scene, signal?: AbortSignal): Promis
     }
     for (const id of sockets.keys()) if (!renderedHolders.has(id)) sockets.delete(id);
     projectiles.draw(frame, sockets, flights);
-    effects.finish();
-    batch.finish();
+    return effects.finish() + batch.finish();
   };
 }
 

@@ -68,8 +68,8 @@ const footballPanels = [
 ].map(([x, y, z]) => new Vector3(x, y, z).normalize());
 
 const snowMarks = [
-  [-.31, .6, .27, .35], [.58, .16, .37, .29], [-.35, -.16, .68, .37],
-  [-.2, -.48, -.6, .28], [.12, .52, -.51, .37],
+  [-.28, .63, .31, .36], [-.49, -.34, .58, .38], [.48, -.52, .22, .36],
+  [.23, .53, -.52, .33],
 ] as const;
 
 export class DioramaBalls {
@@ -149,11 +149,12 @@ export class DioramaBalls {
         this.squash.makeScale(1 + compression * .48, 1 - compression, 1 + compression * .48);
         this.matrix.premultiply(this.squash).setPosition(position);
       }
-      if (winter && !socket) {
-        // A single-pixel rim keeps white throws visible over snow and the
-        // cabin roof. It shares the ball's transform, depth test and opacity.
-        const diameter = 2 * r + 1.7;
-        this.batch.part(this.matrix, "disc", 0x355172, 0, 0, 0, diameter, .1, diameter, Math.asin(1 / LIFT_SCALE));
+      if (winter) {
+        // Align the rim to the view and share the depth and opacity of the
+        // model. The subtler held edge separates packed snow from a mitten.
+        const diameter = 2 * r + (socket ? .9 : 1.7);
+        this.batch.part(this.matrix, "disc", socket ? 0x496279 : 0x355172,
+          0, 0, 0, diameter, .1, diameter, Math.asin(1 / LIFT_SCALE));
       }
       this.model(sport, r, powered, onFire);
       if (onFire) {
@@ -187,12 +188,12 @@ export class DioramaBalls {
     if (flight.age <= .35 || reduced && !flight.charged) return;
     const span = Math.min(flight.age, reduced ? 1.45 : flight.charged ? 4.7 : 3.6);
     const count = reduced ? 2 : flight.charged ? 8 : 5;
-    const color = flight.charged ? 0x8edaff : 0xd5f4ff;
     for (let i = 1; i <= count; i++) {
       const t = i / count;
       const tail = snowTracePosition(ball, flight, sport, span * t);
       artPoint(tail.x, tail.y, tail.lift, this.trace);
       const size = (flight.charged ? 4.8 : 3.35) * (1 - .69 * t);
+      const color = flight.charged ? i % 2 ? 0xbdefff : 0x63addd : i % 2 ? 0xd9f5ff : 0x87b3d1;
       this.batch.glow(identity, color, this.trace.x, this.trace.y, this.trace.z,
         size, ball.alpha * (.83 - t * .56), 1.28);
     }
@@ -233,9 +234,9 @@ export class DioramaBalls {
       b.part(matrix, "disc", 0x202f43, 0, 1.12, 0, d * .68, .2, d * .68);
       b.part(matrix, "disc", 0xa1b2bc, 0, 1.25, 0, d * .23, .18, d * .23);
     } else if (isSnowballSport(sport)) {
-      b.part(matrix, "round", 0xbddde7, 0, 0, 0, d, d, d);
+      b.part(matrix, "round", 0xc5e5ee, 0, 0, 0, d, d, d);
       for (const [x, y, z, size] of snowMarks) {
-        b.part(matrix, "gem", y < 0 ? 0x82adc7 : 0xeffaff, x * r, y * r, z * r, d * size, d * size * .78, d * size);
+        b.part(matrix, "gem", y < 0 ? 0x7aa3bf : 0xf3fbff, x * r, y * r, z * r, d * size, d * size * .78, d * size);
       }
     } else if (sport === "cryptkick") {
       b.part(matrix, "round", power ? 0xffce85 : 0xe8dfc9, 0, 0, 0, d, d, d);
