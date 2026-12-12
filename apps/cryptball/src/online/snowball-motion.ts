@@ -48,7 +48,7 @@ function live(s: Observation) {
 // Hard interruptions replace the pose outright. Charging, crouching, packing
 // and close approaches instead keep a position history across the transition.
 function continuous(s: Observation, p: Player) {
-  if (p.slideTicks || p.slideRecovery || p.staggerTicks || p.immunityTicks)
+  if (p.slideTicks || p.slideRecovery || p.snowMove || p.staggerTicks || p.immunityTicks)
     return false;
   const a = s.snowball?.athletes[p.id];
   if (a)

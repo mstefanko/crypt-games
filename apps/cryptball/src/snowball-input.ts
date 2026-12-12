@@ -1,5 +1,5 @@
 import { quantizeCommand } from "../protocol";
-import { canSnowballDive, snowballTraversal } from "../sim/modes/snowball/movement";
+import { canSnowballDive, snowballComboOpen, snowballTraversal } from "../sim/modes/snowball/movement";
 import { SNOWBALL_DEAD_ZONE, SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
 import type { CommandFrame, Observation } from "./contract";
 import { aimHeading, screenVectorToWorld, unprojectCourt } from "./projection";
@@ -8,6 +8,7 @@ type Point = { x: number; y: number };
 export type SnowballTraversalCue = NonNullable<ReturnType<typeof snowballTraversal>> & { x: number };
 type Source = "key" | "pointer" | "pad" | "touch";
 type Strike = Pick<CommandFrame, "strikePressed" | "strikeHeld" | "strikeReleased">;
+export type SnowballMoveEdge = "slide" | "skid" | "jump";
 const PACK_INTENT_TICKS = 6;
 
 export function snowballInputState(state: Observation) {
@@ -21,9 +22,9 @@ export function snowballInputState(state: Observation) {
   const committed = solo?.phase === "throw" || !!team?.pendingThrow;
   const live = !!(player && lives && state.phase === "play" && (solo ||
     team && (state.dodge?.subphase === "live" || state.dodge?.subphase === "sudden-death")));
-  const interrupted = !!(player?.slideTicks || player?.slideRecovery || player?.staggerTicks ||
-    (team?.downUntil ?? 0) > state.tick);
-  return { player, lives, held, packing, committed, live, interrupted,
+  const down = (team?.downUntil ?? 0) > state.tick;
+  const interrupted = !!(player?.slideTicks || player?.slideRecovery || player?.staggerTicks || down);
+  return { player, lives, held, packing, committed, live, interrupted, down,
     ducking: !!(solo?.ducking || team?.ducking),
     charging: solo ? solo.phase === "charge" : !!player?.charging,
   };
@@ -34,11 +35,11 @@ export function snowballTraversalAction(id: SnowballTraversalCue["id"]) {
 }
 
 export function snowballDiveAvailable(state: Observation, input = snowballInputState(state)) {
-  const { player, live } = input;
+  const { player, live, committed } = input;
   const tick = state.tick + 1;
   // Both winter modes decrement stun before accepting actions on this tick.
   const upcoming = player?.staggerTicks === 1 ? { ...player, staggerTicks: 0 } : player;
-  return !!(upcoming && live && canSnowballDive(upcoming, tick) &&
+  return !!(upcoming && live && !committed && canSnowballDive(upcoming, tick) &&
     (state.dodge?.athletes[upcoming.id]?.downUntil ?? 0) <= tick);
 }
 
@@ -54,6 +55,18 @@ export function snowballTraversalCue(state: Observation, movement: Pick<CommandF
 function sameAthleteAndRound(raw: Observation, confirmed: Observation) {
   return raw.sportId === confirmed.sportId && raw.controlledId === confirmed.controlledId &&
     raw.dodge?.round === confirmed.dodge?.round;
+}
+
+export function snowballComboHand(raw: Observation, confirmed: Observation | null,
+  state = snowballInputState(raw)) {
+  if (!confirmed || !sameAthleteAndRound(raw, confirmed)) return false;
+  const known = confirmed === raw ? state : snowballInputState(confirmed);
+  const elapsed = Math.max(0, raw.tick - confirmed.tick);
+  return !!(state.live && state.held && !state.committed && !state.packing &&
+    state.player && !state.player.staggerTicks && !state.player.traverse && !state.down &&
+    state.player.actionReady <= raw.tick + 1 && known.live && known.held && !known.player?.traverse &&
+    (known.player?.staggerTicks ?? 0) <= elapsed &&
+    (confirmed.dodge?.athletes[raw.controlledId]?.downUntil ?? 0) <= raw.tick);
 }
 
 export function snowballPointerHeading(
@@ -83,6 +96,7 @@ export class SnowballInput {
   private waitingForBallUntil?: number;
   private pendingPack?: { expires: number; through: number };
   private fakeRequested = false;
+  private comboGesture = false;
   private fakeRecovery?: { sport: Observation["sportId"]; athlete: string; round?: number; until: number };
   private sample = 0;
   private context?: string;
@@ -94,6 +108,7 @@ export class SnowballInput {
     this.cursor = this.mouseUp = this.previousPadAim = this.intentionalPadAim = undefined;
     this.context = undefined;
     this.fakeRequested = false;
+    this.comboGesture = false;
     this.fakeRecovery = undefined;
     this.waitingForBallUntil = undefined;
     this.padHeading = this.touchHeading = undefined;
@@ -169,6 +184,7 @@ export class SnowballInput {
 
   disarmPrimary(keepAim = false) {
     this.fakeRequested = false;
+    this.comboGesture = false;
     this.waitingForBallUntil = undefined;
     this.pressed = this.released = false;
     if (!keepAim) this.owner = undefined;
@@ -187,6 +203,8 @@ export class SnowballInput {
     return this.inFakeRecovery(state, this.sample) ||
       state.players.some(p => p.id === state.controlledId && p.actionReady > state.tick);
   }
+
+  get primaryRearmPending() { return this.suppressed; }
 
   canFake(raw: Observation, confirmed: Observation | null, canControl: boolean, latched: boolean) {
     if (!confirmed || !canControl || latched || this.pressed || this.released || this.suppressed ||
@@ -216,7 +234,7 @@ export class SnowballInput {
   /** Convert an empty-hand press to pack intent before it enters the scheduler.
    * Age on host ticks even when network allocation cannot advance prediction. */
   command(frame: CommandFrame, raw: Observation, confirmed: Observation, canControl: boolean, latched: boolean,
-    fakeAuthority: Observation | null = confirmed): CommandFrame {
+    authority: Observation | null = confirmed): CommandFrame {
     this.sample++;
     const state = snowballInputState(raw);
     const shown = raw === confirmed ? state : snowballInputState(confirmed);
@@ -224,22 +242,43 @@ export class SnowballInput {
       state.lives, shown.lives, state.live, shown.live]);
     const changed = this.context !== undefined && this.context !== context;
     this.context = context;
-    if (changed || !sameAthleteAndRound(raw, confirmed) || !canControl || latched || !state.live || !shown.live || frame.cancel) {
+    const blocked = changed || !sameAthleteAndRound(raw, confirmed) || !canControl || latched ||
+      !state.live || !shown.live || frame.cancel;
+    const { slide, skid, jump, ...other } = frame;
+    const move = slide ? "slide" : skid ? "skid" : jump ? "jump" : undefined;
+    const fakeRecovery = this.inFakeRecovery(raw, this.sample);
+    const takeoff = move && !blocked && snowballDiveAvailable(raw, state) &&
+      !shown.player?.traverse && (shown.player?.staggerTicks ?? 0) <= 1 &&
+      (confirmed.dodge?.athletes[raw.controlledId]?.downUntil ?? 0) <= raw.tick + 1;
+    frame = takeoff ? { ...other, [move]: true } : other;
+    if (blocked) {
       this.disarmPrimary();
       return { ...frame, pack: false };
     }
 
     // Require a fresh primary gesture after a crossing, even if prediction
     // could not allocate the start command immediately.
-    if (state.player?.traverse || shown.player?.traverse || (frame.slide && snowballTraversalCue(raw, frame))) {
+    if (state.player?.traverse || shown.player?.traverse || (takeoff && move === "slide" && snowballTraversalCue(raw, frame))) {
       this.disarmPrimary();
       return { ...frame, duckHeld: false, pack: false, fake: false,
         strikePressed: false, strikeHeld: false, strikeReleased: false };
     }
 
+    const { player } = state;
+    const travelling = !!player?.slideTicks;
+    const moving = !!(takeoff || travelling || player?.slideRecovery);
+    const combo = !!((takeoff || player && snowballComboOpen(player)) &&
+      !fakeRecovery && snowballComboHand(raw, authority, state));
+    if ((moving && !combo) || (this.comboGesture && !travelling)) this.disarmPrimary();
+    if (moving) {
+      frame.duckHeld = false;
+      if (frame.fake) frame.fake = false;
+    }
+    if (travelling && combo && this.held.size && !this.suppressed) this.comboGesture = true;
+
     const fake = this.fakeRequested;
     this.fakeRequested = false;
-    if (fake && !frame.duckHeld && !frame.slide && this.canFake(raw, fakeAuthority, canControl, latched)) {
+    if (fake && !frame.duckHeld && !move && !moving && this.canFake(raw, authority, canControl, latched)) {
       this.disarmPrimary(true);
       // Keep the local rearm delay even if the scheduler drops this edge.
       this.fakeRecovery = { sport: raw.sportId, athlete: raw.controlledId, round: raw.dodge?.round,
@@ -248,14 +287,14 @@ export class SnowballInput {
     }
 
     // The next command runs on the next simulation tick at the earliest.
-    if (state.held && (this.inFakeRecovery(raw, this.sample) || (state.player?.actionReady ?? 0) > raw.tick + 1))
+    if (state.held && (fakeRecovery || (state.player?.actionReady ?? 0) > raw.tick + 1))
       this.disarmPrimary(true);
 
     // Teams shows a full packing meter until inventory is confirmed. Preserve
     // a new hold briefly across that boundary. Never queue a released tap,
     // reuse the original pack gesture or fire after a correction/interruption.
     const waiting = raw.sportId === "snowball-teams" && state.held && !state.committed &&
-      !state.interrupted && !shown.interrupted && !frame.slide;
+      !state.interrupted && !shown.interrupted && !move && !moving;
     if (this.pressed && waiting && !shown.held && shown.packing && !this.released &&
         confirmed.dodge?.athletes[raw.controlledId]?.packUntil === confirmed.tick) {
       this.waitingForBallUntil = this.sample + PACK_INTENT_TICKS;
@@ -284,6 +323,7 @@ export class SnowballInput {
     this.pressed = this.released = false;
     this.mouseUp = undefined;
     if (released) {
+      this.comboGesture = false;
       this.owner = undefined;
       const next = this.held.values().next().value;
       if (next) {
@@ -293,20 +333,21 @@ export class SnowballInput {
     }
     if (this.held.size === 0) this.suppressed = false;
 
-    const validHand = state.held && shown.held && !state.committed && !state.interrupted && !shown.interrupted;
+    const validHand = combo || !moving && state.held && shown.held && !state.committed &&
+      !state.interrupted && !shown.interrupted;
     const eligible = !state.held && !shown.held && !state.packing && !shown.packing &&
-      !state.interrupted && !shown.interrupted && !frame.duckHeld && !frame.slide;
+      !state.interrupted && !shown.interrupted && !frame.duckHeld && !move && !moving;
     let pack = false;
     if (!validHand && pressed && this.held.size && !released) this.disarmPrimary();
     if (!eligible) this.clearPack();
     else {
       const move = quantizeCommand(frame);
-      const moving = Math.hypot(move.moveX ?? 0, move.moveY ?? 0) > SNOWBALL_DEAD_ZONE;
-      if ((pressed || frame.pack) && moving)
+      const running = Math.hypot(move.moveX ?? 0, move.moveY ?? 0) > SNOWBALL_DEAD_ZONE;
+      if ((pressed || frame.pack) && running)
         this.pendingPack = { expires: this.sample + PACK_INTENT_TICKS, through: raw.tick + PACK_INTENT_TICKS };
       const pending = this.pendingPack && this.sample <= this.pendingPack.expires && raw.tick <= this.pendingPack.through;
       if (!pending) this.clearPack();
-      if (!moving && (pressed || frame.pack || pending)) {
+      if (!running && (pressed || frame.pack || pending)) {
         pack = true;
         this.clearPack();
       }

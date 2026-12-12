@@ -1,15 +1,17 @@
 import { circleOverlapsRect } from "@onepage/game-simulation/circle-geometry";
-import { validSnowballDiveTiming, validSnowballTraversal } from "./movement";
+import {
+  snowballComboOpen, validSnowballComboTell, validSnowballDiveTiming, validSnowballLaunch, validSnowballTraversal,
+} from "./movement";
 import { rankSnowball } from "./results";
 import type { State } from "../../contract";
 import { snowballChargeFromSpeed, snowballHeightAt, snowballSpeed } from "./flight";
 import { FIXED as F, RULES, length } from "../../rules";
 import {
   SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
-  SNOWBALL_CHARGE_TICKS, SNOWBALL_CLOCK_TICKS,
+  SNOWBALL_CHARGE_TICKS, SNOWBALL_CLOCK_TICKS, SNOWBALL_COMBO_CAP,
   SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS,
   SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_MAX_SHOTS, SNOWBALL_MAX_SHOTS_PER_OWNER,
-  SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballFlightTicks,
+  SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballFlightTicks, validSnowballRelease,
 } from "./spec";
 
 export function validateSnowball(s: State, origin: (o: unknown) => void) {
@@ -41,7 +43,7 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       !["ready", "empty", "gather", "charge", "throw"].includes(a.phase) ||
       !integer(a.actionStart, 0, s.tick) ||
       !integer(a.heading, 0, 255) || !integer(a.charge, 0, 30) ||
-      ![SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT].includes(a.releaseHeight) ||
+      !validSnowballRelease(a.releaseHeight, a.charge) ||
       !integer(a.sequence, 0, Math.ceil(SNOWBALL_CLOCK_TICKS / SNOWBALL_GATHER_TICKS)) ||
       !integer(a.invulnerableUntil, 0, s.tick + SNOWBALL_IMMUNITY_TICKS) ||
       !integer(a.retargetTick, 0, s.tick + 150) ||
@@ -53,7 +55,11 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       (p.traverse && a.charge !== 0) ||
       ((p.slideTicks || p.slideRecovery) &&
         (s.phase !== "play" || (!p.traverse && p.staggerTicks) ||
-          a.ducking || (a.phase !== "ready" && a.phase !== "empty"))) ||
+          a.ducking || a.phase === "gather" ||
+          (a.phase === "charge" && (!snowballComboOpen(p) || p.chargeTicks > SNOWBALL_COMBO_CAP)) ||
+          (a.phase === "throw" && !validSnowballComboTell(p, s.tick - a.actionStart, a.releaseHeight, a.charge)))) ||
+      (a.phase === "throw" && !p.slideTicks &&
+        a.releaseHeight !== SNOWBALL_DUCK_HEIGHT && a.releaseHeight !== SNOWBALL_STANDING_HEIGHT) ||
       !integer(p.staggerTicks, 0, SNOWBALL_RECOVERY_TICKS) ||
       !integer(p.immunityTicks, 0, SNOWBALL_IMMUNITY_TICKS) ||
       (s.phase === "play" && a.health > 0 && p.immunityTicks !== Math.max(0, a.invulnerableUntil - s.tick)) ||
@@ -96,7 +102,7 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       flight !== snowballFlightTicks(shot.z, charge) ||
       !integer(shot.x, -SNOW_HALF_LENGTH * F + 1, SNOW_HALF_LENGTH * F - 1) ||
       !integer(shot.y, -SNOW_HALF_WIDTH * F + 1, SNOW_HALF_WIDTH * F - 1) ||
-      ![SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT].includes(shot.z) ||
+      !validSnowballRelease(shot.z, charge) ||
       shot.vx ** 2 + shot.vy ** 2 < 895 ** 2 || shot.vx ** 2 + shot.vy ** 2 > 1495 ** 2 ||
       (last?.count ?? 0) >= SNOWBALL_MAX_SHOTS_PER_OWNER ||
       (owner.eliminatedTick !== null && shot.spawnTick >= owner.eliminatedTick)) fail();
@@ -104,7 +110,8 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       snowballHeightAt(shot.z, flight, s.tick - shot.spawnTick) <= height &&
       circleOverlapsRect({ ...shot, radius: SNOW_SHOT_RADIUS - 1 }, rect))) fail();
     if (shot.spawnTick === s.tick) {
-      if (shot.launchX === undefined || shot.launchY === undefined ||
+      if (!validSnowballLaunch(s.players.find(p => p.id === shot.ownerId)!, shot.z, charge) ||
+        shot.launchX === undefined || shot.launchY === undefined ||
         !integer(shot.launchX, -SNOW_HALF_LENGTH * F + SNOW_BODY_RADIUS, SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS) ||
         !integer(shot.launchY, -SNOW_HALF_WIDTH * F + SNOW_BODY_RADIUS, SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS) ||
         (shot.x - shot.launchX) ** 2 + (shot.y - shot.launchY) ** 2 > (11 * F + 1) ** 2) fail();

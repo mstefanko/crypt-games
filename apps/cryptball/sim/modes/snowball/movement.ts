@@ -1,9 +1,10 @@
-import type { Player } from "../../contract";
-import { FIXED as F, RULES } from "../../rules";
+import type { CommandFrame, Player } from "../../contract";
+import { FIXED as F, headingVector, RULES } from "../../rules";
 import { coverTime, snowballTraversalClear, type Point } from "./geometry";
 import {
-  SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOWBALL_DEAD_ZONE,
+  SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_DEAD_ZONE,
   SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS,
+  SNOWBALL_DUCK_HEIGHT, SNOWBALL_JUMP_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
 } from "./spec";
 
 export const SNOWBALL_CROUCH_SCALE = 0.48;
@@ -119,17 +120,46 @@ export function canSnowballDive(p: Player, tick: number) {
   return !p.slideTicks && !p.slideRecovery && !p.staggerTicks && tick >= p.slideReady;
 }
 
-export function startSnowballDive(p: Player, tick: number, heading: number) {
-  p.slideTicks = SNOWBALL_DIVE_TICKS;
-  p.slideHeading = heading;
-  p.slideReady = tick + SNOWBALL_DIVE_REUSE_TICKS;
+export function snowballMoveDuration(p: Pick<Player, "traverse" | "snowMove">) {
+  return p.traverse ? snowballTraversalTicks(p.traverse.id) : p.snowMove ? 24 : SNOWBALL_DIVE_TICKS;
 }
 
-export function snowballDiveSpeed(p: Pick<Player, "slideTicks">) {
+export function snowballMoveRecovery(p: Pick<Player, "traverse" | "snowMove">) {
+  return p.traverse ? TRAVERSAL_RECOVERY_TICKS :
+    p.snowMove === "slide" ? 9 : p.snowMove ? 10 : SNOWBALL_DIVE_RECOVERY_TICKS;
+}
+
+export function snowballComboOpen(p: Pick<Player, "traverse" | "slideTicks">) {
+  return !p.traverse && p.slideTicks > SNOWBALL_THROW_TICKS;
+}
+
+export function snowballComboHeight(p: Pick<Player, "snowMove" | "traverse" | "slideTicks">) {
+  if (p.snowMove !== "jump" && p.snowMove !== "hop") return SNOWBALL_DUCK_HEIGHT;
+  const launch = snowballMoveDuration(p) - p.slideTicks + 1 + SNOWBALL_THROW_TICKS;
+  return launch >= 10 && launch <= 15 ? SNOWBALL_APEX_HEIGHT : SNOWBALL_JUMP_HEIGHT;
+}
+
+export function startSnowballMove(p: Player, tick: number, heading: number, c: CommandFrame, moving: boolean) {
+  if (!c.slide) p.snowMove = c.skid ? "slide" : moving ? "jump" : "hop";
+  p.slideTicks = snowballMoveDuration(p);
+  p.slideHeading = heading;
+  p.slideReady = tick + SNOWBALL_DIVE_REUSE_TICKS;
+  if (p.snowMove === "hop") p.rx = p.ry = 0;
+}
+
+function snowballDiveSpeed(p: Pick<Player, "slideTicks">) {
   const remaining = (p.slideTicks - 1) / (SNOWBALL_DIVE_TICKS - 1);
   // Brake sharply from takeoff to the belly landing. Travel plus slowed
   // recovery covers slightly less ground than running for the same time.
   return Math.round(F * (25 + 345 * remaining * remaining));
+}
+
+export function snowballMoveSpeed(p: Pick<Player, "snowMove" | "slideTicks" | "traverse">) {
+  if (!p.slideTicks || p.traverse || p.snowMove === "hop") return 0;
+  if (p.snowMove === "jump") return 80 * F;
+  if (p.snowMove === "slide")
+    return Math.round(F * (60 + 105 * (p.slideTicks - 1) / (snowballMoveDuration(p) - 1)));
+  return snowballDiveSpeed(p);
 }
 
 export const SNOWBALL_DIVE_DISTANCE = Array.from({ length: SNOWBALL_DIVE_TICKS }, (_, i) =>
@@ -138,11 +168,14 @@ export const SNOWBALL_DIVE_DISTANCE = Array.from({ length: SNOWBALL_DIVE_TICKS }
 
 export function advanceSnowballDive(p: Player) {
   if (!p.slideTicks) {
-    if (p.slideRecovery && !--p.slideRecovery) delete p.traverse;
+    if (p.slideRecovery && !--p.slideRecovery) {
+      delete p.traverse;
+      delete p.snowMove;
+    }
     return false;
   }
   if (--p.slideTicks) return false;
-  p.slideRecovery = p.traverse ? TRAVERSAL_RECOVERY_TICKS : SNOWBALL_DIVE_RECOVERY_TICKS;
+  p.slideRecovery = snowballMoveRecovery(p);
   if (!p.traverse) return true;
   p.vy = 0;
   return false;
@@ -150,14 +183,46 @@ export function advanceSnowballDive(p: Player) {
 
 /** Checkpoint counters are sampled after the current movement tick. */
 export function validSnowballDiveTiming(p: Player, tick: number) {
+  if (p.snowMove !== undefined && (!["slide", "jump", "hop"].includes(p.snowMove) ||
+    p.traverse || (!p.slideTicks && !p.slideRecovery))) return false;
+  if (p.snowMove && p.slideTicks) {
+    const speed = snowballMoveSpeed({ ...p, slideTicks: p.slideTicks + 1 });
+    const direction = headingVector(p.slideHeading);
+    if (p.vx !== Math.round(direction.x * speed / 65536) ||
+      p.vy !== Math.round(direction.y * speed / 65536) ||
+      (p.snowMove === "hop" && (p.rx || p.ry))) return false;
+  }
   if (p.slideReady === 0) return p.slideTicks === 0 && p.slideRecovery === 0;
   const start = p.slideReady - SNOWBALL_DIVE_REUSE_TICKS;
   if (start < 1 || start > tick) return false;
   const spent = tick - start + 1;
-  const duration = p.traverse ? snowballTraversalTicks(p.traverse.id) : SNOWBALL_DIVE_TICKS;
-  const recovery = p.traverse ? TRAVERSAL_RECOVERY_TICKS : SNOWBALL_DIVE_RECOVERY_TICKS;
+  const duration = snowballMoveDuration(p);
+  const recovery = snowballMoveRecovery(p);
   if (p.slideTicks) return p.slideRecovery === 0 && p.slideTicks === duration - spent;
   if (p.slideRecovery) return spent >= duration &&
     p.slideRecovery === duration + recovery - spent;
   return true; // A hit or the end of a round can interrupt travel or recovery.
+}
+
+/** A pending tell is recorded after movement advances its counters. */
+export function validSnowballComboTell(p: Player, elapsed: number, height: number | undefined, charge: number) {
+  if (!Number.isInteger(elapsed) || elapsed < 0 || elapsed >= SNOWBALL_THROW_TICKS || !p.slideTicks) return false;
+  const release = { ...p, slideTicks: p.slideTicks + elapsed + 1 };
+  return release.slideTicks <= snowballMoveDuration(p) &&
+    snowballComboOpen(release) && height === snowballComboHeight(release) && charge <= SNOWBALL_COMBO_CAP;
+}
+
+export function validSnowballLaunch(p: Player, height: number, charge: number) {
+  if (!p.slideTicks && !p.slideRecovery)
+    return height === SNOWBALL_DUCK_HEIGHT || height === SNOWBALL_STANDING_HEIGHT;
+  if (p.traverse || (!p.slideTicks && p.slideRecovery !== snowballMoveRecovery(p))) return false;
+  const release = { ...p, slideTicks: p.slideTicks + SNOWBALL_THROW_TICKS + 1 };
+  return release.slideTicks <= snowballMoveDuration(p) &&
+    height === snowballComboHeight(release) && charge <= SNOWBALL_COMBO_CAP;
+}
+
+export function stopSnowballMove(p: Player) {
+  stopSnowballTraversal(p);
+  p.vx = p.vy = p.slideTicks = p.slideRecovery = 0;
+  delete p.snowMove;
 }

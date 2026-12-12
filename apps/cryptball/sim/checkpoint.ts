@@ -29,7 +29,7 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    ![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, CHECKPOINT_VERSION].includes(checkpoint.version) ||
+    ![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
@@ -52,6 +52,8 @@ export function validateCheckpoint(
     throw Error("Incompatible Snowball flight checkpoint");
   if (checkpoint.version < 26 && isSnowballSport(s.sportId) && s.phase === "play")
     throw Error("Incompatible Snowball traversal checkpoint");
+  if (checkpoint.version < 27 && isSnowballSport(s.sportId) && s.phase === "play")
+    throw Error("Incompatible Snowball moving throw checkpoint");
   validateMatchConfig(s.config);
   validateTeamSelection(s.teamIds);
   const bounded = (n: unknown, min: number, max: number) => {
@@ -168,6 +170,8 @@ export function validateCheckpoint(
     bounded(p.slideTicks, 0, 24);
     bounded(p.slideRecovery, 0, 15);
     bounded(p.slideReady, 0, 10_000_100);
+    if (p.snowMove !== undefined && (!stableSeatIds || checkpoint.version < 27 || s.phase !== "play"))
+      throw Error("Invalid Snowball movement mode");
     if (p.traverse !== undefined && (!stableSeatIds || checkpoint.version < 26 || s.phase !== "play"))
       throw Error("Invalid Snowball traversal");
     bounded(p.actionReady, 0, stableSeatIds ? s.tick + SNOWBALL_FAKE_RESET_TICKS : 10_000_100);

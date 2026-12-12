@@ -2,10 +2,41 @@ import { describe, expect, it } from "vitest";
 import { createCryptballSession } from "../sim/session";
 import { snowTeamSpawn } from "../sim/modes/crypt-dodge/snowball";
 import { projectCourt } from "../src/projection";
-import { placeYouBadge, winterLocalId, youBadgeScale } from "../src/snowball-hud";
+import { placeYouBadge, snowballTravelAction, snowballTravelHint, winterLocalId, youBadgeScale } from "../src/snowball-hud";
+import { snowballInputState } from "../src/snowball-input";
 import { cryptballViewport } from "../src/viewport";
 
 for (const sportId of ["snowball", "snowball-teams"] as const) describe(sportId, () => {
+  it("prompts from the predicted release window and calls out an apex hop", () => {
+    const session = createCryptballSession({ sportId, mode: "practice", seed: 2198 });
+    for (let i = 0; !snowballInputState(session.observe()).live && i < 240; i++) session.step({});
+    const confirmed = session.observe();
+    const raw = structuredClone(confirmed);
+    const input = snowballInputState(raw);
+    const player = input.player!;
+    player.snowMove = "hop";
+    player.slideTicks = 22;
+    expect(snowballTravelAction(player)).toBe("jump");
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", false)).toBe("JUMP · TAP LEFT");
+    player.slideTicks = 21;
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", false)).toBe("APEX · TAP LEFT NOW");
+    player.slideTicks = 16;
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", true)).toBe("JUMP · LET GO");
+    player.slideTicks = 15;
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", false)).not.toContain("APEX");
+    player.slideTicks = 7;
+    player.charging = true;
+    if (raw.snowball) raw.snowball.athletes[raw.controlledId].phase = "charge";
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", false)).toBe("JUMP · RELEASE");
+    // Releasing on the next tick contributes the last tick of charge.
+    player.chargeTicks = 13;
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", false)).toBe("JUMP · RELEASE · MAX");
+    player.slideTicks = 6;
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", false)).toBe("JUMP · WINDOW CLOSED");
+    player.traverse = { id: "yard-mound", startY: player.y };
+    expect(snowballTravelHint(raw, confirmed, "TAP LEFT", false)).toBeUndefined();
+  });
+
   it("locates only the enabled living local seat", () => {
     const s = createCryptballSession({ sportId }).observe();
     const id = s.controlledId;

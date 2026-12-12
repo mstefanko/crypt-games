@@ -307,9 +307,22 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await expect(game).toHaveAttribute('data-controlled-action', 'duck');
     await setButton(4, false);
     await setButton(5, true);
-    await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
+    await expect(game).toHaveAttribute('data-controlled-action', 'dodge');
     await setButton(5, false);
-    await expect(page.locator('#slide-status')).toHaveText('RB · DIVE');
+    await expect(page.locator('#slide-status')).toHaveText('RB DIVE · LT SLIDE · B JUMP');
+    await setButton(2, true);
+    await expect(prompt).toHaveText(packing);
+    await setButton(2, false);
+    await expect(prompt).toContainText('PACKED');
+    // Keep RT down while the other hand starts the move. LT is analog.
+    const moveButton = mode === 'snowball' ? 6 : 1;
+    await setButton(7, true);
+    await expect(game).toHaveAttribute('data-charging', 'true');
+    await setButton(moveButton, true);
+    await expect(game).toHaveAttribute('data-controlled-action', moveButton === 6 ? 'slide' : 'jump');
+    await setButton(7, false);
+    await setButton(moveButton, false);
+    await expect(prompt).toContainText('EMPTY');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'How to play', exact: true }).click();
     await expect(page.getByText(/Run with the left stick and aim with the right stick/)).toBeVisible();
@@ -349,7 +362,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
         await page.mouse.click(x, y);
         await expect(prompt).toHaveText(empty);
       }
-      await expect(slide).toHaveText('RIGHT CLICK / SPACE · DIVE');
+      await expect(slide).toHaveText('SPACE DIVE · R SLIDE · Q JUMP');
       if (armed) {
         await page.mouse.down({ button: 'left' });
         await expect(prompt).toHaveText(/RELEASE TO THROW$/);
@@ -365,9 +378,13 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       });
       await page.mouse.down({ button: 'right' });
       // The cooldown is still observable if a bot hit interrupts the dive.
-      await expect(slide).toHaveText(/^(?:DIVE(?: \d+s)?|RECOVER)$/);
+      await expect(slide).toHaveText(/^MOVES \d+\.\dS$/);
       await page.mouse.up({ button: 'right' });
-      if (armed) await page.mouse.up({ button: 'left' });
+      if (armed) {
+        // Let the window expire. Releasing after it closes must keep the ball.
+        await expect(page.locator('#game')).toHaveAttribute('data-charging', 'false');
+        await page.mouse.up({ button: 'left' });
+      }
       const expectedFrames = Object.keys(atlas.clips).filter(id => id.includes('.dive-extend.')).map(id => {
         const { x, y, width, height } = atlas.frames[atlas.clips[id][0]];
         return `${x}:${y}:${width}:${height}`;
@@ -436,7 +453,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await page.keyboard.press('e');
     await expect(prompt).toHaveText(packing);
     await page.keyboard.press('Space');
-    await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
+    await expect(game).toHaveAttribute('data-controlled-action', 'dodge');
     await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'empty' : 'idle');
     await expect(prompt).toHaveText(empty);
   });
@@ -470,6 +487,28 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
 
   test.describe(`${mode} personal supply on touch`, () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+    test('a second thumb starts a move without swallowing the throw', async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Uses CDP touch input');
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      const left = mode === 'snowball-teams';
+      await page.addInitScript(leftHanded => localStorage.setItem('cryptball-preferences',
+        JSON.stringify({ leftHanded })), left);
+      await startWinterCourt(page, mode);
+      const game = page.locator('#game');
+      const action = { id: 1, x: left ? 240 : 604, y: 170 };
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [action] });
+      await expect(game).toHaveAttribute('data-charging', 'true');
+      const name = left ? 'Jump' : 'Slide';
+      const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+        action, { id: 2, x: box.x + box.width / 2, y: box.y + box.height / 2 },
+      ] });
+      await expect(game).toHaveAttribute('data-controlled-action', name.toLowerCase());
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(snowballPrompt(page)).toContainText('EMPTY');
+      await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeHidden();
+    });
     test('holds Duck and taps Dive', async ({ page, browserName }) => {
       test.skip(browserName !== 'chromium', 'Uses CDP for a held touch');
       const cdp = await page.context().newCDPSession(page);
@@ -485,7 +524,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await expect(game).not.toHaveAttribute('data-controlled-action', 'duck');
       await page.getByRole('button', { name: 'Dive', exact: true }).tap();
-      await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
+      await expect(game).toHaveAttribute('data-controlled-action', 'dodge');
       await expect(page.getByRole('button', { name: 'Dive', exact: true })).toBeEnabled();
     });
 
@@ -556,7 +595,7 @@ test('Snowball practice fake keeps the packed ball through mouse release', async
   await expect(game).toHaveAttribute('data-controlled-action', 'empty');
 });
 
-test('Snowball mouse dive interrupts a charge even while the primary button stays down', async ({ page }) => {
+test('Snowball mouse dive carries a charge and throws on release', async ({ page }) => {
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
@@ -569,10 +608,26 @@ test('Snowball mouse dive interrupts a charge even while the primary button stay
   await expect(game).toHaveAttribute('data-controlled-action', 'dodge');
   await page.mouse.up({ button: 'right' });
   await page.mouse.up();
-  await expect(game).toHaveAttribute('data-controlled-action', 'ready');
-  await page.mouse.click(610, 380);
   await expect(game).toHaveAttribute('data-controlled-action', 'empty');
 });
+
+for (const mode of ['snowball', 'snowball-teams'] as const) {
+  for (const [key, move] of [['k', 'slide'], ['q', 'jump']] as const) {
+    test(`${mode} releases a moving ${move} throw and spends the shared cooldown`, async ({ page }) => {
+      await startWinterCourt(page, mode);
+      const game = page.locator('#game');
+      await page.keyboard.down('j');
+      await expect(game).toHaveAttribute('data-charging', 'true');
+      await page.keyboard.press(key);
+      await expect(game).toHaveAttribute('data-controlled-action', move);
+      await page.keyboard.up('j');
+      await expect(snowballPrompt(page)).toContainText('EMPTY');
+      await expect(page.locator('#slide-status')).toHaveText(/^MOVES \d+\.\dS$/);
+      await page.keyboard.press('Space');
+      await expect(game).not.toHaveAttribute('data-controlled-action', 'dodge');
+    });
+  }
+}
 
 test.describe('Snowball 4v4 portrait touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -590,7 +645,7 @@ test.describe('Snowball 4v4 portrait touch', () => {
       const roster = page.locator('.mode-roster');
       await expect(roster.locator('span')).toHaveCount(8);
       const area = (await roster.boundingBox())!;
-      for (const name of ['Dive', 'Duck']) {
+      for (const name of ['Dive', 'Duck', 'Slide', 'Jump']) {
         const button = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
         expect(area.y + area.height).toBeLessThan(button.y);
       }

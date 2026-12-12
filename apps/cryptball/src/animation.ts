@@ -7,11 +7,11 @@ import { HOCKEY } from "../sim/modes/cryptcheck/spec";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { teamPackProgress } from "./new-mode-presentation";
 import { snowballChargeFromSpeed } from "../sim/modes/snowball/flight";
-import { snowballTraversalTicks } from "../sim/modes/snowball/movement";
+import { snowballMoveDuration, snowballMoveRecovery, snowballTraversalTicks } from "../sim/modes/snowball/movement";
 import {
   SNOW_BODY_RADIUS, SNOW_COVER,
-  SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_DIVE_RECOVERY_TICKS,
-  SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_RECOVERY_TICKS,
+  SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_DIVE_RECOVERY_TICKS,
+  SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_JUMP_HEIGHT, SNOWBALL_RECOVERY_TICKS, SNOWBALL_THROW_TICKS,
   snowballDodgePhase,
 } from "../sim/modes/snowball/spec";
 const headings = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"];
@@ -25,10 +25,19 @@ export function spriteHeading(heading: number, sport?: SportId): string {
   ];
 }
 /** The rendered stick follows the physical carry pocket and committed contacts. */
-export function athleteHeading(p: Player, s: Observation): number {
-  const winter = s.snowball?.athletes[p.id];
-  if (winter && winter.phase === "throw") return winter.heading;
-  if (isSnowballSport(s.sportId) && snowballDodgePhase(p)) return p.slideHeading;
+export function athleteHeading(p: Player, s: Observation, contact?: CryptballEvent): number {
+  if (isSnowballSport(s.sportId)) {
+    if (p.traverse) return p.slideHeading;
+    const winter = s.snowball?.athletes[p.id];
+    const pending = s.dodge?.athletes[p.id]?.pendingThrow;
+    if (winter?.phase === "throw") return winter.heading;
+    if (pending) return pending.heading;
+    if (snowballDodgePhase(p)) {
+      const release = movingSnowballRelease(p, s, contact);
+      if (typeof release?.heading === "number") return release.heading;
+      return p.slideTicks && (p.charging || p.snowMove === "hop") ? p.heading : p.slideHeading;
+    }
+  }
   const dodger = usesDodgeRules(s.sportId) ? s.dodge?.athletes[p.id] : undefined;
   if (dodger?.lives && dodger.downUntil > s.tick) return dodger.downHeading;
   const prepared = s.dodge?.athletes[p.id]?.pendingThrow;
@@ -277,6 +286,32 @@ function contactAge(tick: number, contact: CryptballEvent) {
   return tick - (typeof contact.presentationTick === "number" ? contact.presentationTick : contact.tick);
 }
 
+function isMovingThrow(p: Player, contact: CryptballEvent, teams: boolean) {
+  const start = p.slideReady - SNOWBALL_DIVE_REUSE_TICKS;
+  const launch = contact.tick - start;
+  // Keep a stale release from becoming a crouched or standing gesture after
+  // the move kind is cleared. The earliest ordinary launch is after recovery.
+  const duration = snowballDodgePhase(p) ? snowballMoveDuration(p) : snowballMoveDuration({ snowMove: "slide" });
+  return contact.type === (teams ? "dodge-throw" : "snowball-throw") &&
+    (contact.z === SNOWBALL_DUCK_HEIGHT || contact.z === SNOWBALL_JUMP_HEIGHT ||
+      contact.z === SNOWBALL_APEX_HEIGHT || contact.low === true) &&
+    start > 0 && launch >= SNOWBALL_THROW_TICKS && launch < duration;
+}
+
+function movingSnowballRelease(p: Player, s: Observation, contact?: CryptballEvent) {
+  if (!contact || (contact.playerId && contact.playerId !== p.id) || p.staggerTicks ||
+      !isMovingThrow(p, contact, s.sportId === "snowball-teams")) return;
+  const age = contactAge(s.tick, contact);
+  // A delayed receipt may arrive during recovery. Keep its gesture on this move.
+  if (age < 0 || age >= 4 || contact.tick > s.tick) return;
+  if (!p.slideTicks && snowballMoveRecovery(p) - p.slideRecovery >= 3) return;
+  const winter = s.snowball?.athletes[p.id];
+  const pending = s.dodge?.athletes[p.id]?.pendingThrow;
+  if (winter?.phase === "throw" && winter.actionEnd > contact.tick ||
+      pending && pending.releaseTick > contact.tick) return;
+  return contact;
+}
+
 function snowballReleasePose(contact: CryptballEvent, age: number, teams: boolean) {
   if (age < 0) return;
   if (contact.type === "dodge-pass" && teams)
@@ -316,7 +351,10 @@ function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | 
     const age = Math.max(0, SNOWBALL_RECOVERY_TICKS - p.staggerTicks);
     return winterPose("hit-recoil", age / SNOWBALL_RECOVERY_TICKS, s.tick - age);
   }
-  if (snowballDodgePhase(p)) return snowballDivePose(p);
+  if (snowballDodgePhase(p)) {
+    return snowballMovePose(p, reducedMotion, !!d?.pendingThrow || a?.phase === "throw",
+      movingSnowballRelease(p, s, ownContact));
+  }
   const packUntil = d?.packUntil ?? 0;
   if (packUntil > 0) return winterPose("gather", teamPackProgress(packUntil, s.tick), packUntil);
   if (a?.phase === "gather") {
@@ -330,7 +368,7 @@ function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | 
     : a?.phase === "ready" || a?.phase === "charge" || a?.phase === "throw";
   // A visible release can arrive while the predicted body is still committed.
   // A later commitment, charge or pickup owns the pose from then on.
-  if (ownContact && (!held || (pending ? pending.releaseTick <= ownContact.tick
+  if (ownContact && !isMovingThrow(p, ownContact, teams) && (!held || (pending ? pending.releaseTick <= ownContact.tick
     : a?.phase === "throw" && a.actionEnd <= ownContact.tick))) {
     const release = snowballReleasePose(ownContact, contactAge(s.tick, ownContact), teams);
     if (release) return release;
@@ -395,4 +433,30 @@ function snowballDivePose(p: Player) {
     : elapsed < SNOWBALL_DIVE_TICKS + 3 ? "dive-land" : "dive-kneel";
   const lift = clip === "dive-extend" ? Math.round(4 * Math.sin(Math.PI * (elapsed - 3) / 10)) : 0;
   return { clip, phase: 0, instance: `snowball:dive:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`, lift };
+}
+
+function snowballMovePose(p: Player, reducedMotion: boolean, committed: boolean, release?: CryptballEvent) {
+  const duration = snowballMoveDuration(p);
+  const spent = p.slideTicks ? duration - p.slideTicks : duration;
+  const recovery = snowballMoveRecovery(p) - p.slideRecovery;
+  const start = p.slideReady - SNOWBALL_DIVE_REUSE_TICKS;
+  if (!p.snowMove) {
+    const dive = snowballDivePose(p);
+    if (release) return { ...winterPose("dive-release", 0, release.tick), lift: dive.lift };
+    if (committed || p.charging && spent >= 4) return { ...dive, clip: "dive-extend" };
+    return dive;
+  }
+  if (p.snowMove === "slide") {
+    if (release) return winterPose("slide-release", 0, release.tick);
+    if (p.slideTicks) return winterPose(spent < 3 && !committed ? "dive-launch" : "slide-glide", 0, start);
+    return winterPose(recovery < 3 ? "slide-glide" : recovery < 6 ? "dive-land" : "dive-kneel", 0, start);
+  }
+  if (!p.slideTicks) {
+    if (release) return { ...winterPose("jump-release", 0, release.tick), lift: 0 };
+    return { ...winterPose("duck", .6 * p.slideRecovery / snowballMoveRecovery(p), start), lift: 0 };
+  }
+  const t = spent / duration;
+  const lift = (reducedMotion ? 7 : 13) * 4 * t * (1 - t);
+  const clip = release ? "jump-release" : spent < 3 && !committed ? "gather" : "jump-coil";
+  return { ...winterPose(clip, clip === "gather" ? .28 : 0, release?.tick ?? start), lift };
 }

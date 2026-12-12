@@ -45,7 +45,7 @@ it("packs six distinct distance phases with matching carry poses and grounded pi
 });
 
 it("packs sixteen centered powder frames at their row's logical size", () => {
-  expect(atlas.recipeId).toBe("snowball-v4");
+  expect(atlas.recipeId).toBe("snowball-v5");
   for (const [effect, size] of [["burst", 32], ["spray", 32], ["chip", 32], ["steam", 20]] as const) {
     for (let index = 1; index <= 4; index++) {
       const name = `winter.${effect}-${index}`;
@@ -56,6 +56,34 @@ it("packs sixteen centered powder frames at their row's logical size", () => {
       expect(frame.height, name).toBeGreaterThan(0);
       expect(frame.trim.x + frame.width, name).toBeLessThan(size);
       expect(frame.trim.y + frame.height, name).toBeLessThan(size);
+    }
+  }
+});
+
+it("keeps every moving throw inside the atlas with mirrored pivots and mitten sockets", () => {
+  const moves = ["slide-glide", "slide-release", "dive-release", "jump-coil", "jump-release"];
+  for (const skin of SNOWBALL_SKINS) for (const color of SNOWBALL_COLORS) {
+    const prefix = `winter.${skin}.${SNOWBALL_UNIFORMS[color].assetPrefix}`;
+    for (const move of moves) {
+      const key = (direction: string) => `${prefix}.${move}.${direction}`;
+      for (const direction of directions) {
+        const id = key(direction);
+        expect(atlas.clips[id], id).toEqual([id]);
+        const { pageId, originalSize, pivot, anchors } = atlas.frames[id];
+        expect(atlas.pages[pageId], id).toBeTruthy();
+        expect(pivot.y).toBe(originalSize.height);
+        expect(anchors.heldProjectile.x, id).toBeGreaterThan(0);
+        expect(anchors.heldProjectile.x, id).toBeLessThan(originalSize.width);
+        expect(anchors.heldProjectile.y, id).toBeGreaterThan(0);
+        expect(anchors.heldProjectile.y, id).toBeLessThan(originalSize.height);
+      }
+      for (const [a, b] of [["E", "W"], ["NE", "NW"], ["SE", "SW"]]) {
+        const right = atlas.frames[key(a)], left = atlas.frames[key(b)];
+        expect(right.originalSize).toEqual(left.originalSize);
+        expect(right.pivot.x + left.pivot.x).toBe(right.originalSize.width);
+        expect(right.anchors.hand.x + left.anchors.hand.x).toBe(right.originalSize.width);
+        expect(right.anchors.hand.y).toBe(left.anchors.hand.y);
+      }
     }
   }
 });

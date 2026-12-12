@@ -10,6 +10,7 @@ export const SNOWBALL_GATHER_TICKS = 30;
 export const SNOWBALL_CLOCK_TICKS = 5400;
 export const SNOWBALL_THROW_TICKS = 6;
 export const SNOWBALL_CHARGE_TICKS = 30;
+export const SNOWBALL_COMBO_CAP = 14;
 export const SNOWBALL_FAKE_RESET_TICKS = 12;
 export const SNOWBALL_FLIGHT_TICKS = 60;
 export const SNOWBALL_MAX_FLIGHT_TICKS = 84;
@@ -28,6 +29,8 @@ export const SNOWBALL_IMMUNITY_TICKS = 120;
 export const SNOWBALL_DEAD_ZONE = 0.16;
 export const SNOWBALL_STANDING_HEIGHT = 18 * F;
 export const SNOWBALL_DUCK_HEIGHT = 10 * F;
+export const SNOWBALL_JUMP_HEIGHT = 24 * F;
+export const SNOWBALL_APEX_HEIGHT = 30 * F;
 
 export function snowballDodgePhase(p: Pick<Player, "slideTicks" | "slideRecovery">) {
   if (p.slideTicks) return "travel";
@@ -37,6 +40,11 @@ export function snowballDodgePhase(p: Pick<Player, "slideTicks" | "slideRecovery
 export function snowballFlightTicks(posture: number, charge = 0) {
   return posture === SNOWBALL_DUCK_HEIGHT ? SNOWBALL_LOW_FLIGHT_TICKS :
     SNOWBALL_FLIGHT_TICKS + Math.floor(24 * Math.max(0, charge - 15) / 15);
+}
+
+export function validSnowballRelease(height: number | undefined, charge: number) {
+  return height === SNOWBALL_DUCK_HEIGHT || height === SNOWBALL_STANDING_HEIGHT ||
+    ((height === SNOWBALL_JUMP_HEIGHT || height === SNOWBALL_APEX_HEIGHT) && charge <= SNOWBALL_COMBO_CAP);
 }
 const SNOW_SPAWNS = [
   { x: -205, y: 0 }, { x: 205, y: 0 },

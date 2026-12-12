@@ -191,7 +191,7 @@ describe("Snowball free-for-all", () => {
     expect(athlete.phase).toBe("ready");
   });
 
-  it("uses movement over aim and gives a dive priority over crouch, packing and charge", () => {
+  it("locks dive travel to movement, lets a held charge release and suppresses crouching and packing", () => {
     const { tick, snow, a, s } = fixture();
     const command = (frame: CommandFrame) => tick({ [a.id]: frame });
     const athlete = snow.athletes[a.id];
@@ -199,7 +199,7 @@ describe("Snowball free-for-all", () => {
     command({ strikePressed: true, strikeHeld: true });
     expect(athlete.phase).toBe("charge");
     command({ slide: true, duckHeld: true, pack: true, strikeReleased: true, moveY: 1, aim: 0 });
-    expect(athlete).toMatchObject({ phase: "ready", ducking: false });
+    expect(athlete).toMatchObject({ phase: "throw", ducking: false, releaseHeight: SNOWBALL_DUCK_HEIGHT });
     expect(a.heading).toBe(0);
     expect(a.slideHeading).toBe(64);
     expect((a.y + 65 * F) / F).toBeGreaterThan(6);
@@ -217,7 +217,7 @@ describe("Snowball free-for-all", () => {
       expect(snowballDodgePhase(a)).toBe("recover");
       command({ moveX: 1, duckHeld: true, pack: true, slide: true, strikePressed: true });
       expect(a.vx).toBeLessThan(RULES.runSpeed);
-      expect(athlete).toMatchObject({ phase: "ready", ducking: false });
+      expect(athlete).toMatchObject({ phase: "empty", ducking: false });
     }
     const recovery = (a.x - 108 * F) / F;
     expect(travel + recovery).toBeLessThan(RULES.runSpeed * (SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS) / (F * RULES.hz));
@@ -305,15 +305,15 @@ describe("Snowball free-for-all", () => {
     expect(snow.athletes[a.id].hits).toBe(2);
   });
 
-  it("interrupts a committed windup with a dive and retains its snowball", () => {
+  it("completes a committed standing windup when a dive is pressed", () => {
     const { a, snow, tick } = fixture();
     tick({ [a.id]: { strikePressed: true, strikeReleased: true, aim: 0 } });
     expect(snow.athletes[a.id].phase).toBe("throw");
     tick({ [a.id]: { slide: true, aim: 128 } });
-    expect(a.slideHeading).toBe(128);
-    expect(snow.athletes[a.id].phase).toBe("ready");
-    for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) tick();
-    expect(snow.shots).toHaveLength(0);
+    expect(a.slideTicks).toBe(0);
+    expect(snow.athletes[a.id].phase).toBe("throw");
+    for (let i = 1; i < SNOWBALL_THROW_TICKS; i++) tick();
+    expect(snow.athletes[a.id]).toMatchObject({ phase: "empty", sequence: 1, releaseHeight: SNOWBALL_STANDING_HEIGHT });
   });
 
   it("keeps low throws committed and caps their flight at half the standing-shot lifetime", () => {

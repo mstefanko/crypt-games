@@ -75,6 +75,40 @@ export function runSnowballCrossings() {
   return rows;
 }
 
+/** Exercise simultaneous moving throws, including a vertical and a travelling jump.
+ * Round-trip the windup, launch and recovery states in each browser engine. */
+export function runSnowballCombos() {
+  return (["snowball", "snowball-teams"] as const).map(sportId => {
+    const roster = ["player-0", "player-1", "player-4", "player-5"];
+    const session = createCryptballSession({ sportId, mode: "practice", snowballActiveIds: roster });
+    session.setParticipants(session.observe().players.map(p => ({ id: p.id, playerId: p.id, team: p.team })));
+    while (session.getPhase() === "ready") session.stepParticipants();
+    session.drainEvents();
+    const moves = [{ slide: true, moveY: 1 }, { skid: true, moveY: -1 }, { jump: true }, { jump: true, moveY: -1 }];
+    const hashes = [];
+    const throws = new Set<string>();
+    for (let tick = 0; tick < 45; tick++) {
+      session.stepParticipants(Object.fromEntries(roster.map((id, i) => [id, {
+        ...(tick === 0 ? moves[i] : {}),
+        strikePressed: tick === 0, strikeHeld: tick < 5, strikeReleased: tick === 5,
+        aim: i < 2 ? 0 : 128,
+      }])));
+      const events = session.drainEvents();
+      for (const e of events) if (e.type === "snowball-throw" || e.type === "dodge-throw") {
+        if (!e.playerId || throws.has(e.playerId) || tick !== 11) throw Error("Unexpected combo release");
+        throws.add(e.playerId);
+      }
+      const checkpoint = session.capture();
+      if (tick === 1 && !checkpoint.state.players.every(p => p.slideTicks && p.charging))
+        throw Error("Missing moving charge");
+      session.restore(checkpoint);
+      hashes.push(hash({ checkpoint, events }));
+    }
+    if (throws.size !== roster.length) throw Error("Missing combo release");
+    return { sportId, hashes };
+  });
+}
+
 /** Exercise complete bot matches and mixed input/ownership transitions in every runtime. */
 export function runSportsDeterminism() {
   const scenarios = [];

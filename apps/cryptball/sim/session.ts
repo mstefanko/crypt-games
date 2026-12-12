@@ -224,6 +224,8 @@ export function stepState(
     "switchTarget",
     "cancel",
     "slide",
+    "skid",
+    "jump",
     "guard",
     "check",
     "duckHeld",
@@ -236,6 +238,7 @@ export function stepState(
       (frame.duckHeld !== undefined && !isSnowballSport(s.sportId)) ||
       (frame.pack !== undefined && !isSnowballSport(s.sportId)) ||
       (frame.fake !== undefined && !isSnowballSport(s.sportId)) ||
+      ((frame.skid !== undefined || frame.jump !== undefined) && !isSnowballSport(s.sportId)) ||
       Object.keys(frame).some((key) => !allowed.includes(key))
     )
       throw Error("Invalid command");
@@ -502,7 +505,8 @@ export function createCryptballSession(
           const incoming = participants.find((c) => c.playerId === player.id && c.active !== false)?.id;
           if (previous !== incoming) {
             clear(state, player);
-            if (previous && state.dodge?.humanOnly && !player.traverse) player.vx = player.vy = player.rx = player.ry = 0;
+            if (previous && state.dodge?.humanOnly && !player.traverse && !player.slideTicks)
+              player.vx = player.vy = player.rx = player.ry = 0;
           }
         }
       }
@@ -538,7 +542,8 @@ export function createCryptballSession(
           clearSnowballInput(state, p);
         } else if (state.sportId === "snowball-teams") {
           clearSnowTeamInput(state, p);
-          if (!active && state.dodge!.humanOnly && !p.traverse) p.vx = p.vy = p.rx = p.ry = 0;
+          if (!active && state.dodge!.humanOnly && !p.traverse && !p.slideTicks)
+            p.vx = p.vy = p.rx = p.ry = 0;
         } else {
           if (state.sportId !== "cryptcheck" || p.slideTicks)
             p.slideRecovery = state.sportId === "cryptcheck" ? 12 : 15;
