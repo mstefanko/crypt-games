@@ -238,3 +238,18 @@ describe("reassigned input sources", () => {
     )).toBe(true);
   });
 });
+
+it("ignores timestamp regressions until a deliberate reset", () => {
+  let ticks = 0;
+  const runner = new FixedScheduler(() => ticks++, () => { throw Error("unexpected debt"); });
+  runner.resume();
+  const alphas = [100, 117, 100, 117].map((time) => runner.advance(time));
+  expect(alphas[1]).toBeGreaterThan(0);
+  expect(alphas.slice(2)).toEqual([alphas[1], alphas[1]]);
+  expect(ticks).toBe(1);
+  runner.pause();
+  runner.resume();
+  runner.advance(0);
+  runner.advance(17);
+  expect(ticks).toBe(2);
+});
