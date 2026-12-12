@@ -1,3 +1,4 @@
+import { spriteScale } from "./sprite-transform";
 import {
   orderPresentation,
   sampleAtlasAnimation,
@@ -34,10 +35,8 @@ export function drawSpriteFrame(
   const source = frame.source;
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
-  ctx.scale(
-    (flipX !== !!frame.flipX ? -1 : 1) * scale,
-    (frame.flipY ? -1 : 1) * scale,
-  );
+  const signed = spriteScale(scale, flipX !== !!frame.flipX, frame.flipY);
+  ctx.scale(signed.x, signed.y);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(
     atlas.image,
