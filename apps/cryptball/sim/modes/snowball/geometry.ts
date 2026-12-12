@@ -1,4 +1,4 @@
-import { CIRCLE_LIMITS, circleSweepRect } from "@onepage/game-simulation/circle-geometry";
+import { CIRCLE_LIMITS, circleSweepRect, verticalCircleClearsRect } from "@onepage/game-simulation/circle-geometry";
 import { FIXED as F, length } from "../../rules";
 import { SNOW_BLOCKERS, SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS } from "./spec";
 
@@ -126,14 +126,8 @@ export function snowballTraversalClear(start: Point, end: Point, crossed: Blocke
   const minY = Math.min(start.y, end.y), maxY = Math.max(start.y, end.y);
   if (Math.abs(start.x) > SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS ||
     Math.max(Math.abs(minY), Math.abs(maxY)) > SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS) return false;
-  // A constant-x sweep is the interval between its banks padded by the
-  // circular body's reach at each neighboring blocker.
-  return SNOW_BLOCKERS.every(({ id, rect }) => {
-    if (id === crossed) return true;
-    const dx = Math.max(rect.x - start.x, start.x - rect.x - rect.width, 0);
-    const dy = Math.max(rect.y - maxY, minY - rect.y - rect.height, 0);
-    return dx * dx + dy * dy > SNOW_BODY_RADIUS ** 2;
-  });
+  return SNOW_BLOCKERS.every(({ id, rect }) =>
+    id === crossed || verticalCircleClearsRect(start.x, minY, maxY, SNOW_BODY_RADIUS, rect));
 }
 
 const corners = SNOW_BLOCKERS.flatMap(({ rect }) => {

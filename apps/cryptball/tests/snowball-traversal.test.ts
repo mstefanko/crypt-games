@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Checkpoint, CommandFrame } from "../sim/contract";
 import { dodgeAI } from "../sim/modes/crypt-dodge";
-import { snowballCanStand } from "../sim/modes/snowball/geometry";
-import { snowballTraversal, snowballTraversalTicks } from "../sim/modes/snowball/movement";
+import { snowballCanStand, snowballTraversalClear } from "../sim/modes/snowball/geometry";
+import { advanceSnowballDive, moveSnowballTraversal, snowballTraversal, snowballTraversalTicks, startSnowballTraversal } from "../sim/modes/snowball/movement";
 import { SNOW_COVER, SNOWBALL_STANDING_HEIGHT } from "../sim/modes/snowball/spec";
 import { FIXED as F } from "../sim/rules";
 import { createCryptballSession } from "../sim/session";
@@ -38,6 +38,36 @@ function place(sim: ReturnType<typeof fixture>["sim"], id: string, x: number, y:
 }
 
 describe("Snowball traversal approaches", () => {
+  it("excludes the crossed prop and blocks a neighboring tangency or an out-of-bounds landing", () => {
+    const x = -138 * F;
+    const start = { x, y: 60 * F };
+    expect(snowballTraversalClear(start, { x, y: -10 * F + 1 }, "yard-mound")).toBe(true);
+    expect(snowballTraversalClear(start, { x, y: -10 * F + 1 }, "yard-crib")).toBe(false);
+    expect(snowballTraversalClear(start, { x, y: -10 * F }, "yard-mound")).toBe(false);
+    expect(snowballTraversalClear(start, { x, y: 75 * F + 1 }, "yard-mound")).toBe(false);
+  });
+
+  it.each(crossingIds)("preserves the pose and distance for one or four substeps across %s", id => {
+    for (const direction of [-1, 1]) {
+      const { sim } = fixture("snowball-teams");
+      const origin = bank(id, direction, 4.125);
+      const path = snowballTraversal(origin, 0, direction)!;
+      const one = Object.assign(player(sim.capture()), origin);
+      const four = structuredClone(one);
+      startSnowballTraversal(one, sim.getTick(), path);
+      startSnowballTraversal(four, sim.getTick(), path);
+      for (let tick = 0; tick < path.ticks + 10; tick++) {
+        moveSnowballTraversal(one);
+        for (let step = 1; step <= 4; step++) moveSnowballTraversal(four, step, 4);
+        advanceSnowballDive(one);
+        advanceSnowballDive(four);
+        expect(four).toEqual(one);
+      }
+      expect(one.y).toBe(path.endY);
+      expect(one.traverse).toBeUndefined();
+    }
+  });
+
   it.each(crossingIds)("accepts both faces of %s through the full run-in and rejects glancing approaches", id => {
     for (const direction of [-1, 1]) {
       for (const runIn of [0, 4, 16]) {
