@@ -41,6 +41,7 @@ test("two humans start with bots; menu and reload preserve the running match", a
     const opening = pages[0].locator('#game[data-opening="true"]');
     await expect(opening.locator("#opening-countdown")).toBeVisible();
     await expect(opening.locator("#opening-you")).toBeVisible();
+    await expect(opening.locator("#move-hud")).toBeHidden();
     await expect(opening.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", "");
     for (const page of pages)
       await enterOnlineCourt(page, "cryptball", "Cryptball");
@@ -53,10 +54,13 @@ test("two humans start with bots; menu and reload preserve the running match", a
     await expect(
       pages[0].getByRole("heading", { name: "Computer covering" }),
     ).toBeVisible();
+    await expect(pages[0].locator("#move-hud")).toBeHidden();
+    await expect(pages[0].locator("#overlay summary").filter({ hasText: /moves/i })).toBeVisible();
     const timeBefore = await pages[1].locator("#clock").textContent();
     await expect(pages[1].locator("#clock")).not.toHaveText(timeBefore!);
     await pages[0].getByRole("button", { name: "Return to play" }).click();
     await expect(pages[0].locator("#overlay")).toBeHidden();
+    await expect(pages[0].locator("#move-hud")).toBeVisible();
     await pages[0].evaluate(async () => {
       if (document.fullscreenElement) await document.exitFullscreen();
     });
@@ -738,6 +742,7 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     }
     await actor.keyboard.down("j");
     await checkFake(actor, pages[0], async () => {
+      await expect(actor.locator("#move-hud [data-move=fake]")).toHaveAttribute("data-state", "ready");
       await actor.keyboard.press("f");
       await expect(actor.locator("#game")).toHaveAttribute("data-charging", "false");
       await actor.keyboard.up("j");

@@ -93,6 +93,9 @@ test.describe("hockey mobile check input", () => {
     const send = async (type:"touchStart"|"touchMove"|"touchEnd"|"touchCancel",touchPoints:{id:number;x:number;y:number}[]) => cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
     await send("touchStart",[a]);a.x+=40;await send("touchMove",[a]);
     await expect(page.locator("#hockey-check")).toHaveCount(0);
+    await expect(page.locator("#move-hud .move-slot:visible")).toHaveCount(6);
+    await expect(page.locator("#move-hud [data-move=check] kbd")).toHaveText("Flick");
+    await expect(page.locator("#move-hud [data-move=dash] kbd")).toHaveText("Drag");
     const h={id:2,x:canvas.x+canvas.width*.72,y:canvas.y+canvas.height*.5};
     await send("touchStart",[a,h]);h.x+=45;await send("touchMove",[a,h]);
     await expect(page.locator("#game")).toHaveAttribute("data-controlled-action","check");
@@ -108,6 +111,21 @@ test.describe("hockey mobile check input", () => {
 
 test.describe("default mobile input", () => {
   test.use({hasTouch:true,screen:{width:844,height:390}});
+  test("left-handed touch move strip and pause guide follow the action thumb", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("cryptball-preferences", JSON.stringify({ leftHanded: true })));
+    await page.setViewportSize({ width: 844, height: 390 });
+    await practice(page);
+    const strip = page.locator("#move-hud");
+    await expect(strip.locator(".move-slot:visible")).toHaveCount(5);
+    await expect(strip.locator(".move-key")).toHaveText(["Hold", "Tap", "Flick", "Drag", "Tap", "Tap score"]);
+    await page.locator("#hud").tap();
+    await expect(strip).toBeHidden();
+    await page.locator(".move-guide summary").tap();
+    await expect(page.locator(".move-guide")).toContainText("Drag on the right half to move");
+    await expect(page.locator(".move-guide li").first()).toContainText("Hold the left half");
+    await page.getByRole("button", { name: "Resume", exact: true }).tap();
+    await expect(strip).toBeVisible();
+  });
   test("regions support solo actions, independent movement, interruption cancellation and score pause", async ({page,browserName}) => {
     test.skip(browserName !== "chromium", "CDP multi-touch");
     await page.setViewportSize({width:844,height:390});

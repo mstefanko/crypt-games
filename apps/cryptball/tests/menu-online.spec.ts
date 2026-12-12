@@ -450,6 +450,8 @@ test("Snowball friends keep their appearance and get independent player and spec
     await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "follow");
     await expect(viewer.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
     await expect(viewer.locator("#touch-cues")).toBeHidden();
+    await expect(host.locator("#move-hud")).toBeVisible();
+    await expect(viewer.locator("#move-hud")).toBeHidden();
     await guest.getByRole("button", { name: "Pause game" }).click();
     await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
     await guest.getByRole("button", { name: "Return to play", exact: true }).click();

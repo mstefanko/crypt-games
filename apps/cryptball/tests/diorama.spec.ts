@@ -144,6 +144,7 @@ for (const teams of [false, true]) {
       await page.setViewportSize({ width, height });
       await expect(page.locator(hud)).toHaveAttribute("data-camera-mode", !teams && width < height ? "follow" : "overview");
       await registered(page);
+      await expect(page.locator("#move-hud .move-slot:visible")).toHaveCount(6);
       await page.screenshot({ path: info.outputPath(`snow-${width}.png`) });
     }
     const tick = await ticks(page);

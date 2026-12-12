@@ -19,6 +19,18 @@ for(const [mode,label] of [['crypt-dodge','Crypt Dodge'],['crypt-guardian','Cryp
   await expect(page.locator('#special-hud')).toHaveCount(0);
   await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-rendered-balls','2');
   await expect(page.locator('.mode-roster span')).toHaveCount(mode==='crypt-guardian'?2:4);
+  await expect(page.locator('#move-hud .move-slot:visible')).toHaveCount(5);
+  await expect(page.locator('#move-hud [data-move=dash] kbd')).toHaveText('Space');
+  // A transient input gate must not relocate the roster or the boss meter.
+  expect(await page.locator('#move-hud').evaluate(strip => {
+    const positions = () => Array.from(document.querySelectorAll('.mode-roster, #mode-hud > *'),
+      item => item.getBoundingClientRect().top);
+    const before = positions();
+    strip.toggleAttribute("hidden", true);
+    const after = positions();
+    strip.toggleAttribute("hidden", false);
+    return before.every((top, i) => top === after[i]);
+  })).toBe(true);
   if(mode==='crypt-dodge'){
     await expect(page.locator('#game')).toHaveAttribute('data-dodge-lives',/^[0-3],[0-3],[0-3],[0-3]$/);
     await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-ball-frame',/^new\.object\.ball-/);
@@ -130,7 +142,7 @@ test('Snowball shows the platform approach and climbs across with a packed ball'
   await page.waitForFunction(() => Number(document.querySelector('#game')?.getAttribute('data-player-x')) <= 80 * 256);
   await page.keyboard.up('a');
   await page.keyboard.down('s');
-  await expect(page.locator('#slide-status')).toContainText(/climb/i);
+  await expect(page.locator('#move-hud [data-move=dive]')).toContainText(/climb/i);
   await page.keyboard.press('Space');
   await page.keyboard.up('s');
   await expect(game).toHaveAttribute('data-controlled-action', 'climb');
@@ -260,6 +272,53 @@ async function startWinterCourt(page: Page, mode: 'snowball' | 'snowball-teams')
   await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-rendered-players', '8');
 }
 
+const travelKeys = (page: Page) => page.locator('#move-hud :is([data-move=dive],[data-move=slide],[data-move=jump]) kbd');
+
+test('Snowball move strip tracks power and shared recovery, then expands in pause', async ({ page }) => {
+  await startWinterCourt(page, 'snowball-teams');
+  const strip = page.locator('#move-hud');
+  const primary = strip.locator('[data-move=primary]');
+  await expect(strip.locator('[data-move]')).toHaveCount(6);
+  await expect(primary).toContainText(/throw/i);
+  await expect(strip.locator('[data-move=fake]')).toHaveAttribute('data-state', 'blocked');
+  const primaryNode = await primary.elementHandle();
+  await page.keyboard.down('j');
+  await expect(primary).toContainText(/\d+%/);
+  await expect(strip.locator('[data-move=fake]')).toHaveAttribute('data-state', 'ready');
+  await page.keyboard.up('j');
+  await expect(primary).toContainText(/pack/i);
+  expect(await primary.evaluate((element, original) => element === original, primaryNode)).toBe(true);
+  await page.keyboard.press('r');
+  await expect(strip.locator('[data-move=dive]')).toContainText(/\d+\.\ds/i);
+  await expect(strip.locator('[data-move=jump]')).toHaveAttribute('data-state', 'cooldown');
+  await page.keyboard.press('Escape');
+  await expect(strip).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeFocused();
+  const guide = page.locator('#overlay details').filter({ has: page.locator('summary', { hasText: /moves/i }) });
+  await guide.locator('summary').press('Enter');
+  await expect(guide).toHaveAttribute('open', '');
+  await expect(guide.locator('strong').first()).toHaveText('Throw / Pack');
+  await expect(guide.locator('kbd').first()).toHaveText('J / E');
+  await expect(guide).toContainText(/dive/i);
+  await page.keyboard.press('Escape');
+  await expect(strip).toBeVisible();
+  await expect(strip.locator('[data-move=jump]')).toHaveAttribute('data-state', 'ready');
+  for (const [width, height] of [[844, 390], [700, 715], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => strip.evaluate(el => {
+      const bar = el.getBoundingClientRect();
+      const roster = document.querySelector('.mode-roster')!.getBoundingClientRect();
+      return bar.left >= 0 && bar.right <= innerWidth && bar.bottom <= innerHeight &&
+        bar.top >= roster.bottom && el.scrollWidth <= el.clientWidth + 1 &&
+        Array.from(el.querySelectorAll('[data-move]')).every(slot => {
+          const rect = slot.getBoundingClientRect();
+          return rect.left >= bar.left && rect.right <= bar.right && slot.scrollWidth <= slot.clientWidth + 1;
+        }) &&
+        document.elementFromPoint(bar.x + bar.width / 2, bar.y + bar.height / 2)?.tagName === 'CANVAS';
+    })).toBe(true);
+  }
+});
+
 const ready = /MOUSE AIMS · CLICK TO THROW$/;
 const packing = /PACKING \d+%/;
 const empty = /EMPTY · STOP · .* TO PACK/;
@@ -308,11 +367,16 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await setButton(5, true);
     await expect(game).toHaveAttribute('data-controlled-action', 'dodge');
     await setButton(5, false);
-    await expect(page.locator('#slide-status')).toHaveText('RB DIVE · LT SLIDE · B JUMP');
+    await expect(travelKeys(page)).toHaveText(['RB', 'LT', 'B']);
+    await expect(page.locator('#move-hud .move-hint kbd')).toHaveText('Esc');
+    await expect(page.locator('#move-hud [data-move=dive]')).toHaveAttribute('data-state', 'ready');
+    await page.keyboard.press('c');
+    await expect(travelKeys(page)).toHaveText([/^space$/i, 'R', 'Q']);
     await setButton(2, true);
     await expect(prompt).toHaveText(packing);
     await setButton(2, false);
     await expect(prompt).toContainText('PACKED');
+    await expect(travelKeys(page)).toHaveText(['RB', 'LT', 'B']);
     // Keep RT down while the other hand starts the move. LT is analog.
     const moveButton = mode === 'snowball' ? 6 : 1;
     await setButton(7, true);
@@ -352,7 +416,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       expect(revision).toBeTruthy();
       expect(atlasRequests.every(url => url.searchParams.get('v') === revision)).toBe(true);
       const prompt = snowballPrompt(page);
-      const slide = page.locator('#slide-status');
+      const slide = page.locator('#move-hud [data-move=slide]');
       const bounds = (await page.locator('canvas:not([data-diorama])').boundingBox())!;
       const x = bounds.x + bounds.width * .24, y = bounds.y + bounds.height * .55;
       await page.mouse.move(x, y);
@@ -361,7 +425,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
         await page.mouse.click(x, y);
         await expect(prompt).toHaveText(empty);
       }
-      await expect(slide).toHaveText('SPACE DIVE · R SLIDE · Q JUMP');
+      await expect(travelKeys(page)).toHaveText([/^space$/i, 'R', 'Q']);
       if (armed) {
         await page.mouse.down({ button: 'left' });
         await expect(prompt).toHaveText(/RELEASE TO THROW$/);
@@ -377,7 +441,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       });
       await page.mouse.down({ button: 'right' });
       // The cooldown is still observable if a bot hit interrupts the dive.
-      await expect(slide).toHaveText(/^MOVES \d+\.\dS$/);
+      await expect(slide).toContainText(/\d+\.\ds/i);
       await page.mouse.up({ button: 'right' });
       if (armed) {
         // Let the window expire. Releasing after it closes must keep the ball.
@@ -621,7 +685,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await expect(game).toHaveAttribute('data-controlled-action', move);
       await page.keyboard.up('j');
       await expect(snowballPrompt(page)).toContainText('EMPTY');
-      await expect(page.locator('#slide-status')).toHaveText(/^MOVES \d+\.\dS$/);
+      await expect(page.locator('#move-hud [data-move=dive]')).toContainText(/\d+\.\ds/i);
       await page.keyboard.press('Space');
       await expect(game).not.toHaveAttribute('data-controlled-action', 'dodge');
     });
@@ -641,6 +705,7 @@ test.describe('Snowball 4v4 portrait touch', () => {
       await page.locator('#portrait-continue').click();
       await active(page);
       await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-camera-mode', 'follow');
+      await expect(page.locator('#move-hud')).toBeHidden();
       const roster = page.locator('.mode-roster');
       await expect(roster.locator('span')).toHaveCount(8);
       const area = (await roster.boundingBox())!;

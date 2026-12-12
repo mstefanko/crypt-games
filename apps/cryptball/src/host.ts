@@ -8,6 +8,10 @@ import {
 } from "./snowball-input";
 import { SnowballGamepad } from "./snowball-gamepad";
 import { snowballTravelAction, snowballTravelHint } from "./snowball-hud";
+import { createMoveHud, moveGuide } from "./move-hud";
+import type { MoveContext } from "./move-model";
+import { courtMoves } from "./court-moves";
+import { snowballMoves, snowBindings, snowMoveCooldown } from "./snowball-moves";
 import { createOpeningGuide } from "./opening-guide";
 import { COURT_ACTIONS, resolveCourtAction, type CourtAction } from "./court-intent";
 import { FrameInterpolation } from "./online/frame-interpolation";
@@ -26,6 +30,7 @@ import {
   type TeamId, type TeamSelection,
   type SportId,
 } from "./session";
+import { GUARDIAN_RULES } from "../sim/modes/crypt-guardian/spec";
 import { reviveTarget } from "../sim/modes/crypt-guardian/damage";
 import { SNOWBALL_DEAD_ZONE, snowballDodgePhase } from "../sim/modes/snowball/spec";
 import { isNewMode, modeStatus, snowballLocalStatus, SnowballPossessionGuide } from "./new-mode-presentation";
@@ -47,7 +52,7 @@ import {
   type CryptballViewport, type ViewportInsets, type ViewportPoint,
 } from "./viewport";
 import { CryptballAudio } from "./audio";
-import type { CommandFrame, CryptballEvent } from "./contract";
+import type { CommandFrame, CryptballEvent, Observation } from "./contract";
 import type { OnlineSession } from "./online/session";
 import type { Lobby } from "../protocol";
 import { renderVictoryPanel } from "./victory-panel";
@@ -108,7 +113,7 @@ export async function mountCryptball() {
     "crypt-guardian": "pass while carrying, hold near a downed ally to revive, or dive",
   };
   function controlDevice() {
-    return touchMode ? "touch" : usingSnowballPad ? "gamepad" : "keyboard";
+    return touchMode ? "touch" : usingSnowballPad && isSnowballSport(sportId) ? "gamepad" : "keyboard";
   }
   function controlsText() {
     if (sportId === "snowball" || sportId === "snowball-teams") return "";
@@ -171,13 +176,11 @@ export async function mountCryptball() {
   }
   const modeHud = document.createElement("div"); modeHud.id = "mode-hud"; modeHud.hidden = true;
   const modeSummary = document.createElement("div"); modeSummary.setAttribute("role", "status");
-  const slideStatus = document.createElement("div");
-  slideStatus.id = "slide-status";
-  slideStatus.hidden = true;
-  game.append(slideStatus);
+  const moves = createMoveHud(game);
+  let moving = false;
   const bossMeter = document.createElement("progress"); bossMeter.max = 300; bossMeter.setAttribute("aria-label", "Guardian health");
   const roster = document.createElement("div"); roster.className = "mode-roster";
-  const rosterCards = Array.from({length:4}, () => { const card = document.createElement("span"); roster.append(card); return card; });
+  const rosterCards: HTMLSpanElement[] = [];
   let middleHeld = false;
   modeHud.append(modeSummary, bossMeter, roster); game.append(modeHud);
   let online: OnlineSession | null = null;
@@ -382,6 +385,7 @@ export async function mountCryptball() {
   };
   const resetInputs = () => {
     snowInput.reset(); snowControlAvailable = false;
+    moving = false;
     snowMovement = {};
     crossingCue = null;
     fakeButton.hidden = true;
@@ -554,6 +558,7 @@ export async function mountCryptball() {
       const showSnowballLocal = !covered && showsSnowballLocal(state);
       updateOpeningGuide(state, showSnowballLocal);
       const snowAction = updateSnowballHud(state, showSnowballLocal, renderEvents);
+      updateMoves(snowAction, !!covered);
       prepareCamera(state);
       positionOpeningGuide(state);
       syncCourt();
@@ -577,7 +582,7 @@ export async function mountCryptball() {
       lastCourtFrame = courtFrame;
       renderCourt(courtFrame, measureCourt ? time : undefined);
       displayedObservation = state;
-      drawSnowStatus(state, snowAction?.confirmed ?? null);
+      drawSnowStatus(state, snowAction);
       drawTouchCues();
       performanceDiagnostics.submittedRender();
       if (performanceDiagnostics.enabled && time - diagnosticMetadataAt >= 1000) {
@@ -682,7 +687,7 @@ export async function mountCryptball() {
     snowButtons.hidden = true;
     touchCues.hidden = true;
     modeHud.hidden = true;
-    slideStatus.hidden = true;
+    moves.hide();
     if (retainedLineup) {
       for (const child of Array.from(overlay.children)) {
         if (child !== retainedLineup) child.remove();
@@ -1702,7 +1707,7 @@ export async function mountCryptball() {
     snowButtons.hidden = true;
     touchCues.hidden = true;
     modeHud.hidden = true;
-    slideStatus.hidden = true;
+    moves.hide();
     resize();
     renderFriendsPanel(true);
     overlay.querySelector<HTMLButtonElement>("[data-result-action=rematch]")?.focus({ preventScroll: true });
@@ -1936,14 +1941,6 @@ export async function mountCryptball() {
       overlay.scrollTop = scroll;
     }
   }
-  function announcePauseShortcut() {
-    if (notice.textContent || online?.spectator || isSnowballSport(sportId)) return;
-    const message = touchMode
-      ? "Tap the score to pause · Controls and sound are in Settings"
-      : "Click the score or press Escape to pause";
-    notice.textContent = message;
-    setTimeout(() => { if (notice.textContent === message) notice.textContent = ""; }, 4500);
-  }
   async function beginOnlinePlay(lobby: Lobby) {
     const generation = onlineJoinGeneration;
     const current = online;
@@ -1960,7 +1957,6 @@ export async function mountCryptball() {
       pad.reset();
       observation = online.observe();
       screen = "play";
-      announcePauseShortcut();
       overlay.hidden = true;
       onlineLobbyKey = "";
       audio.resetMatch();
@@ -2070,7 +2066,47 @@ export async function mountCryptball() {
         );
     }
   }
-  function addPauseRoster() {
+  function moveSlots(raw: Observation, confirmed: Observation | null) {
+    const winter = isSnowballSport(raw.sportId);
+    const player = raw.players.find(p => p.id === raw.controlledId);
+    if (!player) return [];
+    const crossing = player.traverse?.id ?? crossingCue?.id;
+    const context: MoveContext = {
+      device: controlDevice(), leftHanded: prefs.leftHanded, moving, confirmed,
+      canSwitch: !winter && eligibleTouchTeammates(raw, online?.controllerOwners, online?.participantId).length > 0,
+      crossing: crossing ? snowballTraversalAction(crossing) : undefined,
+      fakeReady: winter && snowInput.canFake(raw, confirmed, hasLocalInput(), !!online?.inputNeutralPending),
+      recovering: winter && snowInput.recovering(raw),
+      rearm: winter && snowInput.primaryRearmPending,
+    };
+    return winter ? snowballMoves(raw, context) : courtMoves(raw, context);
+  }
+  function updateMoves(snow: ReturnType<typeof updateSnowballHud>, covered: boolean) {
+    // Use the same instantaneous input sample as the release cue. Interpolated
+    // poses and the spectator buffer can lag behind the playable tick.
+    const state = snow?.raw ?? observation;
+    const winter = isSnowballSport(state.sportId);
+    // Reserve the same space across neutral input, knockdowns and round breaks.
+    const layout = !online?.spectator && !(winter && touchMode);
+    if (game.hasAttribute("data-moves") !== layout) {
+      game.toggleAttribute("data-moves", layout);
+      hudGeometry = undefined;
+    }
+    const show = layout && !covered && hasLocalInput() && state.phase === "play" && !online?.inputNeutralPending &&
+      (!winter || snow?.confirmed && snowballInputState(state).live && snowballInputState(snow.confirmed).live) &&
+      (!state.dodge || (state.dodge.subphase === "live" || state.dodge.subphase === "sudden-death") &&
+        state.dodge.athletes[state.controlledId]?.lives > 0) &&
+      state.guardian?.athletes[state.controlledId]?.status !== "out";
+    const hidden = moves.element.hidden;
+    if (show) moves.update(moveSlots(state, snow?.confirmed ?? state), controlDevice());
+    else if (!hidden) moves.hide();
+    if (hidden !== moves.element.hidden) hudGeometry = undefined;
+  }
+  function addPauseDetails() {
+    if (!online?.spectator) {
+      const slots = moveSlots(observation, null);
+      if (slots.length) overlay.append(moveGuide(slots, controlDevice(), prefs.leftHanded));
+    }
     if (roster.hidden || !rosterCards.some(card => card.textContent)) return;
     const details = document.createElement("details");
     details.className = "pause-roster";
@@ -2099,7 +2135,7 @@ export async function mountCryptball() {
     );
     if (sportId === "snowball-teams" && !online?.spectator)
       overlay.querySelector(".menu-actions")?.before(snowballCameraOption("snowballTeamFollow", true));
-    addPauseRoster();
+    addPauseDetails();
   }
   function guardianPracticeSetup() {
     screen = "practice-setup";
@@ -2121,7 +2157,6 @@ export async function mountCryptball() {
       void online.leave();
       online = null;
     }
-    announcePauseShortcut();
     if (newGuardian) guardianSeed = (guardianSeed + 0x9e3779b9) >>> 0;
     session = createCryptballSession({ mode, sportId, teamIds: localTeams(), seed: guardianSeed, ...(sportId === "snowball-teams" && { snowballTeam: snowballSide }), ...(mode === "practice" && sportId === "crypt-guardian" ? {guardianPractice} : {}) });
     canvas.setAttribute("aria-label", `${sport().label} court`);
@@ -2189,7 +2224,7 @@ export async function mountCryptball() {
     ]);
     if (sportId === "snowball-teams")
       overlay.querySelector(".menu-actions")?.before(snowballCameraOption("snowballTeamFollow", true));
-    addPauseRoster();
+    addPauseDetails();
   }
   function resume() {
     requestLandscape();
@@ -2484,7 +2519,7 @@ export async function mountCryptball() {
       scale: viewport.scale,
     }, gameBounds);
   }
-  function snowFakeControl() {
+  function hasLocalInput() {
     return screen === "play" && overlay.hidden && orientationGate.hidden &&
       !lifecycle.inputSuspended && !lifecycle.paused &&
       (!online || online.hasLocalControl && !online.openingTicksRemaining);
@@ -2493,7 +2528,7 @@ export async function mountCryptball() {
     return online ? online.inputAuthority() : observation;
   }
   function requestSnowballFake() {
-    if (!snowFakeControl()) return;
+    if (!hasLocalInput()) return;
     snowInput.requestFake(online?.rawObserve() ?? observation, snowFakeAuthority(), true, !!online?.inputNeutralPending);
   }
   function updateSnowballHud(state: typeof observation, showLocal: boolean, events: readonly CryptballEvent[]) {
@@ -2513,7 +2548,7 @@ export async function mountCryptball() {
       const action = authority && predicted.live && snowballInputState(authority).live
         ? snowballTravelHint(raw, authority, tap, snowInput.primaryRearmPending) ??
           modeStatus(predicted.player?.traverse || predicted.player?.slideRecovery ? raw : authority,
-            device, snowInput.recovering(observation), guide, { leftHanded: prefs.leftHanded, mouse: snowballMouse })
+            device, snowInput.recovering(raw), guide, { leftHanded: prefs.leftHanded, mouse: snowballMouse })
         : "";
       const summary = state.sportId === "snowball-teams"
         ? action || `ROUND ${state.dodge?.round ?? 1} · FIRST TO TWO`
@@ -2528,15 +2563,16 @@ export async function mountCryptball() {
       if (showLocal) return { raw, confirmed: authority };
     }
   }
-  function drawSnowStatus(state: typeof observation, authority: typeof observation | null) {
+  function drawSnowStatus(state: typeof observation, snow: ReturnType<typeof updateSnowballHud>) {
+    const authority = snow?.confirmed;
     const player = authority && state.players.find(p => p.id === state.controlledId);
     const crossing = player && crossingCue;
     if (crossing && player) {
       const { canvas: bounds, game: rect, exclusions } = geometry();
       const action = snowballTraversalAction(crossing.id);
       const title = action === "vault" ? "Vault" : "Climb";
-      const hint = touchMode ? `Tap ${title}` : usingSnowballPad ? `RB · ${title}` :
-        snowballMouse ? `Right-click · ${title}` : `Space · ${title}`;
+      const binding = snowballMouse && !usingSnowballPad ? "Right-click" : snowBindings[controlDevice()].dive;
+      const hint = touchMode ? `Tap ${title}` : `${binding} · ${title}`;
       const foot = projectCourt(player.x / 256, player.y / 256, state.sportId);
       const point = stage.camera.project(foot.x, foot.y);
       const x = bounds.left + point.x / stage.width * bounds.width;
@@ -2567,7 +2603,7 @@ export async function mountCryptball() {
       return;
     }
     const label = authority && player && !player.slideTicks && !player.slideRecovery
-      ? snowballLocalStatus(authority, snowInput.recovering(observation)) : "";
+      ? snowballLocalStatus(authority, snowInput.recovering(snow.raw)) : "";
     localSnowStatus.hidden = !player || (label !== "Blocked" && label !== "Low shot");
     if (!player || localSnowStatus.hidden) return;
     const { canvas: bounds, game: rect, exclusions } = geometry();
@@ -2598,7 +2634,7 @@ export async function mountCryptball() {
     const snowControls = isSnowballSport(state.sportId) && touchMode && screen === "play" && !online?.spectator &&
       (state.snowball?.athletes[state.controlledId]?.health ?? state.dodge?.athletes[state.controlledId]?.lives ?? 0) > 0;
     const snowControlState = snowControls ? online?.rawObserve() ?? state : state;
-    const showFake = snowControls && snowFakeControl() &&
+    const showFake = snowControls && hasLocalInput() &&
       snowInput.canFake(snowControlState, snowFakeAuthority(), true, !!online?.inputNeutralPending);
     if (snowButtons.hidden === snowControls || fakeButton.hidden === showFake) hudGeometry = undefined;
     fakeButton.hidden = !showFake;
@@ -2613,12 +2649,11 @@ export async function mountCryptball() {
     modeHud.dataset.mode=state.sportId;
     const mine = state.players.find(p=>p.id===state.controlledId);
     const winter = isSnowballSport(state.sportId);
-    const snowAlive = (state.snowball?.athletes[state.controlledId]?.health ?? state.dodge?.athletes[state.controlledId]?.lives ?? 0) > 0;
     crossingCue = winter && !lifecycle.paused && !online?.openingTicksRemaining && !online?.inputNeutralPending &&
       showsSnowballLocal(state) ? snowballTraversalCue(state, snowMovement) : null;
     const crossingId = winter && (mine?.traverse?.id || crossingCue?.id);
     const crossingAction = crossingId ? snowballTraversalAction(crossingId) : undefined;
-    if (mine && winter) {
+    if (mine && snowControls) {
       const rawAction = snowballInputState(snowControlState);
       const disabled = !snowballDiveAvailable(snowControlState, rawAction) ||
         !!online?.openingTicksRemaining || !!online?.inputNeutralPending || lifecycle.paused;
@@ -2628,26 +2663,10 @@ export async function mountCryptball() {
       const label = crossingAction === "climb" ? "Climb" : crossingAction === "vault" ? "Vault" : "Dive";
       writeText(diveButton, label);
       if (diveButton.getAttribute("aria-label") !== label) diveButton.setAttribute("aria-label", label);
-      const reuse = Math.max(0, (rawAction.player?.slideReady ?? 0) - snowControlState.tick - 1);
-      const cooldown = reuse ? `Moves ${(Math.ceil(reuse / 6) / 10).toFixed(1)}s` : "";
+      const cooldown = snowMoveCooldown(rawAction.player?.slideReady ?? 0, snowControlState.tick);
       if (snowCooldown.hidden === !!cooldown) hudGeometry = undefined;
       snowCooldown.hidden = !cooldown;
-      writeText(snowCooldown, cooldown);
-    }
-    slideStatus.hidden = (newMode && !winter) || (winter && (!snowAlive || touchMode)) || !mine || !!online?.spectator || screen !== "play" || state.phase !== "play";
-    if (!slideStatus.hidden && mine) {
-      const action = winter ? crossingAction?.toUpperCase() ?? "DIVE" : state.sportId === "cryptcheck" ? "POKE" : state.sportId === "rift-volley" ? "DIG" : "SLIDE";
-      const time = Math.ceil((mine.slideReady - state.tick) / 60);
-      const label = winter
-        ? !snowCooldown.hidden ? snowCooldown.textContent!.toUpperCase()
-          : crossingAction ? `${usingSnowballPad ? "RB" : "SPACE"} · ${action}`
-          : usingSnowballPad ? "RB DIVE · LT SLIDE · B JUMP" : "SPACE DIVE · R SLIDE · Q JUMP"
-        : mine.slideTicks > 0 ? action : mine.slideRecovery > 0 ? "RECOVER" :
-          time > 0 ? `${action} ${time}s` :
-          touchMode ? `FLICK · ${state.sportId === "cryptcheck" ? "CHECK" : action}` : `SHIFT / I · ${action}`;
-      if (slideStatus.textContent !== label) hudGeometry = undefined;
-      writeText(slideStatus, label);
-      slideStatus.style.color = TEAMS[state.teamIds[mine.team]].color;
+      writeText(snowCooldown, cooldown ? `Moves ${cooldown}` : "");
     }
 
     const carrying = !!state.dodge?.balls.some(b=>!b.retired && b.mode.holderId===state.controlledId) || !!state.guardian && (state.guardian.orbs?.some(b=>b.possessionId===state.controlledId) ?? state.possessionId===state.controlledId);
@@ -2670,7 +2689,12 @@ export async function mountCryptball() {
       roster.dataset.teamSize = String(rosterSize / 2);
     } else delete roster.dataset.teamSize;
     while(rosterCards.length>rosterSize) rosterCards.pop()!.remove();
-    while(rosterCards.length<rosterSize) { const card=document.createElement("span");roster.append(card);rosterCards.push(card); }
+    while (rosterCards.length < rosterSize) {
+      const card = document.createElement("span");
+      card.append(document.createElement("b"), document.createTextNode(""));
+      roster.append(card);
+      rosterCards.push(card);
+    }
     rosterCards.forEach((card, i) => {
       const p = state.players[i]!;
       const dodge = state.dodge?.athletes[p.id];
@@ -2682,9 +2706,14 @@ export async function mountCryptball() {
       const status = dodge
         ? dodge.lives ? "◆".repeat(dodge.lives) + "◇".repeat(3 - dodge.lives) : "✕ OUT"
         : guardian?.status === "active" ? "♥".repeat(guardian.hp) + "♡".repeat(5 - guardian.hp)
-        : guardian?.status === "down" ? `DOWN ${Math.floor(guardian.reviveTicks / 90 * 100)}%` : guardian ? "✕ OUT" : "";
-      writeText(card, `${label} ${status}`);
+        : guardian?.status === "down" ? `DOWN ${Math.floor(guardian.reviveTicks / GUARDIAN_RULES.reviveTicks * 100)}%` : guardian ? "✕ OUT" : "";
+      // Truncate a long player name before losing the lives or revive count.
+      writeText(card.firstElementChild!, label);
+      if (card.lastChild!.nodeValue !== " " + status) card.lastChild!.nodeValue = " " + status;
       card.dataset.player = p.id;
+      // Group lives on either side of the scoreboard without changing roster order.
+      const side = state.guardian ? String(i) : String(p.team);
+      if (card.dataset.side !== side) card.dataset.side = side;
       card.style.borderColor = winterTeams ? club.color : "";
       if (winterTeams) card.setAttribute("aria-label", `${label}, ${club.name}, ${dodge?.lives ?? 0} lives`);
       else card.removeAttribute("aria-label");
@@ -2823,7 +2852,7 @@ export async function mountCryptball() {
       }
       if (controller.strikePressed) snowInput.setPrimary("pad", true);
       if (controller.strikeReleased) snowInput.setPrimary("pad", false);
-      if (controller.fake && snowFakeControl())
+      if (controller.fake && hasLocalInput())
         snowInput.requestFake(state, snowFakeAuthority(), snowCanControl, !!online?.inputNeutralPending);
     }
     const { dx, dy } = keyboardDirection();
@@ -2834,6 +2863,7 @@ export async function mountCryptball() {
     const direction = screenVectorToWorld(screenMove.x, screenMove.y, sportId);
     const magnitude = keyboardMoving ? 1 : Math.min(1, Math.hypot(screenMove.x, screenMove.y));
     const move = { x: direction.x * magnitude, y: direction.y * magnitude };
+    moving = magnitude > SNOWBALL_DEAD_ZONE;
     snowMovement = winter && snowCanControl ? { moveX: move.x, moveY: move.y } : {};
     const player = state.players.find((p) => p.id === state.controlledId) ?? state.players[0]!;
     let aim: number | undefined;
@@ -2864,8 +2894,6 @@ export async function mountCryptball() {
       aim = aimHeading(world.x - player.x / 256, world.y - player.y / 256);
     } else if (screenMove.x || screenMove.y) aim = aimHeading(move.x, move.y);
     const passHeld = sportId === "crypt-guardian" && (keys.has("KeyK") || middleHeld || gesture.passHeld || !!secondaryAction?.held.passHeld);
-    // Specials deliberately use the movement thumb's direction even while the
-    // action thumb is holding independent shot aim.
     const command: CommandFrame = {
       ...edges,
       ...gesture.edges,
@@ -3245,10 +3273,10 @@ export async function mountCryptball() {
   }
   function measureHud() {
     const interactive = [scoreboard, duckButton, fakeButton, rendererRetry, ...moveButtons.map(([button]) => button),
-      ...game.querySelectorAll<HTMLElement>("#special-hud button, #friends-panel:not([hidden]) > details")]
+      ...game.querySelectorAll<HTMLElement>("#friends-panel:not([hidden]) > details")]
       .map(element => element.getBoundingClientRect())
       .filter(rect => rect.width > 0 && rect.height > 0);
-    const labels = game.dataset.opening === "true" ? [] : [status, modeSummary, roster, slideStatus, snowCooldown, rendererNotice];
+    const labels = game.dataset.opening === "true" ? [] : [status, modeSummary, bossMeter, roster, moves.element, snowCooldown, rendererNotice];
     const exclusions = [...interactive, ...labels.map(element => element.getBoundingClientRect())
       .filter(rect => rect.width && rect.height)];
     return { game: game.getBoundingClientRect(), canvas: canvas.getBoundingClientRect(), interactive, exclusions };
@@ -3426,7 +3454,7 @@ export async function mountCryptball() {
     if (entries.some(entry => entry.target === scoreboard))
       game.style.setProperty("--score-height", `${Math.max(44, scoreboard.offsetHeight)}px`);
   });
-  for (const element of [game, canvas, scoreboard, status, modeHud, modeSummary, roster, slideStatus, snowButtons, friendsPanel])
+  for (const element of [game, canvas, scoreboard, status, modeHud, modeSummary, roster, moves.element, snowButtons, friendsPanel])
     hudSize.observe(element);
   friendsPanel.addEventListener("toggle", () => { hudGeometry = undefined; }, { capture: true, signal });
   window.addEventListener("resize", resize, { signal });
@@ -3447,7 +3475,8 @@ export async function mountCryptball() {
     friendsSession?.disconnectForReload();
     friendsPanel.remove();
     characterAnnouncement.remove();
-    modeHud.remove(); slideStatus.remove(); snowButtons.remove(); localSnowStatus.remove();
+    game.removeAttribute("data-moves");
+    modeHud.remove(); moves.element.remove(); snowButtons.remove(); localSnowStatus.remove();
     touchCues.remove();
     openingGuide.dispose();
     court.dispose();
