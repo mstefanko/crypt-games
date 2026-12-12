@@ -7,6 +7,7 @@ import { SPORT_IDS, sportHasSpecials } from "../sim/session";
 import {
   runSnowballCombos,
   runSnowballCrossings,
+  runSnowballHeights,
   runSportsDeterminism,
   runSportsReplayProfile,
 } from "./determinism/sports";
@@ -16,7 +17,11 @@ const fixtureDigests = {
   runDeterminism: "b0743f32a05c40060d55a3c206d839437ce3524e8e43d793400973b493a0a15d",
   runSnowballCombos: "0d30969d950630450306cae011915806a2d99d2f748f9ae71221ca8400beb770",
   runSnowballCrossings: "31b84aa3a90cc05165ae3ac2661626ca79939f913b457fcd22ad7feca009c32d",
-  runSportsDeterminism: "2691395afc07a850f740d177b230e4945f3475c93d022b203e6df277b10dba3e",
+  runSnowballHeights: "dd2c36ff2b84ffbe0e5a945cd602e728e2f3c4774a25decc6139c431a2e14fc8",
+  plainDodge: "3e331feb1165012856e2c7251390b337cdc08dc893dd3c4e1e61e9d0c4112377",
+  // The two mixed Snowball matches first differ at step 85, when a held
+  // crouch pauses charge accumulation. All other preexisting rows match.
+  runSportsDeterminism: "36dc38a2f772f486ab35019517423cd4706bf3f9ab65dd1b8a02c554da247b4b",
 };
 function checkFixture(name: keyof typeof fixtureDigests, result: unknown) {
   expect(createHash("sha256").update(JSON.stringify(result)).digest("hex"), name)
@@ -116,11 +121,21 @@ test("Snowball vaults and climbs agree through midair restores", async ({ page }
   expect(actual).toEqual(expected);
 });
 
+test("Snowball height matchups agree through contact and midair restores", async ({ page }) => {
+  const expected = runSnowballHeights();
+  checkFixture("runSnowballHeights", expected);
+  await page.goto("/games/cryptball/tests/determinism/");
+  await page.waitForFunction(() => typeof (window as any).runSnowballHeights === "function");
+  const actual = await page.evaluate(() => (window as any).runSnowballHeights());
+  expect(actual).toEqual(expected);
+});
+
 test("new sports preserve complete match and takeover hashes across runtimes", async ({
   page,
 }, info) => {
   test.setTimeout(180000);
   const expected = runSportsDeterminism();
+  checkFixture("plainDodge", expected.filter(row => row.sportId === "crypt-dodge"));
   checkFixture("runSportsDeterminism", expected);
   await page.goto("/games/cryptball/tests/determinism/");
   await page.waitForFunction(

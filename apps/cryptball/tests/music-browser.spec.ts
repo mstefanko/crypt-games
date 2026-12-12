@@ -137,7 +137,7 @@ test('host selects every sport and returns through local pause and title without
       if (await resume.isVisible()) await resume.click();
       return await page.locator('#overlay').isHidden();
     }, { timeout: 30000 }).toBe(true);
-    await expect(page.locator('canvas')).toHaveAttribute('data-sport-id', sport);
+    await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-sport-id', sport);
     await expect(page.locator('#notice')).toHaveText('');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('heading', { name: 'Time out', exact: true })).toBeVisible();

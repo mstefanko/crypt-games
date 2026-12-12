@@ -4,7 +4,7 @@ import { defineConfig } from "@playwright/test";
 const angle = process.env.CRYPTBALL_ANGLE ?? (process.platform === "darwin" ? "metal" : "swiftshader");
 export default defineConfig({
   testDir: "apps/cryptball/tests",
-  testMatch: ["runtime-recovery.spec.ts", "smoke.spec.ts", "sports-smoke.spec.ts", "special-input.spec.ts", "controls.spec.ts", "menu-layout.spec.ts", "new-modes.spec.ts"],
+  testMatch: ["diorama.spec.ts", "runtime-recovery.spec.ts", "smoke.spec.ts", "sports-smoke.spec.ts", "special-input.spec.ts", "controls.spec.ts", "menu-layout.spec.ts", "new-modes.spec.ts"],
   outputDir: ".local-game-tests/cryptball-browser",
   workers: 1,
   timeout: 60000,
@@ -20,7 +20,7 @@ export default defineConfig({
   },
   webServer: {
     command:
-      "npm run build:cryptball && npx vite preview --config vite.cryptball.config.ts --host 127.0.0.1 --port 4223 --strictPort",
+      "npm run build:cryptball -- --outDir ../../.local-game-tests/cryptball-offline && npx vite preview --config vite.cryptball.config.ts --outDir ../../.local-game-tests/cryptball-offline --host 127.0.0.1 --port 4223 --strictPort",
     url: "http://127.0.0.1:4223/games/cryptball/",
     reuseExistingServer: false,
     timeout: 120000,

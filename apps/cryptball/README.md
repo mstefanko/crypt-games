@@ -1,6 +1,6 @@
 # Crypt Games
 
-A dungeon sports prototype with six competitive modes and one solo boss mode with an allied bot. Uses the shared public simulation geometry, browser lifecycle, Pixi renderer and audio synth. Quick Play and private rooms seat up to eight humans in Snowball Fight and four in the other competitive sports. Snowball Battle Royale offers optional bot fill. Online Snowball Teams starts with two, three or four ready humans per side. A disconnected athlete stays on court with neutral input until their player reconnects or the match ends. Solo 4v4 fills the other seats with bots. There are no dedicated keepers.
+Seven competitive modes and one solo boss mode share a simulation, browser lifecycle, audio synth and choice of 3D or Classic 2D courts. Quick Play and private rooms seat up to eight humans in Snowball Fight and four in the other competitive sports. Snowball Battle Royale offers optional bot fill. Online Snowball Teams starts with two, three or four ready humans per side. A disconnected athlete stays on court with neutral input until their player reconnects or the match ends. Solo 4v4 fills the other seats with bots. There are no dedicated keepers.
 
 | Sport | Play | Scoring |
 | --- | --- | --- |
@@ -69,11 +69,25 @@ In both Snowball modes, stand still and press J, E, left mouse, gamepad A, RT or
 | Slide | R or K | LT | Slide |
 | Jump | Q or U | B | Jump |
 
-Dive and Slide follow movement, or aim from rest. Jump in your movement direction or hop vertically from rest. The moves share a 66-tick cooldown and leave you open to hits. Bring a held charge into a move or start a fresh throw during travel. Aim independently and release with at least seven travel ticks left. The upper bar below your feet shows the remaining window. The lower bar turns gold at the 14-tick charge cap. The marker projects the launch point assuming a clear path. Other players in Teams can bump you off line. If the window closes, you keep the ball and can press again after recovery. Dive and Slide shots stay low. Jump shots clear more low cover, with extra height when the HUD shows APEX. Packing, faking and crouching resume after recovery.
+Dive and Slide follow movement, or aim from rest. Jump in your movement direction or hop vertically from rest. The moves share a 66-tick cooldown. Bring a held charge into a move or start a fresh throw during travel. Aim independently and release with at least seven travel ticks left. The upper bar below your feet shows the remaining window. The lower bar turns gold at the 14-tick charge cap. The marker projects the launch point assuming a clear path. Other players in Teams can bump you off line. If the window closes, you keep the ball and can press again after recovery. Dive and Slide shots stay low. Jump shots clear more low cover, with extra height when the HUD shows APEX. Packing, faking and crouching resume after recovery.
 
 Run straight toward the mound or woodpile to vault, or toward the woodshed steps to climb. Use Dive when the crossing prompt appears. Keep your packed ball through the crossing and press again to throw after landing. After a hit, flashing signals two seconds of protection.
 
+Low shots can pass underneath a jump or hop. High shots released in a jump can clear a held crouch or the middle of a slide or dive. The ball can still hit on descent, and standing shots hit all postures in the open. Crouch is immediate. The server checks horizontal overlap and height during the same sweep. Both views show the same jump height, even with reduced motion.
+
+## Court rendering and releases
+
+The host drives the existing simulation and input projection in both views. Settings → Court view persists Auto, 3D or Classic 2D. For QA, append `?renderer=three` or `?renderer=classic` to override it for that page. The forced 3D link skips the speed check for testing, while download and context failures still recover to Classic. The original canvas exposes `data-court-renderer`. Under it, `canvas[data-diorama]` appears only after a successful 3D draw.
+
+The optional `@onepage/game-runtime-three` package provides a host-driven orthographic stage and resource disposal. Crypt Games loads Three.js at match time. The court, characters, balls and scenery use the same projected ground positions and lift as the Pixi overlay. Labels, warnings, impact cues and the Guardian boss, its weapons and cover remain in the overlay. Classic can take over after a failed download, graphics context loss or persistently slow frames. The simulation never imports a renderer.
+
+The two views can share a room. This release also changes the authoritative hit rules. Drain active rooms and release the matching static client and Node service together. Reconnect credentials from old rooms cannot carry a player to a new service. See [hosting](../../docs/HOSTING.md).
+
 ## Assets and sound
+
+Original 3D vista textures and the two-row Snowball selection sheet are in `art-src/diorama/` with source prompts in `SOURCES.txt`. Run `sh scripts/game-assets/cryptball-diorama-plates.sh` with cwebp to repack the WebP textures in `public/assets/diorama/`. The winter yard and six indoor courts are built from procedural geometry in `src/diorama/`. Articulated athletes use the match pose, facing, team color and held-ball state. Each Snowball outfit has its own headgear and silhouette. The selection screen pairs a portrait with a uniform preview. Regenerate the motion effect sheet and its frame metadata with `python3 scripts/game-assets/cryptball-diorama-motion.py` from the repository root.
+
+### Classic art and shared effects
 
 The active atlas uses generated armored athletes in eight visual directions, with twelve base poses per direction and controlled team palette swaps. It no longer imports the previously unverified Lords of Pain athlete pack. Current provenance is in `public/assets/cryptball/manifest.json` and `scripts/game-assets/cryptball-source-selection.json`.
 

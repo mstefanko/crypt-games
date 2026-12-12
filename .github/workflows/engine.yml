@@ -20,6 +20,6 @@ jobs:
       - run: npm run test:cryptball
       - run: npm run test:cryptball:network
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:cryptball:browser -- runtime-recovery.spec.ts
+      - run: npm run test:cryptball:browser -- runtime-recovery.spec.ts diorama.spec.ts
       - run: npm run test:cryptball:determinism -- --project=chromium
-      - run: npx playwright test --config playwright.cryptball-online.config.ts -g "online Snowball retries controller reads"
+      - run: npx playwright test --config playwright.cryptball-online.config.ts -g "online Snowball retries controller reads|two humans start a Snowball duel"

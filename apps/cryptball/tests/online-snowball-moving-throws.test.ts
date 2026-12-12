@@ -107,6 +107,55 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws online"
     }
   });
 
+  it("replays a one-tick duck and confirms the hit when Duck is released during overlap", () => {
+    const { room, outgoing, id } = fixture();
+    const shooter = room.peers.get("p0")!;
+    const [peerId, target] = [...room.peers].find(([key, peer]) =>
+      key !== "p0" && (sportId === "snowball" || peer.team !== shooter.team))!;
+    const saved = room.session.capture();
+    for (const [i, p] of saved.state.players.entries()) {
+      p.x = (p.id === id ? -225 : p.id === target.playerId ? -185 : 200 + (i % 2) * 16) * F;
+      p.y = (p.id === id || p.id === target.playerId ? 69 : -65 + Math.floor(i / 2) * 16) * F;
+    }
+    room.session.restore(saved);
+    const base = room.session.getTick();
+    expect(room.receive("p0", outgoing(1, base + 1, {
+      jump: true, aim: 0, strikePressed: true, strikeReleased: true,
+    }))).toBe(true);
+    for (let tick = 0; tick < 12; tick++) room.advance();
+    room.session.drainEvents();
+    const resumed = createCryptballSession({ sportId });
+    const lives = (state: ReturnType<typeof resumed.observe>) =>
+      state.snowball?.athletes[target.playerId].health ?? state.dodge!.athletes[target.playerId].lives;
+    const start = decodeSnapshot(encodeSnapshot(room.snapshot(peerId, [])));
+    resumed.restore(start.checkpoint);
+    const initialLives = lives(resumed.observe());
+    for (const [i, duckHeld] of [true, false].entries()) {
+      const packet = {
+        epoch: room.epoch, generation: target.generation, revision: room.session.getControllerRevision(peerId)!,
+        seq: i + 1, tick: base + 13 + i, command: { duckHeld },
+      };
+      expect(room.receive(peerId, packet)).toBe(true);
+      const wire = decodeSnapshot(encodeSnapshot(room.snapshot(peerId, [])));
+      const [replay] = replaySchedule([packet], wire.dispositions);
+      const before = resumed.observe();
+      resumed.stepParticipants({
+        ...wire.remote, [peerId]: {
+          ...replay.command, origin: { epoch: replay.epoch, generation: replay.generation, seq: replay.seq, participantId: peerId },
+        },
+      });
+      room.advance();
+      const events = room.session.drainEvents();
+      const confirmed = room.session.observe();
+      expect(resumed.capture()).toEqual(room.session.capture());
+      expect(lives(confirmedCombatPresentation(resumed.observe(), before))).toBe(initialLives);
+      expect(lives(confirmedCombatPresentation(resumed.observe(), confirmed))).toBe(initialLives - i);
+      const hits = events.filter(e => e.type === "snowball-hit" || e.type === "dodge-ding");
+      expect(hits).toHaveLength(i);
+      if (i) expect(hits[0]).toMatchObject({ playerId: target.playerId, tick: packet.tick });
+    }
+  });
+
   it("consumes an accepted release reassigned past the combo window without launching later", () => {
     const { room, outgoing, player } = fixture();
     const base = room.session.getTick();
@@ -126,6 +175,18 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws online"
     for (let i = 0; i < 33; i++) room.advance();
     expect(room.session.drainEvents().some(e => e.type === "snowball-throw" || e.type === "dodge-throw")).toBe(false);
   });
+});
+
+it("rejects a pre-height client before it can join a Snowball authority", async () => {
+  const { CryptballRoom } = await import("../../cryptball-server/src/room");
+  const sportId = "snowball";
+  const room = Object.assign(Object.create(CryptballRoom.prototype), {
+    authority: new MatchAuthority("height-identity", false, sportId),
+  });
+  const previousBuild = "cryptball-v1-7d247fbf9033b21a12989605";
+  expect(() => room.onAuth({}, { build: previousBuild, protocol: PROTOCOL, sportId }))
+    .toThrow("Refresh or retry matchmaking");
+  expect(room.onAuth({}, { build: BUILD, protocol: PROTOCOL, sportId })).toBe(true);
 });
 
 it("rejects conflicting Snowball move edges, fake with movement and new flags in other sports", () => {

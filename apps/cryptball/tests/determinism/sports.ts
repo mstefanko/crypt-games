@@ -3,6 +3,7 @@ import { TEAM_IDS } from "../../sim/team-identities";
 import { createCryptballSession, sportTeamSize } from "../../sim/session";
 import { pack } from "msgpackr";
 import { FIXED } from "../../sim/rules";
+import { SNOWBALL_APEX_HEIGHT, SNOWBALL_DUCK_HEIGHT, SNOWBALL_JUMP_HEIGHT, SNOWBALL_STANDING_HEIGHT } from "../../sim/modes/snowball/spec";
 
 const legacySports = ["cryptkick", "rift-volley", "cryptcheck"] as const;
 const sports = [...legacySports, "crypt-dodge", "crypt-guardian", "snowball", "snowball-teams"] as const;
@@ -107,6 +108,73 @@ export function runSnowballCombos() {
     if (throws.size !== roster.length) throw Error("Missing combo release");
     return { sportId, hashes };
   });
+}
+
+/** Fire through the same lanes in both modes, restoring while the shot is
+ * above a crouched target or a hopping target is above the shot. */
+export function runSnowballHeights() {
+  const cases = [
+    { name: "muzzle overhead", height: SNOWBALL_APEX_HEIGHT, x: -219, rear: -160, duck: "held",
+      expected: "player-5", hitAge: 12, teamHitAge: 13 },
+    { name: "one-tick duck", height: SNOWBALL_JUMP_HEIGHT, x: -185, duck: "tap",
+      expected: "player-4", hitAge: 7 },
+    { name: "descending into overlap", height: SNOWBALL_JUMP_HEIGHT, x: -106, duck: "held",
+      expected: "player-4", hitAge: 32 },
+    { name: "standing beats duck", height: SNOWBALL_STANDING_HEIGHT, x: -70, duck: "held",
+      expected: "player-4", hitAge: 39 },
+    { name: "hop clears low", height: SNOWBALL_DUCK_HEIGHT, x: -150, rear: -110, hop: true,
+      expected: "player-5", hitAge: 27 },
+    { name: "airborne hit", height: SNOWBALL_JUMP_HEIGHT, x: -150, hop: true,
+      expected: "player-4", hitAge: 16 },
+  ];
+  const roster = ["player-0", "player-1", "player-4", "player-5"];
+  return (["snowball", "snowball-teams"] as const).flatMap(sportId => cases.map(scenario => {
+    const session = createCryptballSession({ sportId, mode: "practice", snowballActiveIds: roster });
+    session.setParticipants(session.observe().players.map(p => ({ id: p.id, playerId: p.id, team: p.team })));
+    while (session.getPhase() === "ready") session.stepParticipants();
+    const fixture = session.capture();
+    const positions = [[-225, 69], [218, 56], [scenario.x, 69], [scenario.rear ?? 225, 69]];
+    fixture.state.players.forEach((p, i) => {
+      p.x = positions[i][0] * FIXED;
+      p.y = positions[i][1] * FIXED;
+    });
+    session.restore(fixture);
+    session.drainEvents();
+    const apex = scenario.height === SNOWBALL_APEX_HEIGHT;
+    const high = apex || scenario.height === SNOWBALL_JUMP_HEIGHT;
+    const launch = apex ? 11 : 7;
+    const hashes = [];
+    const hits = [];
+    for (let tick = 1; tick <= launch + 45; tick++) {
+      const age = tick - launch;
+      session.stepParticipants({
+        "player-0": {
+          aim: 0, jump: high && tick === 1, strikePressed: tick === 1,
+          strikeHeld: apex && tick < 5, strikeReleased: tick === (apex ? 5 : 1),
+          duckHeld: scenario.height === SNOWBALL_DUCK_HEIGHT && tick === 1,
+        },
+        "player-4": {
+          duckHeld: scenario.duck === "held" || (scenario.duck === "tap" && age === 6),
+          jump: scenario.hop && age === 5,
+        },
+      });
+      const events = session.drainEvents();
+      const checkpoint = session.capture();
+      if (age === 0) {
+        const z = checkpoint.state.snowball?.shots[0]?.z ??
+          checkpoint.state.dodge?.balls.find(b => b.mode.state === "hostile-flight")?.physical.z;
+        if (z !== scenario.height) throw Error(`${sportId} ${scenario.name}: expected launch at height ${scenario.height}, saw ${z}`);
+      }
+      for (const event of events) if (event.type === "snowball-hit" || event.type === "dodge-ding")
+        hits.push({ id: event.playerId, age });
+      if ([0, 6, 13, 30, 32].includes(age)) session.restore(checkpoint);
+      hashes.push(hash({ checkpoint, events }));
+    }
+    const hitAge = (sportId === "snowball-teams" && scenario.teamHitAge) || scenario.hitAge;
+    if (hits.length !== 1 || hits[0].id !== scenario.expected || hits[0].age !== hitAge)
+      throw Error(`${sportId} ${scenario.name}: unexpected hits ${JSON.stringify(hits)}`);
+    return { sportId, name: scenario.name, hashes };
+  }));
 }
 
 /** Exercise complete bot matches and mixed input/ownership transitions in every runtime. */

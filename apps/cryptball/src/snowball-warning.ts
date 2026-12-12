@@ -1,15 +1,17 @@
 import type { SportId } from "../sim/contract";
+import type { SnowballDefense } from "../sim/modes/snowball/body-height";
 import { snowballHeightAt, snowballThreat, type SnowballFlight } from "../sim/modes/snowball/flight";
 import type { SnowballShot } from "../sim/modes/snowball/types";
 import { projectCourt } from "./projection";
 import type { ViewportRect } from "./viewport";
 
 const WARNING_TICKS = 30;
+type WarningTarget = { id: string; x: number; y: number } & SnowballDefense;
 
 /** Pick the soonest offscreen public shot whose current path approaches the
  * athlete. This is presentation only. Cover and target movement can change its outcome. */
 export function incomingSnowball(
-  shots: readonly SnowballShot[], player: { id: string; x: number; y: number },
+  shots: readonly SnowballShot[], player: WarningTarget,
   tick: number, view: ViewportRect, exclusions: readonly ViewportRect[] = [],
   defense?: { ducking: boolean; invulnerableUntil: number },
   sampleAge = (shot: SnowballShot) => tick - shot.spawnTick,
@@ -23,7 +25,7 @@ export function incomingSnowball(
 }
 
 export function incomingSnowballFlight(
-  shots: readonly (SnowballFlight & { ownerId: string })[], player: { id: string; x: number; y: number },
+  shots: readonly (SnowballFlight & { ownerId: string })[], player: WarningTarget,
   tick: number, sport: SportId, view: ViewportRect, exclusions: readonly ViewportRect[],
   defense?: { ducking: boolean; invulnerableUntil: number },
 ) {
@@ -34,7 +36,7 @@ export function incomingSnowballFlight(
     point.y -= snowballHeightAt(shot.z, shot.duration, shot.age) / 256;
     if (point.x >= view.x && point.x <= view.x + view.width &&
         point.y >= view.y && point.y <= view.y + view.height) continue;
-    const threat = snowballThreat(shot, player, WARNING_TICKS);
+    const threat = snowballThreat(shot, player, WARNING_TICKS, undefined, defense?.ducking);
     if (!threat || (defense?.ducking && threat.shelter)) continue;
     const time = threat.ticks;
     if ((warning && warning.time <= time) || tick + Math.max(1, Math.ceil(time)) < (defense?.invulnerableUntil ?? 0)) continue;

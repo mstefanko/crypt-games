@@ -38,8 +38,9 @@ function evadeShot(s: State, p: Player, rank: number): SnowballCommand | undefin
     const threat = snowballThreat({
       ...shot, age: s.tick - 1 - shot.spawnTick, duration: shot.expiresTick - shot.spawnTick,
       launch: shot.launchX === undefined ? undefined : { x: shot.launchX, y: shot.launchY! },
-    }, p, SNOWBALL_DIVE_TICKS - chance);
-    if (!threat || (s.snowball!.athletes[p.id].ducking && threat.shelter)) continue;
+    }, p, SNOWBALL_DIVE_TICKS - chance, SNOW_BODY_RADIUS, s.snowball!.athletes[p.id].ducking);
+    if (!threat) continue;
+    if (s.snowball!.athletes[p.id].ducking && threat.shelter) return { aim: p.heading, duckHeld: true };
     const side = normalized(-shot.vy, shot.vx);
     const preferred = chance % 2 ? 1 : -1;
     for (const sign of [preferred, -preferred]) {
@@ -83,14 +84,14 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   const posture = duckHeld ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
   const aim = aimHeading(delta.x, delta.y);
   const charge = 4 + (rank % 4) * 4;
-  const elapsedCharge = s.tick - a.actionStart;
-  const open = snowballAttack(p, target, aim, a.phase === "charge" ? Math.max(charge, elapsedCharge) : charge,
+  const projectedCharge = p.chargeTicks + Number(!a.ducking || !duckHeld);
+  const open = snowballAttack(p, target, aim, Math.max(charge, projectedCharge),
     posture, snow.athletes[target.id].ducking);
   if (a.phase === "charge") {
     if (!open || distance > 225 * F) return { cancel: true };
-    return elapsedCharge >= charge
+    return projectedCharge >= charge
       ? { aim, duckHeld, strikeReleased: true }
-      : { aim, duckHeld, strikeHeld: true };
+      : { aim, strikeHeld: true };
   }
   const elapsed = SNOWBALL_CLOCK_TICKS - snow.clock;
   const duel = s.players.filter((player) => snow.athletes[player.id].health).length === 2;
@@ -118,6 +119,6 @@ export function snowballBot(s: State, p: Player): SnowballCommand {
   // Close the distance in the final duel so repeated long-range exchanges
   // cannot keep both players retreating to the same refuges.
   if (s.tick >= p.actionReady && open && distance < (duel ? 85 + rank * 4 : 132 + rank * 7) * F)
-    return { aim, duckHeld, strikePressed: true, strikeHeld: true };
+    return { aim, strikePressed: true, strikeHeld: true };
   return snowballTraversalShortcut(p, target, s.tick) ?? { waypoint: routeSnowball(p, target) };
 }

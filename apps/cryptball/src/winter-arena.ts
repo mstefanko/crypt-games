@@ -403,6 +403,11 @@ export class WinterArena {
     }
   }
 
+  setDiorama(active: boolean) {
+    this.backdrop.renderable = !active;
+    for (const { art } of this.coverSprites) art.renderable = !active;
+  }
+
   clearImpacts() {
     this.clearTracks();
     this.impacts.length = 0;

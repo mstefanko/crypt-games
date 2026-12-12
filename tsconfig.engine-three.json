@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.engine.json",
+  "include": [
+    "scripts/engine-contracts/three.ts",
+    "packages/game-runtime-three/src/**/*.test.ts"
+  ]
+}

@@ -116,8 +116,10 @@ describe.each(["snowball", "snowball-teams"] as const)("%s animation", sportId =
     if (height === SNOWBALL_JUMP_HEIGHT) {
       const normal = athleteAnimation(p, s).lift!;
       const reduced = athleteAnimation(p, s, undefined, true).lift!;
-      expect(normal).toBeGreaterThan(reduced);
-      expect(reduced).toBeGreaterThan(0);
+      // Sole clearance is part of collision detection, including with reduced motion.
+      const t = (duration - p.slideTicks) / duration;
+      expect(normal).toBeCloseTo(16 * 4 * t * (1 - t));
+      expect(reduced).toBe(normal);
     }
 
     const receipt = { type: ffa ? "snowball-throw" : "dodge-throw", tick: launch, heading: 128, z: height };

@@ -1,4 +1,3 @@
-import { mkdir } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 async function enterLocalCourt(page: Page) {
   const game = page.locator("#game"), overlay = page.locator("#overlay");
@@ -36,15 +35,12 @@ for (const [sportId, label] of [
       page.getByRole("button", { name: label, exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(page).toHaveURL(new RegExp(`sport=${sportId}`));
-    await mkdir("docs/evidence/cryptball-sports-2026-11-04", {
-      recursive: true,
-    });
     await page.screenshot({
-      path: `docs/evidence/cryptball-sports-2026-11-04/${sportId}-menu.png`,
+      path: test.info().outputPath(`${sportId}-menu.png`),
     });
     await page.getByRole("button", { name: "Practice", exact: true }).click();
     await enterLocalCourt(page);
-    const canvas = page.locator("canvas");
+    const canvas = page.locator("canvas:not([data-diorama])");
     await expect(canvas).toHaveAttribute("data-sport-id", sportId);
     await expect(canvas).toHaveAttribute(
       "data-rendered-players",
@@ -64,7 +60,7 @@ for (const [sportId, label] of [
     await page.waitForTimeout(700);
     await expect(page.locator("#notice")).toHaveText("");
     await page.screenshot({
-      path: `docs/evidence/cryptball-sports-2026-11-04/${sportId}-practice.png`,
+      path: test.info().outputPath(`${sportId}-practice.png`),
     });
     if (await page.getByRole("heading", { name: "Time out" }).isVisible())
       await page.getByRole("button", { name: "Resume", exact: true }).click();
@@ -99,7 +95,7 @@ for (const [sportId, label] of [
       await expect(page.locator("#overlay")).toBeHidden();
     }
     await page.screenshot({
-      path: `docs/evidence/cryptball-sports-2026-11-04/${sportId}-match.png`,
+      path: test.info().outputPath(`${sportId}-match.png`),
     });
     expect(errors).toEqual([]);
   });

@@ -11,8 +11,11 @@ import { projectCourt } from '../src/projection';
 import { spriteHeading } from '../src/animation';
 import { DODGE } from '../sim/modes/crypt-dodge/spec';
 import { WinterArena } from '../src/winter-arena';
+import { snowballPoseId } from '../src/online/poses';
+import { snowballHeightAt, teamSnowballFlight } from '../sim/modes/snowball/flight';
+import type { Observation } from "../src/contract";
 const manifest:AtlasManifest=JSON.parse(readFileSync(new URL('../public/assets/cryptball-new-modes/manifest.json',import.meta.url),'utf8'));
-function setup(sport:'crypt-dodge'|'crypt-guardian'|'snowball'){
+function setup(sport:'crypt-dodge'|'crypt-guardian'|'snowball'|'snowball-teams'){
   const canvas={dataset:{}} as HTMLCanvasElement;
   const stage={canvas,layers:{ground:new Container(),actors:new Container(),effects:new Container(),hud:new Container()},camera:{}} as unknown as PixiStage;
   const presenter=new CryptballPresenter(stage);
@@ -63,6 +66,95 @@ it('held Dodge ball uses sampled hand coordinates on the same tick, including th
   frame=manifest.frames[`new.ivory.catch-contact.${spriteHeading(p.heading)}`];
   expect(sprites.get('ball')!.x).toBe(Math.round(foot.x)+frame.anchors!.hand!.x-frame.pivot!.x);
   expect(sprites.get('ball')!.y).toBe(Math.round(foot.y)+frame.anchors!.hand!.y-frame.pivot!.y);
+  presenter.dispose();
+});
+
+it("samples held and visible Dodge balls once and restores the corresponding Classic layers", () => {
+  const { presenter, sprites } = setup("crypt-dodge");
+  const state = createCryptballSession({ sportId: "crypt-dodge", mode: "practice" }).observe();
+  const [first, second] = state.dodge!.balls;
+  const holder = state.players[0];
+  Object.assign(first.mode, { state: "held", holderId: holder.id });
+  Object.assign(state.dodge!.ball, first.mode);
+  Object.assign(second.mode, { state: "hostile-flight", holderId: null });
+  second.physical.z = 12 * 256;
+  const catchEvent = { type: "dodge-catch", tick: state.tick, playerId: holder.id, epoch: 1, counter: 1 };
+  const sample = () => presenter.render(state, [catchEvent], false, {}, state.tick, .5, false, false, false, null, undefined, true)!;
+  const result = sample();
+  expect(result.events).toEqual([catchEvent]);
+  expect(result.balls).toEqual([
+    expect.objectContaining({ id: first.id, holderId: holder.id, alpha: .5 }),
+    expect.objectContaining({ id: second.id, holderId: null, lift: 12 }),
+  ]);
+  expect(result.actors.find(actor => actor.id === holder.id)?.clip).toBe("catch-contact");
+  presenter.setDiorama(true);
+  expect(sprites.get("ball")?.renderable).toBe(false);
+  expect(sprites.get(`ball.extra.${second.id}`)?.renderable).toBe(false);
+  expect(sprites.get(`shadow.${holder.id}`)?.renderable).toBe(false);
+  expect(sprites.get(`badge.${holder.id}`)?.renderable).toBe(true);
+  second.retired = true;
+  const corrected = sample();
+  expect(corrected.events).toEqual([]);
+  expect(corrected.balls.map(ball => ball.id)).toEqual([first.id]);
+  presenter.setDiorama(false);
+  expect(sprites.get("ball")?.renderable).toBe(true);
+  expect(sprites.get(`ball.extra.${second.id}`)?.visible).toBe(false);
+  presenter.dispose();
+});
+
+it("uses the interpolated Royale shot age and retains snowfall when scenery switches to 3D", () => {
+  const { presenter, sprites } = setup("snowball");
+  const winterAtlas = new AtlasLoader();
+  winterAtlas.manifest = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifest.json", import.meta.url), "utf8"));
+  const winter = new WinterArena(winterAtlas, new Container());
+  winter.show(true);
+  Object.assign(presenter, { winter, winterAtlas });
+  const state: Observation = createCryptballSession({ sportId: "snowball" }).observe();
+  const player = state.players[0];
+  const shot = { ownerId: player.id, sequence: 3, x: 10 * 256, y: -20 * 256, z: 18 * 256,
+    vx: 80, vy: 15, spawnTick: 50, expiresTick: 80, charge: 0 };
+  state.tick = 55;
+  state.snowball!.shots = [shot];
+  state.snowballAges = { [snowballPoseId(shot)]: 8.5 };
+  presenter.setDiorama(true);
+  const frame = presenter.render(state, [], false, {}, 54.5, .65, true, false, false, null, undefined, true)!;
+  expect(frame.tick).toBe(54.5);
+  expect(frame.balls.find(ball => ball.id === snowballPoseId(shot))).toEqual(expect.objectContaining({
+    ...projectCourt(10, -20, "snowball"),
+    lift: snowballHeightAt(shot.z, 30, 8.5) / 256,
+    alpha: .65,
+  }));
+  expect(winter.backdrop.renderable).toBe(false);
+  expect(winter.weather.visible).toBe(true);
+  expect(sprites.get("ball.extra.shot.0")?.renderable).toBe(false);
+  presenter.setDiorama(false);
+  expect(winter.backdrop.renderable).toBe(true);
+  expect(sprites.get("ball.extra.shot.0")?.renderable).toBe(true);
+  presenter.dispose();
+});
+
+it("uses native Teams flight height and samples loose snowballs on the ground", () => {
+  const { presenter } = setup("snowball-teams");
+  const winterAtlas = new AtlasLoader();
+  winterAtlas.manifest = JSON.parse(readFileSync(new URL("../public/assets/snowball/manifest.json", import.meta.url), "utf8"));
+  Object.assign(presenter, { winter: new WinterArena(winterAtlas, new Container()), winterAtlas });
+  const state: Observation = createCryptballSession({ sportId: "snowball-teams", mode: "practice" }).observe();
+  const [thrown, loose] = state.dodge!.balls;
+  const age = 5.5;
+  state.tick = 10;
+  state.snowballAges = { [`ball:${thrown.id}`]: age };
+  Object.assign(thrown.mode, { state: "hostile-flight", holderId: null, releaseTick: 3 });
+  Object.assign(thrown.physical, { x: 17 * 256, y: 12 * 256, z: 24 * 256, vx: 175 * 256, rx: 147 });
+  Object.assign(loose.mode, { state: "dead-loose", holderId: null, releaseTick: 3 });
+  loose.physical.z = 0;
+  const frame = presenter.render(state, [], false, {}, state.tick, 1, false, false, false, null, undefined, true)!;
+  const flight = teamSnowballFlight(thrown.physical, age, { x: thrown.mode.lastX, y: thrown.mode.lastY });
+  expect(frame.balls.find(ball => ball.id === thrown.id)).toMatchObject({
+    ...projectCourt(17, 12, "snowball-teams"),
+    lift: snowballHeightAt(thrown.physical.z, flight.duration, age) / 256,
+  });
+  expect(frame.balls.find(ball => ball.id === loose.id)?.lift).toBe(0);
+  expect(new Set(frame.balls.map(ball => ball.id)).size).toBe(state.dodge!.balls.length);
   presenter.dispose();
 });
 it('draws readiness on both held balls through windup, then hides it at expiry', () => {

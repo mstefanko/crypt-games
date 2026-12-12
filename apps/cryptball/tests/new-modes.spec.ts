@@ -1,13 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mkdir, readFile } from 'node:fs/promises';
-const evidence='docs/evidence/cryptball-new-modes-2026-11-05';
+import { readFile } from 'node:fs/promises';
 async function active(page:Page) {
   await expect.poll(async()=>{
     const resume=page.getByRole('button',{name:'Resume',exact:true});if(await resume.isVisible())await resume.click();
     return page.locator('#game').evaluate(g=>(g as HTMLElement).dataset.menu==='play'&&(g as HTMLElement).dataset.phase==='play');
   },{timeout:30000}).toBe(true);
 }
-async function screenshot(page:Page,name:string){await mkdir(evidence,{recursive:true});await page.screenshot({path:`${evidence}/${name}.png`});}
+async function screenshot(page:Page,name:string){await page.screenshot({path:test.info().outputPath(`${name}.png`)});}
 for(const [mode,label] of [['crypt-dodge','Crypt Dodge'],['crypt-guardian','Crypt Guardian']] as const)test(`${label} selection starts a complete mode with loaded art and honest specials`,async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`/games/cryptball/?sport=${mode}`);
@@ -16,17 +15,17 @@ for(const [mode,label] of [['crypt-dodge','Crypt Dodge'],['crypt-guardian','Cryp
   await expect(page.locator('.title-menu > p')).toHaveCount(0);
   if(mode==='crypt-guardian')await expect(page.locator('#opponent-team')).toHaveCount(0);
   await page.getByRole('button',{name:'Single player',exact:true}).click();await active(page);
-  await expect(page.locator('canvas')).toHaveAttribute('data-new-modes-atlas-ready','true');
+  await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-new-modes-atlas-ready','true');
   await expect(page.locator('#special-hud')).toHaveCount(0);
-  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-balls','2');
+  await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-rendered-balls','2');
   await expect(page.locator('.mode-roster span')).toHaveCount(mode==='crypt-guardian'?2:4);
   if(mode==='crypt-dodge'){
     await expect(page.locator('#game')).toHaveAttribute('data-dodge-lives',/^[0-3],[0-3],[0-3],[0-3]$/);
-    await expect(page.locator('canvas')).toHaveAttribute('data-ball-frame',/^new\.object\.ball-/);
+    await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-ball-frame',/^new\.object\.ball-/);
     await page.keyboard.down('j');await page.waitForTimeout(180);await page.keyboard.up('j');
     await page.keyboard.press('Shift');
   }else{
-    await expect(page.locator('canvas')).toHaveAttribute('data-guardian-floor-previews','false');
+    await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-guardian-floor-previews','false');
     await expect(page.locator('#game')).toHaveAttribute('data-guardian-hp',/^[1-9]\d*$/);
     await expect(page.getByRole('progressbar',{name:'Guardian health'})).toBeVisible();
     await page.keyboard.down('k');await expect(page.locator('#game')).toHaveAttribute('data-pass-held','true');await page.keyboard.up('k');await expect(page.locator('#game')).toHaveAttribute('data-pass-held','false');
@@ -38,10 +37,10 @@ test('guardian practice exposes real family and immortal configuration',async({p
   await page.goto('/games/cryptball/?sport=crypt-guardian');await page.getByRole('button',{name:'Practice',exact:true}).click();
   await page.getByLabel('Practice weapon family').selectOption('maul');await page.getByLabel('Immortal athletes (practice only)').check();
   await page.getByRole('button',{name:'Begin practice',exact:true}).click();await active(page);
-  await expect(page.locator('canvas')).toHaveAttribute('data-guardian-weapon','maul');
-  await expect(page.locator('#clock')).toHaveText('PRACTICE');await expect(page.locator('canvas')).toHaveAttribute('data-guardian-cover','');
-  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-balls','2');
-  await expect(page.locator('canvas')).toHaveAttribute('data-guardian-floor-previews','true',{timeout:15000});
+  await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-guardian-weapon','maul');
+  await expect(page.locator('#clock')).toHaveText('PRACTICE');await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-guardian-cover','');
+  await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-rendered-balls','2');
+  await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-guardian-floor-previews','true',{timeout:15000});
   await screenshot(page,'guardian-maul-practice');
 });
 
@@ -56,7 +55,7 @@ test.describe('new-mode touch targets',()=>{
     if(await game.getAttribute('data-dodge-holder')===await game.getAttribute('data-controlled-id')){
       await page.keyboard.down('j');await page.waitForTimeout(180);await page.keyboard.up('j');await page.waitForTimeout(200);
     }
-    const bounds=(await page.locator('canvas').boundingBox())!;
+    const bounds=(await page.locator('canvas:not([data-diorama])').boundingBox())!;
     const move={id:1,x:bounds.x+bounds.width*.15,y:bounds.y+bounds.height*.65};
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[move]});
     await expect(page.locator('#mode-action')).toHaveCount(0);
@@ -72,7 +71,7 @@ test.describe('new-mode touch targets',()=>{
 
 for(const mode of ['crypt-dodge','crypt-guardian'] as const)test(`${mode} movement advances run animation and keeps both balls legible`,async({page})=>{
   await page.goto(`/games/cryptball/?sport=${mode}`);await page.getByRole('button',{name:'Single player',exact:true}).click();await active(page);
-  const canvas=page.locator('canvas');const before=Number(await canvas.getAttribute('data-controlled-run-phase'));
+  const canvas=page.locator('canvas:not([data-diorama])');const before=Number(await canvas.getAttribute('data-controlled-run-phase'));
   await page.keyboard.down('ArrowLeft');await page.waitForTimeout(100);
   const firstFrame=await canvas.getAttribute('data-controlled-frame');
   await expect.poll(()=>canvas.getAttribute('data-controlled-frame')).not.toBe(firstFrame);
@@ -90,7 +89,7 @@ test('Snowball contestants pack with E and dive once while holding Space', async
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
   await active(page);
   const game = page.locator('#game');
-  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-players', '8');
+  await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-rendered-players', '8');
   await page.keyboard.down('j');
   await expect(game).toHaveAttribute('data-controlled-action', 'charge');
   await page.keyboard.up('j');
@@ -233,7 +232,7 @@ test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', asy
   await page.getByRole('button', { name: 'Next character' }).click();
   await expect(page.locator('.snow-character-portrait')).toHaveAttribute('src', /keeper-ember\.png$/);
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
-  const canvas = page.locator('canvas');
+  const canvas = page.locator('canvas:not([data-diorama])');
   await expect(page.locator('#prompt')).toHaveText(/ROUND 1 · THROWS IN/);
   await expect(canvas).toHaveAttribute('data-snowball-local', 'player-4');
   await expect(page.locator('#opening-you')).toBeHidden();
@@ -258,7 +257,7 @@ async function startWinterCourt(page: Page, mode: 'snowball' | 'snowball-teams')
   if (mode === 'snowball-teams') await page.getByRole('button', { name: 'Teams', exact: true }).click();
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
   await active(page);
-  await expect(page.locator('canvas')).toHaveAttribute('data-rendered-players', '8');
+  await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-rendered-players', '8');
 }
 
 const ready = /MOUSE AIMS · CLICK TO THROW$/;
@@ -270,7 +269,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
   test(`${mode} uses the standard controller to throw, pack, duck and dive`, async ({ page }) => {
     await page.addInitScript(() => {
       const pad = {
-        connected: true, mapping: 'standard', index: 0,
+        id: 'Snowball test controller', connected: true, mapping: 'standard', index: 0,
         axes: [0, 0, 0, 0],
         buttons: Array.from({ length: 8 }, () => ({ pressed: false, value: 0 })),
       };
@@ -354,7 +353,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       expect(atlasRequests.every(url => url.searchParams.get('v') === revision)).toBe(true);
       const prompt = snowballPrompt(page);
       const slide = page.locator('#slide-status');
-      const bounds = (await page.locator('canvas').boundingBox())!;
+      const bounds = (await page.locator('canvas:not([data-diorama])').boundingBox())!;
       const x = bounds.x + bounds.width * .24, y = bounds.y + bounds.height * .55;
       await page.mouse.move(x, y);
       await expect(prompt).toHaveText(ready);
@@ -367,7 +366,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
         await page.mouse.down({ button: 'left' });
         await expect(prompt).toHaveText(/RELEASE TO THROW$/);
       }
-      await page.locator('canvas').evaluate(canvas => {
+      await page.locator('canvas:not([data-diorama])').evaluate(canvas => {
         const frames = new Set<string>();
         const observer = new MutationObserver(() => {
           const frame = canvas.getAttribute('data-controlled-frame');
@@ -389,7 +388,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
         const { x, y, width, height } = atlas.frames[atlas.clips[id][0]];
         return `${x}:${y}:${width}:${height}`;
       });
-      await expect.poll(() => page.locator('canvas').evaluate((canvas, frames) =>
+      await expect.poll(() => page.locator('canvas:not([data-diorama])').evaluate((canvas, frames) =>
         frames.some(frame => (canvas as HTMLCanvasElement & { observedDiveFrames: Set<string> }).observedDiveFrames.has(frame)),
       expectedFrames)).toBe(true);
       await expect(prompt).toHaveText(armed ? ready : empty);
@@ -417,7 +416,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
 
   test(`${mode} desktop movement cancels a held pack and a click starts a new one`, async ({ page }, info) => {
     await startWinterCourt(page, mode);
-    const canvas = page.locator('canvas');
+    const canvas = page.locator('canvas:not([data-diorama])');
     const game = page.locator('#game');
     const prompt = snowballPrompt(page);
     await expect(prompt).toContainText('FACE YOUR TARGET · TAP J TO THROW');
@@ -539,7 +538,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await startWinterCourt(page, mode);
       const prompt = snowballPrompt(page);
       const game = page.locator('#game');
-      const bounds = (await page.locator('canvas').boundingBox())!;
+      const bounds = (await page.locator('canvas:not([data-diorama])').boundingBox())!;
       const action = { id: 2, x: bounds.x + bounds.width * (mirrored ? .27 : .73), y: bounds.y + bounds.height * .54 };
       const actionTap = () => page.touchscreen.tap(action.x, action.y);
       await expect(game).toHaveAttribute('data-left-handed', String(mirrored));
@@ -641,7 +640,7 @@ test.describe('Snowball 4v4 portrait touch', () => {
       await page.getByRole('button', { name: 'Begin', exact: true }).click();
       await page.locator('#portrait-continue').click();
       await active(page);
-      await expect(page.locator('canvas')).toHaveAttribute('data-camera-mode', 'follow');
+      await expect(page.locator('canvas:not([data-diorama])')).toHaveAttribute('data-camera-mode', 'follow');
       const roster = page.locator('.mode-roster');
       await expect(roster.locator('span')).toHaveCount(8);
       const area = (await roster.boundingBox())!;

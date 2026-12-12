@@ -1,0 +1,32 @@
+import type { Observation, CryptballEvent, SportId } from "../contract";
+import type { SnowballSkin } from "../../protocol";
+
+export interface CourtActor {
+  id: string;
+  x: number; y: number; lift: number; // projected feet in art pixels before viewport
+  heading: number; // game heading, 0..255
+  clip: string; phase: number;
+  color: number; skin?: SnowballSkin;
+  alpha: number; flash: boolean;
+  groundRing?: "normal" | "immune";
+}
+export interface CourtBall {
+  id: string;
+  x: number; y: number; lift: number; // projected ground and positive visual height
+  radius: number; holderId: string | null;
+  alpha: number;
+}
+export interface CourtFrame {
+  state: Observation;
+  tick: number;
+  reduced: boolean;
+  events: readonly CryptballEvent[];
+  actors: readonly CourtActor[];
+  balls: readonly CourtBall[];
+}
+export interface CourtView { x: number; y: number; width: number; height: number }
+export interface CourtSurface {
+  draw(frame: CourtFrame, view: CourtView, width: number, height: number): void;
+  dispose(): void;
+}
+export type CreateCourt = (canvas: HTMLCanvasElement, sport: SportId, signal?: AbortSignal) => Promise<CourtSurface>;

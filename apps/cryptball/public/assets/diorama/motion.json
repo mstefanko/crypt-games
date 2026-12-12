@@ -1,0 +1,48 @@
+{
+  "texture": "motion.png",
+  "width": 144,
+  "height": 96,
+  "cell": 24,
+  "clips": {
+    "charge": {
+      "row": 0,
+      "frames": 6,
+      "frameTicks": 3,
+      "pivot": [
+        12,
+        12
+      ],
+      "size": 23
+    },
+    "release": {
+      "row": 1,
+      "frames": 6,
+      "frameTicks": 1,
+      "pivot": [
+        12,
+        12
+      ],
+      "size": 29
+    },
+    "breath": {
+      "row": 2,
+      "frames": 6,
+      "frameTicks": 4,
+      "pivot": [
+        5,
+        15
+      ],
+      "size": 17
+    },
+    "fire": {
+      "row": 3,
+      "frames": 6,
+      "frameTicks": 3,
+      "pivot": [
+        12,
+        17
+      ],
+      "size": 23
+    }
+  }
+}

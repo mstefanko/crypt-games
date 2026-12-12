@@ -34,9 +34,10 @@ import {
   snowballFlightTicks, validSnowballRelease,
 } from "../snowball/spec";
 import { coverContact, movePastCover, routeSnowball, snowballCanStand, snowballShelterContact } from "../snowball/geometry";
+import { snowballBodyPosture, snowballBodyTime } from "../snowball/body-height";
 import {
   snowballAttack, snowballBoundaryTime, snowballChargeFromSpeed, snowballContactHeight,
-  snowballHeightAt, snowballLaunch, snowballPointAt, snowballSpeed, snowballStepCover, snowballThreat, teamSnowballFlight,
+  snowballHeightAt, snowballLaunch, snowballMuzzleShare, snowballPointAt, snowballSpeed, snowballStepCover, snowballThreat, teamSnowballFlight,
 } from "../snowball/flight";
 import {
   advanceSnowballDive, canSnowballDive, moveSnowballTraversal, snowballComboHeight, snowballComboOpen,
@@ -745,7 +746,7 @@ function input(s: State, p: Player, c: CommandFrame) {
           p.chargeOrigin = c.origin;
         }
         if (p.charging) {
-          if (snow ? !pressed : c.strikeHeld)
+          if (snow ? !pressed && (!a.ducking || (c.strikeReleased && !wasDucking)) : c.strikeHeld)
             p.chargeTicks = Math.min(combo ? SNOWBALL_COMBO_CAP : snow ? SNOWBALL_CHARGE_TICKS : DODGE.chargeTicks, p.chargeTicks + 1);
           if (c.strikeReleased || (!snow && !c.strikeHeld)) {
             a.pendingThrow = {
@@ -980,6 +981,7 @@ function ballStep(s: State, paths: Path[], sub: number) {
   const flight = snow ? snowballFlightTicks(b.z, snowballChargeFromSpeed(b.vx, b.vy, 1)) : 0;
   const before = snow ? snowballHeightAt(b.z, flight, age - 1 + sub / 4) : b.z;
   const after = snow ? snowballHeightAt(b.z, flight, age - 1 + (sub + 1) / 4) : b.z;
+  const muzzleFraction = firstStep ? snowballMuzzleShare(start, muzzle, end) : 0;
   b.x = start.x;
   b.y = start.y;
   const
@@ -1075,18 +1077,21 @@ function ballStep(s: State, paths: Path[], sub: number) {
             contacts.push({ t, priority: 1, p, kind: "catch" });
         }
       }
-      const t = circleSweepCircle(
-        { ...start, radius: snow ? SNOW_SHOT_RADIUS : DODGE.ballRadius },
-        relative,
-        { x: path.x, y: path.y, radius: DODGE.bodyRadius },
-      );
-      if (t === null || (!snow && heightAt(t) > 22 * F)) continue;
-      const point = { x: start.x + Math.round(dx * t / 65536), y: start.y + Math.round(dy * t / 65536) };
+      const shot = { ...start, radius: snow ? SNOW_SHOT_RADIUS : DODGE.ballRadius };
+      const body = { x: path.x, y: path.y, radius: DODGE.bodyRadius };
+      const entry = circleSweepCircle(shot, relative, body);
+      if (entry === null || (!snow && heightAt(entry) > 22 * F)) continue;
+      const point = { x: start.x + Math.round(dx * entry / 65536), y: start.y + Math.round(dy * entry / 65536) };
       const shelter = snow && a.ducking && b.z > SNOWBALL_DUCK_HEIGHT
         ? snowballShelterContact(point, { x: b.vx, y: b.vy }, length(point.x - db.lastX, point.y - db.lastY))
         : null;
-      if (shelter) contacts.push({ t, priority: 1, coverId: shelter.id, shelterPoint: shelter.point, kind: "cover" });
-      else contacts.push({ t, priority: 2, p, kind: "body" });
+      if (shelter) {
+        contacts.push({ t: entry, priority: 1, coverId: shelter.id, shelterPoint: shelter.point, kind: "cover" });
+      } else {
+        const t = snow ? snowballBodyTime(entry, shot, relative, body, b.z, before, after, muzzleFraction,
+          snowballBodyPosture(p, 0, a.ducking), sub, 4) : entry;
+        if (t !== null) contacts.push({ t, priority: 2, p, kind: "body" });
+      }
     }
   if (snow) {
     const cover = snowballStepCover(start, muzzle, end, before, after, firstStep);
@@ -1247,7 +1252,7 @@ function snowTeamThreat(s: State, p: Player) {
     if (ball.mode.state !== "hostile-flight" || ball.mode.attackingTeam === p.team) continue;
     const { releaseTick, lastX, lastY } = ball.mode;
     const flight = teamSnowballFlight(ball.physical, s.tick - 1 - releaseTick, { x: lastX, y: lastY });
-    const threat = snowballThreat(flight, p, 16, 18 * F);
+    const threat = snowballThreat(flight, p, 16, 18 * F, s.dodge!.athletes[p.id].ducking);
     if (!threat || p.immunityTicks > threat.ticks) continue;
     if (!best || threat.ticks < best.ticks) best = { ball, ...threat };
   }
@@ -1272,9 +1277,11 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
     const heading = (q: Player) =>
       (aimHeading(q.x - p.x, q.y - p.y) + (p.team === 0 ? attack.aimError : -attack.aimError) + 256) % 256;
     // The attack branch stands to release. Shelter commands hold the charge.
+    const allies = held ? teams[p.team].filter(q => q !== p)
+      .map(q => ({ ...q, ducking: d.athletes[q.id].ducking })) : [];
     const inRange = (q: Player) => length(q.x - p.x, q.y - p.y) < 178 * F &&
       snowballAttack(p, q, heading(q), Math.max(charge, p.chargeTicks), SNOWBALL_STANDING_HEIGHT,
-        !!d.athletes[q.id].ducking, true, teams[p.team]);
+        !!d.athletes[q.id].ducking, true, allies);
     // Cycle through the opposing roster from this seat to spread initial pressure.
     const roster = targets.slice(preferred).concat(targets.slice(0, preferred));
     const open = held ? roster.find(q => !q.immunityTicks && inRange(q)) ?? roster.find(inRange) : undefined;

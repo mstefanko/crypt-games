@@ -8,6 +8,7 @@ import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { teamPackProgress } from "./new-mode-presentation";
 import { snowballChargeFromSpeed } from "../sim/modes/snowball/flight";
 import { snowballMoveDuration, snowballMoveRecovery, snowballTraversalTicks } from "../sim/modes/snowball/movement";
+import { snowballSoleLift } from "../sim/modes/snowball/body-height";
 import {
   SNOW_BODY_RADIUS, SNOW_COVER,
   SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_DIVE_RECOVERY_TICKS,
@@ -352,7 +353,7 @@ function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | 
     return winterPose("hit-recoil", age / SNOWBALL_RECOVERY_TICKS, s.tick - age);
   }
   if (snowballDodgePhase(p)) {
-    return snowballMovePose(p, reducedMotion, !!d?.pendingThrow || a?.phase === "throw",
+    return snowballMovePose(p, !!d?.pendingThrow || a?.phase === "throw",
       movingSnowballRelease(p, s, ownContact));
   }
   const packUntil = d?.packUntil ?? 0;
@@ -435,7 +436,7 @@ function snowballDivePose(p: Player) {
   return { clip, phase: 0, instance: `snowball:dive:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`, lift };
 }
 
-function snowballMovePose(p: Player, reducedMotion: boolean, committed: boolean, release?: CryptballEvent) {
+function snowballMovePose(p: Player, committed: boolean, release?: CryptballEvent) {
   const duration = snowballMoveDuration(p);
   const spent = p.slideTicks ? duration - p.slideTicks : duration;
   const recovery = snowballMoveRecovery(p) - p.slideRecovery;
@@ -455,8 +456,7 @@ function snowballMovePose(p: Player, reducedMotion: boolean, committed: boolean,
     if (release) return { ...winterPose("jump-release", 0, release.tick), lift: 0 };
     return { ...winterPose("duck", .6 * p.slideRecovery / snowballMoveRecovery(p), start), lift: 0 };
   }
-  const t = spent / duration;
-  const lift = (reducedMotion ? 7 : 13) * 4 * t * (1 - t);
+  const lift = snowballSoleLift(p) / FIXED;
   const clip = release ? "jump-release" : spent < 3 && !committed ? "gather" : "jump-coil";
   return { ...winterPose(clip, clip === "gather" ? .28 : 0, release?.tick ?? start), lift };
 }

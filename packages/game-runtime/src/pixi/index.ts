@@ -34,7 +34,7 @@ export class PixiStage {
   width = 1280;
   height = 720;
   private disposed = false;
-  constructor(readonly canvas: HTMLCanvasElement) {}
+  constructor(readonly canvas: HTMLCanvasElement, private readonly options: { transparent?: boolean } = {}) {}
   async init() {
     await this.app.init({
       canvas: this.canvas,
@@ -44,6 +44,7 @@ export class PixiStage {
       resolution: Math.min(2, devicePixelRatio || 1),
       autoDensity: true,
       background: "#14252d",
+      backgroundAlpha: this.options.transparent ? 0 : 1,
     });
     if (this.disposed) {
       this.app.destroy(false, { children: true });
@@ -80,9 +81,10 @@ export class PixiStage {
       y: ((clientY - r.top) * this.height) / r.height,
     };
   }
-  render(dt: number) {
+  render(dt: number, beforeDraw?: () => void) {
     this.camera.advance(dt);
     this.camera.apply(this.world);
+    beforeDraw?.();
     this.app.render();
   }
   dispose() {

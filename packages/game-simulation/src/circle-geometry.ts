@@ -164,6 +164,18 @@ export function circleSweepCircle(c: GeometryCircle, d: GeometryVector, target: 
   validateCircleMotion(c, d);
   return sweepCircle(c, d, target);
 }
+/** Exact closed overlap at a quantized sweep time. Use after a sweep has
+ * established entry when a second collision axis delays contact. */
+export function circleSweepOverlapsAt(c: GeometryCircle, d: GeometryVector, target: GeometryCircle, time: number): boolean {
+  validateGeometryCircle(c); validateGeometryCircle(target);
+  validateCircleMotion(c, d);
+  circleInteger(time, 0, CIRCLE_LIMITS.timeScale);
+  const scale = BigInt(CIRCLE_LIMITS.timeScale), t = BigInt(time);
+  const x = BigInt(c.x - target.x) * scale + BigInt(d.x) * t;
+  const y = BigInt(c.y - target.y) * scale + BigInt(d.y) * t;
+  const radius = BigInt(c.radius + target.radius) * scale;
+  return x * x + y * y <= radius * radius;
+}
 function validateCircleMotion(c: GeometryCircle, d: GeometryVector): void {
   motion(c, d);
   validateGeometryCircle({ x: c.x + d.x, y: c.y + d.y, radius: c.radius });

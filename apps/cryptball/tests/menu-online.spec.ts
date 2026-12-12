@@ -444,16 +444,16 @@ test("Snowball friends keep their appearance and get independent player and spec
     await host.getByRole("button", { name: "Start match", exact: true }).click();
     for (const page of [host, guest, viewer]) {
       await expect(page.locator("#game")).toHaveAttribute("data-sport", "snowball");
-      await expect(page.locator("canvas")).toHaveAttribute("data-rendered-players", "2", { timeout: 20000 });
+      await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "2", { timeout: 20000 });
     }
-    await expect(host.locator("canvas")).toHaveAttribute("data-camera-mode", "overview");
-    await expect(guest.locator("canvas")).toHaveAttribute("data-camera-mode", "follow");
-    await expect(viewer.locator("canvas")).toHaveAttribute("data-camera-mode", "overview");
+    await expect(host.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
+    await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "follow");
+    await expect(viewer.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
     await expect(viewer.locator("#touch-cues")).toBeHidden();
     await guest.getByRole("button", { name: "Pause game" }).click();
-    await expect(guest.locator("canvas")).toHaveAttribute("data-camera-mode", "overview");
+    await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
     await guest.getByRole("button", { name: "Return to play", exact: true }).click();
-    await expect(guest.locator("canvas")).toHaveAttribute("data-camera-mode", "follow");
+    await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "follow");
   } finally {
     await Promise.all([host, guest, viewer].map(page => page.close()));
   }
@@ -522,7 +522,7 @@ test("a friends link starts Snowball Teams 2v2 and queues a late friend despite 
     await start.click();
 
     for (const player of [host, ...guests]) {
-      await expect(player.locator("canvas")).toHaveAttribute("data-rendered-players", "4", { timeout: 20000 });
+      await expect(player.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "4", { timeout: 20000 });
       await expect(player.locator("#game")).toHaveAttribute("data-dodge-lives", "3,3,3,3");
     }
 
@@ -536,7 +536,7 @@ test("a friends link starts Snowball Teams 2v2 and queues a late friend despite 
     await expect(viewer.locator("#game")).toHaveAttribute("data-sport", "snowball-teams");
     await expect(viewer.locator("#game")).toHaveAttribute("data-spectator", "true");
     await expect(viewer.locator("#game")).toHaveAttribute("data-controlled-id", "");
-    await expect(viewer.locator("canvas")).toHaveAttribute("data-rendered-players", "4", { timeout: 20_000 });
+    await expect(viewer.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "4", { timeout: 20_000 });
     await expect(viewer.locator("#friends-panel summary")).toContainText("#1 in line");
     await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
     await expect(viewer.locator("#clock")).not.toHaveText("1:30");
@@ -639,8 +639,8 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
     await expect(game).toHaveAttribute("data-spectator", "true");
     await expect(game).toHaveAttribute("data-controlled-id", "");
     await expect(viewer.locator("#touch-cues")).toBeHidden();
-    await expect(viewer.locator("canvas")).toHaveAttribute("data-rendered-players", "8");
-    await expect(viewer.locator("canvas")).toHaveAttribute("data-snowball-local", "");
+    await expect(viewer.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "8");
+    await expect(viewer.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", "");
     await expect(viewer.locator("#opening-controls")).toBeHidden();
     await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
     await expect(summary).toContainText("4 watching");

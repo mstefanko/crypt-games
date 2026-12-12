@@ -4,10 +4,11 @@ import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, headingVector, length, normalized, RULES } from "../../rules";
 import { snowballBot, type SnowballCommand } from "./ai";
 import { abandonSnowballCharge, isSnowballFakeCommand } from "./actions";
+import { snowballBodyPosture, snowballBodyTime } from "./body-height";
 import { rankSnowball } from "./results";
 import { coverContact, movePastCover, snowballShelterContact, type Point } from "./geometry";
 import {
-  snowballBoundaryTime, snowballContactHeight, snowballHeightAt, snowballLaunch,
+  snowballBoundaryTime, snowballContactHeight, snowballHeightAt, snowballLaunch, snowballMuzzleShare,
   snowballPointAt as pointAt, snowballStepCover,
 } from "./flight";
 import {
@@ -172,6 +173,7 @@ function resolveShots(s: State, start: Map<string, Point>) {
     const endPoint = { x: shot.x + shot.vx, y: shot.y + shot.vy };
     const motion = { x: endPoint.x - from.x, y: endPoint.y - from.y };
     const firstStep = shot.launchX !== undefined;
+    const muzzleFraction = firstStep ? snowballMuzzleShare(from, muzzle, endPoint) : 0;
     const age = s.tick - shot.spawnTick;
     const duration = shot.expiresTick - shot.spawnTick;
     const before = snowballHeightAt(shot.z, duration, age - 1);
@@ -184,33 +186,33 @@ function resolveShots(s: State, start: Map<string, Point>) {
     let coverId = cover?.time === stop ? cover.id : undefined;
     let shelterPoint: Point | undefined;
     let target: Player | undefined;
+    const circle = shotCircle(from);
     for (const p of s.players) {
       const a = snow.athletes[p.id];
       if (!a.health || p.id === shot.ownerId)
         continue;
       const old = start.get(p.id)!;
       const relative = { x: motion.x - (p.x - old.x), y: motion.y - (p.y - old.y) };
-      const time = circleSweepCircle(shotCircle(from), relative, { ...old, radius: SNOW_BODY_RADIUS });
-      if (time !== null && (time < stop || (time === stop && target && rank(p.id) < rank(target.id)))) {
-        stop = time;
-        target = p;
-        coverId = undefined;
-        shelterPoint = undefined;
-        // A crouched body intercepts in open snow. Aligned low cover grants
-        // shelter even when the standing arc clears the prop itself.
-        if (a.ducking && shot.z > SNOWBALL_DUCK_HEIGHT) {
-          const contact = pointAt(from, motion, time);
-          const speed = length(shot.vx, shot.vy);
-          const traveled = speed * Math.max(0, s.tick - shot.spawnTick - 1) +
-            length(contact.x - from.x, contact.y - from.y);
-          const shelter = snowballShelterContact(contact, { x: shot.vx, y: shot.vy }, traveled);
-          if (shelter) {
-            target = undefined;
-            coverId = shelter.id;
-            shelterPoint = shelter.point;
-          }
-        }
+      const body = { ...old, radius: SNOW_BODY_RADIUS };
+      const entry = circleSweepCircle(circle, relative, body);
+      if (entry === null || entry > stop || (entry === stop && !target)) continue;
+      const posture = snowballBodyPosture(p, 0, a.ducking);
+      // Shelter takes the horizontal entry, even if the shot clears the body.
+      let shelter;
+      if (posture.crouched && shot.z > SNOWBALL_DUCK_HEIGHT) {
+        const point = pointAt(from, motion, entry);
+        shelter = snowballShelterContact(point, { x: shot.vx, y: shot.vy },
+          length(shot.vx, shot.vy) * Math.max(0, age - 1) + length(point.x - from.x, point.y - from.y));
       }
+      const time = shelter ? entry : snowballBodyTime(
+        entry, circle, relative, body, shot.z, before, after, muzzleFraction, posture, 0, 1,
+      );
+      if (time === null || time > stop ||
+          (time === stop && (!target || (!shelter && rank(p.id) >= rank(target.id))))) continue;
+      stop = time;
+      target = shelter ? undefined : p;
+      coverId = shelter?.id;
+      shelterPoint = shelter?.point;
     }
     const end = pointAt(from, motion, Math.min(stop, 65536));
     shot.x = end.x;
@@ -327,8 +329,12 @@ function updateAction(
     p.chargeTicks = 0;
     return;
   }
+  const charging = p.charging;
   p.charging = true;
-  p.chargeTicks = Math.min(combo ? SNOWBALL_COMBO_CAP : SNOWBALL_CHARGE_TICKS, s.tick - a.actionStart);
+  // Preserve the release edge's charge sample for a standing charge that
+  // switches to a low throw. Holding Duck pauses charge accumulation.
+  p.chargeTicks = Math.min(combo ? SNOWBALL_COMBO_CAP : SNOWBALL_CHARGE_TICKS,
+    p.chargeTicks + Number(charging && (!a.ducking || (!!c.strikeReleased && !wasDucking))));
   if (c.strikeReleased) {
     a.charge = p.chargeTicks;
     a.heading = p.heading;

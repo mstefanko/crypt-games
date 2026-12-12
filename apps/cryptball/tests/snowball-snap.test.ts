@@ -15,7 +15,9 @@ function launch(sportId: Sport, charge: number, duckHeld = false, fake = false) 
   while (session.getPhase() === "ready") session.stepParticipants();
   session.drainEvents();
   const id = ids[0];
-  const step = (command: CommandFrame) => session.stepParticipants({ [id]: { ...command, aim: 16, duckHeld } });
+  const step = (command: CommandFrame) => session.stepParticipants({
+    [id]: { ...command, aim: 16, duckHeld: duckHeld && command.strikeReleased },
+  });
   if (charge === 0) step({ strikePressed: true, strikeReleased: true });
   else {
     step({ strikeHeld: true, strikePressed: true });

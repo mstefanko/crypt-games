@@ -1,0 +1,153 @@
+import {
+  ClampToEdgeWrapping, Color, DynamicDrawUsage, Group, InstancedBufferAttribute, Matrix4,
+  MeshBasicMaterial, NearestFilter, PlaneGeometry, SRGBColorSpace, Texture, Vector3,
+} from "three";
+import { artPoint } from "@onepage/game-runtime-three";
+import { PartInstances } from "./athlete-batch";
+
+type Cue = "breath" | "charge" | "release" | "fire";
+type AtlasClip = { row: number; frames: number; frameTicks: number; pivot: [number, number]; size: number };
+export type AthleteAtlas = {
+  texture: string; width: number; height: number; cell: number; clips: Record<Cue, AtlasClip>;
+};
+const cueKinds: readonly Cue[] = ["breath", "charge", "release", "fire"];
+
+export function parseAthleteAtlas(value: unknown): AthleteAtlas {
+  const atlas = value as AthleteAtlas | null;
+  if (!atlas || atlas.texture !== "motion.png" || atlas.cell !== 24 || atlas.width !== 144 || atlas.height !== 96) {
+    throw new Error("Invalid diorama motion texture metadata");
+  }
+  for (const name of cueKinds) {
+    const clip = atlas.clips?.[name];
+    if (!clip || !Number.isInteger(clip.row) || clip.row < 0 || clip.row >= atlas.height / atlas.cell ||
+      clip.frames !== atlas.width / atlas.cell || !Number.isInteger(clip.frameTicks) || clip.frameTicks < 1 ||
+      !Array.isArray(clip.pivot) || clip.pivot.length !== 2 ||
+      clip.pivot.some(n => !Number.isFinite(n) || n < 0 || n > atlas.cell) ||
+      !Number.isFinite(clip.size) || clip.size < 1 || clip.size > 32) {
+      throw new Error(`Invalid diorama motion clip ${name}`);
+    }
+  }
+  return atlas;
+}
+
+export async function loadAthleteAtlas(signal?: AbortSignal) {
+  const base = `${import.meta.env.BASE_URL}assets/diorama/`;
+  const response = await fetch(`${base}motion.json`, { signal });
+  if (!response.ok) throw new Error("Unable to load the diorama motion atlas");
+  const atlas = parseAthleteAtlas(await response.json());
+  signal?.throwIfAborted();
+  const image = new Image();
+  const cancel = () => image.removeAttribute("src");
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    image.src = base + atlas.texture;
+    await image.decode();
+    signal?.throwIfAborted();
+    if (image.naturalWidth !== atlas.width || image.naturalHeight !== atlas.height) {
+      throw new Error("Diorama motion texture dimensions differ from its atlas");
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+  const texture = new Texture(image);
+  texture.colorSpace = SRGBColorSpace;
+  texture.minFilter = texture.magFilter = NearestFilter;
+  texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return { atlas, texture };
+}
+
+export function motionFrame(clip: AtlasClip, age: number, loop: boolean, reduced: boolean) {
+  if (!Number.isFinite(age) || age < 0 || !loop && age >= clip.frameTicks * clip.frames) return -1;
+  return reduced ? 0 : Math.floor(age / clip.frameTicks) % clip.frames;
+}
+
+function makeShadowBatch(root: Group) {
+  const material = new MeshBasicMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = "attribute float partAlpha; varying float coverage; varying vec2 point;\n" + shader.vertexShader
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\ncoverage = partAlpha; point = uv * 2.0 - 1.0;");
+    shader.fragmentShader = "varying float coverage; varying vec2 point;\n" + shader.fragmentShader
+      .replace("#include <alphatest_fragment>", `float distanceToCentre = dot(point, point);
+        diffuseColor.a *= coverage * (1.0 - smoothstep(0.13, 1.0, distanceToCentre));
+        if (diffuseColor.a < 0.008) discard;
+        #include <alphatest_fragment>`);
+  };
+  const batch = new PartInstances(root, new PlaneGeometry(), material, 64);
+  batch.mesh.renderOrder = 1;
+  return batch;
+}
+
+export class AthleteEffects {
+  private readonly shade: PartInstances;
+  private readonly sprites: PartInstances;
+  private readonly frames: InstancedBufferAttribute;
+  private readonly matrix = new Matrix4();
+  private readonly local = new Matrix4();
+  private readonly point = new Vector3();
+  private readonly color = new Color();
+  private readonly viewPitch = -52 * Math.PI / 180;
+  private readonly shadePitch = -Math.PI / 2;
+
+  constructor(root: Group, private readonly atlas: AthleteAtlas, texture: Texture) {
+    this.shade = makeShadowBatch(root);
+    const geometry = new PlaneGeometry();
+    this.frames = new InstancedBufferAttribute(new Float32Array(96 * 2), 2).setUsage(DynamicDrawUsage);
+    geometry.setAttribute("tile", this.frames);
+    const material = new MeshBasicMaterial({ map: texture, depthWrite: false, transparent: true, toneMapped: false });
+    material.onBeforeCompile = shader => {
+      shader.uniforms.tileSize = { value: { x: atlas.cell / atlas.width, y: atlas.cell / atlas.height } };
+      shader.vertexShader = "uniform vec2 tileSize; attribute vec2 tile; attribute float partAlpha; varying float coverage;\n" +
+        shader.vertexShader.replace("#include <uv_vertex>", `#include <uv_vertex>
+          coverage = partAlpha;
+          #ifdef USE_MAP
+          vMapUv = (tile + vMapUv) * tileSize;
+          #endif`);
+      shader.fragmentShader = "varying float coverage;\n" + shader.fragmentShader.replace(
+        "#include <alphatest_fragment>", "diffuseColor.a *= coverage;\n#include <alphatest_fragment>",
+      );
+    };
+    this.sprites = new PartInstances(root, geometry, material, 96);
+    this.sprites.mesh.renderOrder = 2;
+  }
+
+  begin() {
+    this.shade.reset();
+    this.sprites.reset();
+  }
+  finish() {
+    this.shade.finish();
+    this.sprites.finish();
+    if (this.sprites.mesh.count) {
+      this.frames.clearUpdateRanges();
+      this.frames.addUpdateRange(0, this.sprites.mesh.count * this.frames.itemSize);
+      this.frames.needsUpdate = true;
+    }
+  }
+  shadow(x: number, y: number, width: number, depth: number, lift: number, alpha: number, winter: boolean) {
+    this.matrix.makeRotationX(this.shadePitch);
+    this.local.makeScale(width, depth, 1);
+    this.matrix.multiply(this.local).setPosition(artPoint(x, y, .23, this.point));
+    this.color.setHex(winter ? 0x344974 : 0x0c1021);
+    this.shade.push(this.matrix, this.color, alpha * Math.max(.18, 1 - lift / 72));
+  }
+  cue(kind: Cue, point: Vector3, age: number, alpha: number, loop: boolean, reduced: boolean, width = 1, rotation = 0) {
+    const clip = this.atlas.clips[kind];
+    const frame = motionFrame(clip, age, loop, reduced);
+    if (frame < 0 || alpha <= 0) return;
+    this.matrix.makeRotationX(this.viewPitch);
+    this.local.makeRotationZ(rotation);
+    this.matrix.multiply(this.local).setPosition(point);
+    const size = clip.size;
+    this.local.makeScale(size * width, size, 1).setPosition(
+      (.5 - clip.pivot[0] / this.atlas.cell) * size * width,
+      (clip.pivot[1] / this.atlas.cell - .5) * size, 0,
+    );
+    this.matrix.multiply(this.local);
+    const index = this.sprites.push(this.matrix, this.color.setHex(0xffffff), alpha);
+    if (index >= 0) this.frames.setXY(index, frame, this.atlas.height / this.atlas.cell - 1 - clip.row);
+  }
+}

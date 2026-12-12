@@ -56,7 +56,7 @@ test("hockey poke presses rearm only after release and E commits a separate chec
     expect(await starts("slide")).toBe(before+1);
     await page.keyboard.up(key);
   }
-  const canvas = (await page.locator("canvas").boundingBox())!;
+  const canvas = (await page.locator("canvas:not([data-diorama])").boundingBox())!;
   await page.mouse.move(canvas.x + canvas.width * .7,canvas.y + canvas.height * .5);
   await hockeyReady(page);
   const mouseBefore=await starts("slide");
@@ -88,7 +88,7 @@ test.describe("hockey mobile check input", () => {
     await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
     await practice(page,true);
     await hockeyReady(page);
-    const canvas = (await page.locator("canvas").boundingBox())!;
+    const canvas = (await page.locator("canvas:not([data-diorama])").boundingBox())!;
     const a={id:1,x:canvas.x+canvas.width*.2,y:canvas.y+canvas.height*.4};
     const send = async (type:"touchStart"|"touchMove"|"touchEnd"|"touchCancel",touchPoints:{id:number;x:number;y:number}[]) => cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
     await send("touchStart",[a]);a.x+=40;await send("touchMove",[a]);
@@ -114,7 +114,7 @@ test.describe("default mobile input", () => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
     await practice(page);
-    const bounds=(await page.locator("canvas").boundingBox())!;
+    const bounds=(await page.locator("canvas:not([data-diorama])").boundingBox())!;
     const a={id:1,x:bounds.x+bounds.width*.2,y:bounds.y+bounds.height*.6};
     const b={id:2,x:bounds.x+bounds.width*.75,y:bounds.y+bounds.height*.5};
     const send = (type:"touchStart"|"touchMove"|"touchEnd"|"touchCancel",touchPoints:{id:number;x:number;y:number}[]) => cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
@@ -154,7 +154,7 @@ test("mouse presses aim immediately, middle explicitly passes and score opens pa
   test.skip(browserName !== "chromium");
   await page.setViewportSize({ width: 960, height: 640 });
   await practice(page);
-  const cdp = await page.context().newCDPSession(page), canvas = (await page.locator("canvas").boundingBox())!;
+  const cdp = await page.context().newCDPSession(page), canvas = (await page.locator("canvas:not([data-diorama])").boundingBox())!;
   const x = canvas.x + canvas.width * .1, y = canvas.y + canvas.height * .55;
   // Direct press, without a preceding pointermove at the click position.
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
@@ -188,7 +188,7 @@ test("handedness and sound are available through Settings and handedness persist
 test("chorded middle/right buttons register while left is held and release independently", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 640 });
   await practice(page);
-  const box = (await page.locator("canvas").boundingBox())!;
+  const box = (await page.locator("canvas:not([data-diorama])").boundingBox())!;
   await page.mouse.move(box.x + box.width * .8, box.y + box.height * .35);
   await page.mouse.down({ button: "left" });
   await expect(page.locator("#game")).toHaveAttribute("data-charging", "true");
@@ -230,7 +230,7 @@ test("a mouse targets the same point in the Snowball yard in follow and overview
   const heading = aimHeading(dx, 0);
   for (const [width, height, mode] of [[390, 844, "follow"], [1280, 800, "overview"]] as const) {
     await page.setViewportSize({ width, height });
-    const canvas = page.locator("canvas");
+    const canvas = page.locator("canvas:not([data-diorama])");
     await expect(canvas).toHaveAttribute("data-camera-mode", mode);
     await resumeFrameDebt(page);
     const target = await canvas.evaluate((el, point) => {

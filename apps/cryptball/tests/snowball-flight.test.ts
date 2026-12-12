@@ -2,16 +2,18 @@ import { describe, expect, it } from "vitest";
 import type { CommandFrame, Observation } from "../sim/contract";
 import { createCryptballSession } from "../sim/session";
 import { SNOW_TEAM_BALL_LIMIT } from "../sim/modes/crypt-dodge/spec";
-import { snowballAttack, snowballChargeFromSpeed, snowballHeightAt, snowballLaunch, teamSnowballFlight } from "../sim/modes/snowball/flight";
+import { snowballAttack, snowballChargeFromSpeed, snowballHeightAt, snowballLaunch, snowballThreat, teamSnowballFlight } from "../sim/modes/snowball/flight";
+import { snowballBodyPosture, snowballBodyTime, snowballSoleLift } from "../sim/modes/snowball/body-height";
 import {
-  SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS, SNOWBALL_MAX_SHOTS, SNOWBALL_STANDING_HEIGHT,
-  SNOWBALL_THROW_TICKS, snowballFlightTicks,
+  SNOWBALL_APEX_HEIGHT, SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS, SNOWBALL_MAX_SHOTS, SNOWBALL_STANDING_HEIGHT,
+  SNOWBALL_THROW_TICKS, SNOWBALL_DIVE_TICKS, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, snowballFlightTicks,
 } from "../sim/modes/snowball/spec";
 import { FrameInterpolation } from "../src/online/frame-interpolation";
 import { CoveredViewBuffer } from "../src/online/covered-view-buffer";
 import { confirmedCombatPresentation } from "../src/online/confirmed-combat";
 import { snowballPoseId } from "../src/online/poses";
 import { incomingSnowballFlight } from "../src/snowball-warning";
+import { athleteAnimation } from "../src/animation";
 import { FIXED as F, length, RULES } from "../sim/rules";
 
 const modes = ["snowball", "snowball-teams"] as const;
@@ -102,7 +104,122 @@ it("traces AI aim through low cover early and rejects descending or unreachable 
   }
 });
 
+it.each([undefined, "slide"] as const)("lowers %s only on the established travel ticks", snowMove => {
+  const duration = snowMove ? 24 : SNOWBALL_DIVE_TICKS;
+  const lowered = (tick: number) => snowballBodyPosture({ snowMove, slideTicks: duration - tick + 1 }).lowered;
+  expect(lowered(3)).toBe(false);
+  expect(lowered(4)).toBe(true);
+  expect(lowered(duration - 3)).toBe(true);
+  expect(lowered(duration - 2)).toBe(false);
+  expect(lowered(duration + 1)).toBe(false);
+  expect(snowballBodyPosture({ slideTicks: 12, traverse: { id: "yard-shed", startY: 0 } }).lowered).toBe(false);
+});
+
+it("requires simultaneous horizontal and vertical overlap, including at the last time bucket", () => {
+  const shot = { x: 0, y: 0, radius: SNOW_SHOT_RADIUS };
+  const body = { x: 0, y: 0, radius: SNOW_BODY_RADIUS };
+  const crouch = snowballBodyPosture({ ducking: true });
+  const contact = (dx: number, before: number, after: number, muzzle = 0) =>
+    snowballBodyTime(0, shot, { x: dx, y: 0 }, body, SNOWBALL_APEX_HEIGHT, before, after, muzzle, crouch, 0, 1);
+  expect(contact(10 * F, 23 * F, 22 * F)).toBe(65536);
+  expect(contact(10 * F + 1, 23 * F, 22 * F)).toBeNull();
+  expect(contact(10 * F, 22 * F, 23 * F)).toBe(0);
+  expect(contact(10 * F, 22 * F + 1, 22 * F + 1)).toBeNull();
+  expect(contact(10 * F, 23 * F, 21 * F, .5)).toBe(49152);
+  const hop = { snowMove: "hop", slideTicks: 12 } as const;
+  expect(snowballSoleLift(hop)).toBe(16 * F);
+  expect(snowballBodyTime(0, shot, { x: 1, y: 0 }, body, SNOWBALL_DUCK_HEIGHT,
+    13 * F, 13 * F, 0, snowballBodyPosture(hop), 0, 1)).toBe(0);
+});
+
+it("forecasts a descending threat, standing counters, and a low miss under a hop", () => {
+  const shot = { x: -110 * F, y: 69 * F, vx: 3.5 * F, vy: 0, age: 36, duration: 60, z: SNOWBALL_APEX_HEIGHT };
+  const body = { x: -106 * F, y: shot.y, ducking: true };
+  const descending = snowballThreat(shot, body, 1);
+  expect(descending?.ticks).toBeGreaterThan(0);
+  expect(descending?.ticks).toBeLessThan(1);
+  expect(snowballThreat({ ...shot, z: SNOWBALL_STANDING_HEIGHT }, body, 1)?.ticks).toBe(0);
+  const low = { ...shot, age: 15, duration: 30, z: SNOWBALL_DUCK_HEIGHT };
+  const hop = { ...body, ducking: false, snowMove: "hop", slideTicks: 12 } as const;
+  expect(snowballThreat(low, hop, 4)).toBeNull();
+  expect(snowballThreat(low, body, 4)?.ticks).toBe(0);
+});
+
+it.each(["player-4", "player-5"])("gives low shelter priority over a simultaneous exposed body with %s sheltered", duckId => {
+  // Both bodies enter the horizontal sweep together. They are two radii
+  // apart, on opposite sides of the centre line through the firewood crib.
+  const session = fixture("snowball", {
+    "player-0": [115, -37], "player-4": [176, -45], "player-5": [176, -29],
+  });
+  const state = session.capture();
+  const snow = state.state.snowball!;
+  snow.tieOrder = [...snow.tieOrder.filter(id => id !== duckId), duckId];
+  session.restore(state);
+  const duck = { [duckId]: { duckHeld: true } };
+  session.stepParticipants({ ...duck, "player-0": { jump: true, aim: 0, strikePressed: true, strikeReleased: true } });
+  advance(session, SNOWBALL_THROW_TICKS + 18, duck);
+  expect(splats(session)).toEqual([expect.objectContaining({ coverId: "yard-crib" })]);
+  for (const id of ["player-4", "player-5"]) expect(lives(session.observe(), id)).toBe(3);
+});
+
 describe.each(modes)("%s flight", sportId => {
+  it("keeps peak hop lift at 16 in the regular and reduced-motion previews", () => {
+    const session = fixture(sportId);
+    session.stepParticipants({ "player-0": { jump: true } });
+    advance(session, 11);
+    const state = session.observe();
+    const player = state.players.find(p => p.id === "player-0")!;
+    expect(athleteAnimation(player, state).lift).toBe(16);
+    expect(athleteAnimation(player, state, undefined, true).lift).toBe(16);
+  });
+
+  it("resolves a crouched high-flight shelter contact before the open-height miss", () => {
+    const session = fixture(sportId, { "player-0": [115, -37], "player-4": [176, -37] });
+    const duck = { "player-4": { duckHeld: true } };
+    session.stepParticipants({ ...duck, "player-0": { jump: true, aim: 0, strikePressed: true, strikeReleased: true } });
+    advance(session, SNOWBALL_THROW_TICKS + 18, duck);
+    expect(splats(session)).toEqual([expect.objectContaining({ coverId: "yard-crib", z: SNOWBALL_DUCK_HEIGHT })]);
+    expect(lives(session.observe(), "player-4")).toBe(3);
+  });
+
+  it("lets a one-tick duck evade a high shot only for that tick of overlap", () => {
+    const session = fixture(sportId, { "player-0": [-187, 66], "player-4": [-125, 66] });
+    session.stepParticipants({ "player-0": { jump: true, aim: 0, strikePressed: true, strikeReleased: true } });
+    let before = session.capture();
+    for (let tick = 0; tick < 30 && lives(session.observe(), "player-4") === 3; tick++) {
+      before = session.capture();
+      session.stepParticipants({});
+    }
+    expect(lives(session.observe(), "player-4")).toBe(2);
+    session.restore(before);
+    session.stepParticipants({ "player-4": { duckHeld: true } });
+    expect(lives(session.observe(), "player-4")).toBe(3);
+    session.stepParticipants({});
+    expect(lives(session.observe(), "player-4")).toBe(2);
+  });
+
+  it("preserves a fully earned standing charge while ducking before release", () => {
+    const session = fixture(sportId, { "player-0": [-187, 66] });
+    session.stepParticipants({ "player-0": { strikePressed: true, strikeHeld: true, aim: 0 } });
+    advance(session, 30, { "player-0": { strikeHeld: true, aim: 0 } });
+    advance(session, 6, { "player-0": { strikeHeld: true, duckHeld: true, aim: 0 } });
+    session.stepParticipants({ "player-0": { strikeReleased: true, duckHeld: true, aim: 0 } });
+    advance(session, SNOWBALL_THROW_TICKS);
+    const [flight] = flights(session.observe());
+    expect(flight.z).toBe(SNOWBALL_DUCK_HEIGHT);
+    expect(Math.abs(flight.speed / F - 350)).toBeLessThan(.13);
+  });
+
+  it("pauses charge on every held duck tick and resumes on release of Duck", () => {
+    const session = fixture(sportId);
+    const id = "player-0";
+    const charge = () => session.observe().players.find(p => p.id === id)!.chargeTicks;
+    session.stepParticipants({ [id]: { strikePressed: true, strikeHeld: true } });
+    for (let i = 1; i <= 6; i++) {
+      session.stepParticipants({ [id]: { strikeHeld: true, duckHeld: i % 2 === 1 } });
+      expect(charge()).toBe(Math.floor(i / 2));
+    }
+  });
   it.each(chargeCases)("commits charge %i and restores the launch facts", (charge, speed, duration) => {
     const session = fixture(sportId, { "player-0": [-225, 65] });
     launch(session, { "player-0": 0 }, charge, false, charge === 30 ? 45 : charge);

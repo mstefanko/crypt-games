@@ -1,0 +1,25 @@
+.snow-character-preview {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: 4%;
+  height: var(--snow-portrait-height);
+  pointer-events: none;
+}
+.snow-character-preview span {
+  width: min(58%, var(--snow-portrait-height));
+  aspect-ratio: 1;
+  background-repeat: no-repeat;
+  align-self: center;
+  border-radius: 50%;
+  background-color: #17283ec9;
+  box-shadow: 0 0 0 2px #edce91, 0 0 0 4px #192133, 0 5px 8px #0f1827a6;
+  background-size: 400% 200%;
+}
+.snow-character-preview .snow-character-portrait {
+  width: 36%;
+  height: 76%;
+  object-fit: contain;
+  object-position: bottom;
+}

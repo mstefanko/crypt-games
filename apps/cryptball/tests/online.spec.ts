@@ -41,7 +41,7 @@ test("two humans start with bots; menu and reload preserve the running match", a
     const opening = pages[0].locator('#game[data-opening="true"]');
     await expect(opening.locator("#opening-countdown")).toBeVisible();
     await expect(opening.locator("#opening-you")).toBeVisible();
-    await expect(opening.locator("canvas")).toHaveAttribute("data-snowball-local", "");
+    await expect(opening.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", "");
     for (const page of pages)
       await enterOnlineCourt(page, "cryptball", "Cryptball");
     await enterOnlineCourt(pages[0], "cryptball", "Cryptball");
@@ -223,7 +223,7 @@ async function enterOnlineCourt(page: Page, sportId: string, label: string) {
       .click();
   }
   await expect(page.locator("#overlay")).toBeHidden();
-  await expect(page.locator("canvas")).toHaveAttribute(
+  await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute(
     "aria-label",
     `${label} court`,
   );
@@ -236,7 +236,7 @@ async function checkFake(actor: Page, peer: Page, trigger: () => Promise<void>) 
   await expect(game).toHaveAttribute("data-charging", "true");
   const id = (await game.getAttribute("data-controlled-id"))!;
   const observers = await Promise.all([actor, peer].map(page =>
-    page.locator("canvas").evaluateHandle((canvas, id) => {
+    page.locator("canvas:not([data-diorama])").evaluateHandle((canvas, id) => {
       const sample = { starts: 0, active: false, keptBall: true };
       const observer = new MutationObserver(() => {
         const active = canvas.dataset.snowballFakes?.split(",").includes(id) ?? false;
@@ -409,13 +409,13 @@ for (const [sportId, label] of [
           await expect(guide.locator("kbd")).toHaveText(index === 1 ? ["Drag left half", "Tap right half"] : ["WASD", "J / Click"]);
           const id = (await opening.getAttribute("data-controlled-id"))!;
           expect(id).toMatch(/^player-\d$/);
-          await expect(opening.locator("canvas")).toHaveAttribute("data-snowball-local", id);
+          await expect(opening.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", id);
           await expect(opening.locator("#opening-you")).toBeHidden();
           expect((await guide.boundingBox())!.height).toBeLessThan(34);
           await page.screenshot({ path: info.outputPath(`opening-court-${index}.png`) });
           await expect(opening).toHaveCount(0);
           await expect(page.locator("#opening-controls")).toBeHidden();
-          await expect(page.locator("canvas")).toHaveAttribute("data-snowball-local", id);
+          await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", id);
         }));
       }
       for (const page of [creator, returning])
@@ -458,7 +458,7 @@ for (const [sportId, label] of [
       await expect(
         creator.getByRole("heading", { name: pauseHeading }),
       ).toBeVisible();
-      if (winter) await expect(creator.locator("canvas")).toHaveAttribute("data-snowball-local", "");
+      if (winter) await expect(creator.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", "");
       await creator.getByRole("button", { name: "Return to play" }).click();
       const returningSeat = await returning.locator("#game").getAttribute("data-controlled-id");
       const oldSeat = fixtureLobby?.seats.find(seat => seat.playerId === returningSeat);
@@ -503,7 +503,7 @@ for (const [sportId, label] of [
         .getByRole("button", { name: "Return to play", exact: true })
         .click();
       await expect(returning.locator("#overlay")).toBeHidden();
-      if (winter) await expect(returning.locator("canvas")).toHaveAttribute("data-snowball-local", returningSeat!);
+      if (winter) await expect(returning.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", returningSeat!);
       await returning.screenshot({
         path: `.local-game-tests/cryptball-online-menu-regression/${sportId}-reconnected.png`,
       });
@@ -533,9 +533,9 @@ for (const [sportId, label] of [
           .toMatchObject({ name: oldSeat!.name, team: oldSeat!.team, connected: true, generation: oldSeat!.generation + 1 });
         await expect(returning.locator("#game")).toHaveAttribute("data-dodge-lives", "3,3,3,3");
         await expect(returning.locator(".mode-roster [data-player]")).toHaveCount(4);
-        await expect(returning.locator("canvas")).toHaveAttribute("data-rendered-players", "4");
+        await expect(returning.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "4");
         await expect.poll(async () => {
-          const canvas = returning.locator("canvas");
+          const canvas = returning.locator("canvas:not([data-diorama])");
           return canvas.evaluate(node => {
             const positions = JSON.parse(node.dataset.ballPositions ?? "[]") as { id: string }[];
             return positions.length === 4 &&
@@ -552,7 +552,7 @@ for (const [sportId, label] of [
         await expect(returning.locator(".mode-roster [data-player]").filter({ hasText: "Fourth player" })).toHaveCount(1);
       }
       if (sportId === "crypt-dodge") {
-        await expect(returning.locator("canvas")).toHaveAttribute("data-new-modes-atlas-ready", "true");
+        await expect(returning.locator("canvas:not([data-diorama])")).toHaveAttribute("data-new-modes-atlas-ready", "true");
         await expect(returning.locator("#game")).toHaveAttribute("data-dodge-lives", /^[0-3],[0-3],[0-3],[0-3]$/);
       }
       expect(errors).toEqual([]);
@@ -662,7 +662,7 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
   const pages = await Promise.all([browser.newPage(), browser.newPage()]);
   try {
     for (const [index, page] of pages.entries()) {
-      await page.goto("/games/cryptball/?sport=snowball");
+      await page.goto(`/games/cryptball/?sport=snowball&renderer=${index ? "three" : "classic"}`);
       await chooseOnline(page, "Find a match", index === 0 ? "Juniper" : "Holly");
       await expect(page.getByRole("checkbox", {name: "Fill empty spots with bots"})).not.toBeChecked();
       await page.getByRole("button", { name: index ? "Next character" : "Previous character" }).click();
@@ -678,10 +678,12 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     await pages[0].getByRole("button", {name: "Start match", exact: true}).click();
     for (const page of pages) {
       await enterOnlineCourt(page, "snowball", "Snowball Fight");
-      await expect(page.locator("canvas")).toHaveAttribute("data-rendered-players", "2");
+      await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "2");
       await expect(page.locator("#game")).toHaveAttribute("data-snowball-health", "3,3");
     }
     const actor = pages[1];
+    await expect(pages[0].locator("canvas:not([data-diorama])")).toHaveAttribute("data-court-renderer", "classic");
+    await expect(actor.locator("canvas:not([data-diorama])")).toHaveAttribute("data-court-renderer", "three", { timeout: 15000 });
     await expect(actor.locator("#game")).toHaveAttribute("data-phase", "play");
     await actor.keyboard.down("j");
     await checkFake(actor, pages[0], async () => {
@@ -696,7 +698,7 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     await actor.keyboard.press("j");
     await expect(actor.locator("#game")).toHaveAttribute("data-controlled-action", "ready");
     const player = await actor.locator("#game").getAttribute("data-controlled-id");
-    const remoteHasBall = () => pages[0].locator("canvas").evaluate((canvas, id) =>
+    const remoteHasBall = () => pages[0].locator("canvas:not([data-diorama])").evaluate((canvas, id) =>
       JSON.parse(canvas.dataset.ballPositions ?? "[]").some((b: { holder: string | null }) => b.holder === id), player);
     await expect.poll(remoteHasBall).toBe(true);
     await actor.keyboard.down("j");
@@ -709,6 +711,15 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     await actor.keyboard.press("e");
     await expect.poll(remoteHasBall).toBe(true);
     await actor.screenshot({path: info.outputPath("duel.png")});
+    // Loss of the optional GPU surface must leave this same seat playable.
+    await actor.locator("canvas[data-diorama]").evaluate((canvas: HTMLCanvasElement) =>
+      canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
+    await expect(actor.locator("canvas:not([data-diorama])")).toHaveAttribute("data-court-renderer", "classic");
+    await expect(actor.locator("#game")).toHaveAttribute("data-controlled-id", player!);
+    await actor.keyboard.down("j");
+    await expect(actor.locator("#game")).toHaveAttribute("data-charging", "true");
+    await actor.keyboard.up("j");
+    await expect.poll(remoteHasBall).toBe(false);
   } finally {
     await Promise.all(pages.map(page => page.close()));
   }
@@ -743,7 +754,7 @@ test("Snowball victory shows the finished athletes and a single vote replays the
     if (await stage.getAttribute("data-finale") === "duel")
       await expect(stage.getByText("Runner-up", { exact: true })).toBeVisible();
     await expect(stage.getByText("Champion", { exact: true })).toBeVisible();
-    const scene = stage.locator("canvas");
+    const scene = stage.locator("canvas:not([data-diorama])");
     await expect(scene).toBeVisible();
     await scene.evaluate(canvas => { canvas.dataset.mounted = "true"; });
     await page.emulateMedia({ reducedMotion: "reduce" });

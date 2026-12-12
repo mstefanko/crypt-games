@@ -22,6 +22,10 @@ npm run test:cryptball:online-browser
 
 Browser tests require `npx playwright install chromium` and free test ports. Existing generated artwork is included; optional asset regeneration requires Python/Pillow and the source paths described in the art recipes.
 
+## Court view
+
+The default **Auto** setting opens a 3D court on supported WebGL2 devices. Choose **Settings → Court view → Classic 2D** to keep the original view, or select **3D**. If the 3D scene fails to load, loses its graphics context or runs slowly for a sustained period, the game switches to Classic. Use **Retry 3D** to reload the scene. Your match continues and other players can use either view.
+
 ## Match controls
 
 On a laptop, use WASD or the arrows to move and hold and release J or left-click for the primary action. Right-click passes in Cryptkick possession and tackles when defending. K still passes and Shift still defends. Each sport lists its actions under **Settings → Controls**.
@@ -44,7 +48,7 @@ In either mode, hold a throw, start a move and release early, or tap to throw wh
 | Slide | R or K | LT | Slide feet first past a corner for more time to line up a low shot. |
 | Jump | Q or U | B | Jump in place or on the move. Release on **APEX** to clear more low cover. |
 
-Touch controls use the same move names. All three moves share a 1.1-second cooldown and leave you vulnerable. Dive toward the marked face of a bank or the woodshed ladder to vault or climb. You can carry a ball across and throw after recovery. Crouching behind low cover still stops a jump shot. After losing a life, you flash for two seconds and can absorb further hits during that time.
+Touch controls use the same move names. All three moves share a 1.1-second cooldown. Jump over low throws when your feet are high enough. Duck or time the middle of a dive or slide to get under a high jump throw. Watch for the ball coming down. A standing throw still hits you in the open. Dive toward the marked face of a bank or the woodshed ladder to vault or climb. You can carry a ball across and throw after recovery. Crouching behind low cover still stops a jump shot. After losing a life, you flash for two seconds and can absorb further hits during that time.
 
 Tap or click the scoreboard to pause and reach Settings. Escape also opens the menu. Phones offer a closer landscape frame and a **Continue in portrait** option. Teams opens with the whole yard visible. Enable portrait follow for Snowball Teams in Settings for a closer view with incoming throw warnings. Online Snowball Teams keeps your athlete on court with idle controls while you pause. In the other online modes, a computer covers your player until you return.
 

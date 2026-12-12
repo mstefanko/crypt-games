@@ -1,3 +1,4 @@
+import "./diorama/roster.css";
 import { SNOWBALL_SKINS, type SnowballSkin } from "../protocol";
 import { SNOWBALL_UNIFORMS, type SnowballColor } from "../sim/snowball-colors";
 
@@ -31,6 +32,11 @@ export function characterSelect({ skin, color, uniformLabel, onSkin, announce }:
   const stage = document.createElement("div");
   stage.className = "snow-character-stage";
   stage.style.setProperty("--snow-stage-art", `url("${import.meta.env.BASE_URL}assets/snowball/select/clearing.webp")`);
+  const preview = document.createElement("div");
+  preview.className = "snow-character-preview";
+  const bust = document.createElement("span");
+  bust.setAttribute("aria-hidden", "true");
+  bust.style.backgroundImage = `url("${import.meta.env.BASE_URL}assets/diorama/roster.webp")`;
   const portrait = document.createElement("img");
   portrait.className = "snow-character-portrait";
   portrait.alt = "";
@@ -52,6 +58,8 @@ export function characterSelect({ skin, color, uniformLabel, onSkin, announce }:
   function render() {
     card.dataset.skin = skin;
     card.dataset.color = color;
+    // Two rows of four close-ups, in the same order as SNOWBALL_SKINS.
+    bust.style.backgroundPosition = `${(index % 4) * 100 / 3}% ${index >= 4 ? 100 : 0}%`;
     portrait.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${SNOWBALL_UNIFORMS[color].assetPrefix}.png`;
     name.textContent = characterNames[skin];
     position.textContent = `${index + 1} of ${count}`;
@@ -80,7 +88,8 @@ export function characterSelect({ skin, color, uniformLabel, onSkin, announce }:
   }
   const previous = arrow("previous", "‹", -1);
   const next = arrow("next", "›", 1);
-  stage.append(previous, portrait, next);
+  preview.append(bust, portrait);
+  stage.append(previous, preview, next);
   stage.addEventListener("keydown", event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

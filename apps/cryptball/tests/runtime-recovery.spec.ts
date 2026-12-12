@@ -55,7 +55,7 @@ for (const asset of ["manifest.json", "page-0.png"]) {
     await button(page, "Try again").click();
     await waitForPlay(page);
     expect(requests).toBeGreaterThan(failures);
-    await expect(page.locator("canvas")).toHaveAttribute("data-rendered-players", "2");
+    await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "2");
     await expect(page.locator("#clock")).toHaveText("PRACTICE");
   });
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { incomingSnowball } from "../src/snowball-warning";
 import type { SnowballShot } from "../sim/modes/snowball/types";
+import { SNOWBALL_APEX_HEIGHT, SNOWBALL_DUCK_HEIGHT } from "../sim/modes/snowball/spec";
 
 const FIXED = 256;
 const player = { id: "player-0", x: 0, y: 64 * FIXED };
@@ -37,6 +38,16 @@ describe("Snowball offscreen warning", () => {
     expect(incomingSnowball([incoming], behindMound, 0, camera, [], {
       ducking: true, invulnerableUntil: 0,
     })).toBeUndefined();
+  });
+
+  it("uses the visible hop counters and current held Duck for open-lane height forecasts", () => {
+    const nearby = { ...player, x: -151 * FIXED };
+    const low = { ...shot, z: SNOWBALL_DUCK_HEIGHT, expiresTick: 30 };
+    expect(incomingSnowball([low], nearby, 0, camera)).toBeDefined();
+    expect(incomingSnowball([low], { ...nearby, snowMove: "hop", slideTicks: 12 }, 0, camera)).toBeUndefined();
+    const apex = { ...shot, z: SNOWBALL_APEX_HEIGHT };
+    expect(incomingSnowball([apex], nearby, 0, camera, [], { ducking: true, invulnerableUntil: 0 })).toBeUndefined();
+    expect(incomingSnowball([apex], nearby, 0, camera, [], { ducking: false, invulnerableUntil: 0 })).toBeDefined();
   });
 
   it("slides a warning along the edge when the HUD covers its original position", () => {

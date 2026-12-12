@@ -155,7 +155,7 @@ test("the whole-yard Snowball preference applies in a match and survives reload"
   await page.goto("/games/cryptball/?sport=snowball");
   await page.getByRole("button", { name: "Practice", exact: true }).click();
   await page.getByRole("button", { name: "Begin", exact: true }).click();
-  const canvas = page.locator("canvas");
+  const canvas = page.locator("canvas:not([data-diorama])");
   await expect.poll(async () => {
     const resume = page.getByRole("button", { name: "Resume", exact: true });
     if (await resume.isVisible()) await resume.click();
@@ -182,7 +182,7 @@ test("Snowball Teams offers portrait follow before Begin and in pause", async ({
   await expect(preference).toBeVisible();
   await expect(preference).not.toBeChecked();
   await page.getByRole("button", { name: "Begin", exact: true }).click();
-  const canvas = page.locator("canvas");
+  const canvas = page.locator("canvas:not([data-diorama])");
   await expect(canvas).toHaveAttribute("data-camera-mode", "overview", { timeout: 30000 });
   await page.getByRole("button", { name: "Pause game", exact: true }).click();
   await preference.check();

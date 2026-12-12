@@ -30,13 +30,14 @@ test("production court accepts keyboard play and pause/resume", async ({
     if (m.type() === "error") errors.push(m.text());
   });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/games/cryptball/");
+  // This case samples the original animated flame sprite at its atlas coordinates.
+  await page.goto("/games/cryptball/?renderer=classic");
   await expect(
     page.getByRole("button", { name: "Single player", exact: true }),
   ).toBeVisible();
-  await expect(page.locator("canvas")).toHaveAttribute("width", "640");
-  await expect(page.locator("canvas")).toHaveAttribute("height", "400");
-  const fitted = (await page.locator("canvas").boundingBox())!;
+  await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("width", "640");
+  await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("height", "400");
+  const fitted = (await page.locator("canvas:not([data-diorama])").boundingBox())!;
   expect(fitted.width).toBeGreaterThan(1100);
   expect(fitted.x).toBeGreaterThanOrEqual(16);
   expect(fitted.y).toBeGreaterThanOrEqual(16);
@@ -55,7 +56,7 @@ test("production court accepts keyboard play and pause/resume", async ({
   await page.waitForTimeout(3750);
   await expect(page.locator("#notice")).toHaveText("");
   await expect(page.locator("#clock")).not.toHaveText("1:30");
-  await expect(page.locator("canvas")).toHaveAttribute("data-rendered-players", "4");
+  await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-rendered-players", "4");
   const manifestResponse = await page.request.get("/games/cryptball/assets/cryptball/manifest.json");
   expect(manifestResponse.ok()).toBe(true);
   const manifest = await manifestResponse.json();
@@ -83,7 +84,7 @@ test("production court accepts keyboard play and pause/resume", async ({
   if (await page.getByRole("heading", { name: "Time out" }).isVisible())
     await page.keyboard.press("Escape");
   await expect(page.locator("#overlay")).toBeHidden();
-  const flameClip = await page.locator("canvas").evaluate(canvas => {
+  const flameClip = await page.locator("canvas:not([data-diorama])").evaluate(canvas => {
     const box = canvas.getBoundingClientRect(), scale = Number(canvas.dataset.cameraScale);
     const x = Number(canvas.dataset.cameraX), y = Number(canvas.dataset.cameraY);
     return { x: box.x + (250 - x) * scale, y: box.y + (18 - y) * scale,
@@ -145,10 +146,10 @@ test("full charge persists beside the goal until release", async ({ page }) => {
     await page.getByRole("button", { name: "Resume", exact: true }).click();
   await page.keyboard.down("KeyJ");
   await page.waitForTimeout(1800); // well beyond the former 42-tick auto-release
-  await expect(page.locator("canvas")).toHaveAttribute("data-powered-players", "1");
+  await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-powered-players", "1");
   await page.screenshot({ path: ".local-game-tests/cryptball-browser/charged-goal.png" });
   await page.keyboard.up("KeyJ");
-  await expect(page.locator("canvas")).toHaveAttribute("data-powered-players", "0");
+  await expect(page.locator("canvas:not([data-diorama])")).toHaveAttribute("data-powered-players", "0");
 });
 
 for (const input of ["right click", "solo touch"] as const) {
@@ -186,7 +187,7 @@ for (const [sportId, label] of [["cryptball", "Cryptball"], ["cryptkick", "Crypt
     await page.goto(`/games/cryptball/?sport=${sportId}`);
     await page.getByRole("button", { name: "Practice", exact: true }).click();
     await enterLocalCourt(page);
-    const canvas = page.locator("canvas");
+    const canvas = page.locator("canvas:not([data-diorama])");
     const box = (await canvas.boundingBox())!;
     await page.mouse.move(box.x + box.width * .7, box.y + box.height * .6);
     await page.keyboard.down("Shift");
