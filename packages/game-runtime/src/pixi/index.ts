@@ -1,3 +1,4 @@
+export { atlasPageStats } from "./atlas-pages";
 import { Camera2D, type CameraTransform } from "../presentation/camera";
 import type { PhaseClip } from "./atlas-loader";
 export { AtlasLoader, type AtlasFrame, type AtlasManifest, type PhaseClip } from "./atlas-loader";

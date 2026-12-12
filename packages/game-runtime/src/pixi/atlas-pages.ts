@@ -26,6 +26,16 @@ const pageConcurrency = 4;
 const waiting: (() => void)[] = [];
 let active = 0;
 
+/** A point-in-time view for opt-in diagnostics. URLs and texture objects stay private. */
+export function atlasPageStats() {
+  let leases = 0;
+  for (const page of pages.values()) leases += page.refs;
+  return {
+    atlasPages: pages.size, atlasLeases: leases, atlasPagesLoading: active,
+    atlasPagesWaiting: waiting.length, atlasPagesUnloading: unloading.size,
+  };
+}
+
 async function loadPage(entry: PageEntry) {
   // Reserve the next freed slot for the oldest queued page.
   if (active === pageConcurrency) await new Promise<void>(resolve => waiting.push(resolve));

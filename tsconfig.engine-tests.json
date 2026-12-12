@@ -5,6 +5,7 @@
     "packages/game-runtime/src/browser-input.test.ts",
     "packages/game-runtime/src/diagnostics.test.ts",
     "packages/game-runtime/src/gamepad.test.ts",
+    "packages/game-runtime/src/pixi/atlas-loader.test.ts",
     "packages/game-runtime/src/pixi/camera.test.ts",
     "packages/game-runtime/src/pixi/clip-parity.test.ts",
     "packages/game-runtime/src/presentation/camera.test.ts",

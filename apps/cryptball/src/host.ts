@@ -15,7 +15,7 @@ import type { FriendsDirectory, FriendsSession } from "./online/friends";
 import { BUILD, PROTOCOL, REMATCH_EXPIRED, isSnowballSkin, quantizeCommand, snowballTeamsStartStatus, type SnowballSkin } from "../protocol";
 import type { CourtIntent } from "../friends-protocol";
 import { renderCourtWatchers, watcherCount } from "./court-watchers";
-import { PixiStage } from "@onepage/game-runtime/pixi";
+import { atlasPageStats, PixiStage } from "@onepage/game-runtime/pixi";
 import { BrowserLifecycle } from "@onepage/game-runtime/browser/lifecycle";
 import {
   createCryptballSession,
@@ -509,7 +509,7 @@ export async function mountCryptball() {
         diagnosticMetadataAt = time;
         const playback = online?.diagnostics;
         performanceDiagnostics.setMetadata({ mode: sportId, online: !!online,
-          ...audio.diagnostics, gamepadReadFailures: pad.readFailures,
+          ...atlasPageStats(), ...audio.diagnostics, gamepadReadFailures: pad.readFailures,
           viewportWidth: innerWidth, viewportHeight: innerHeight, devicePixelRatio,
           focused: document.hasFocus(), hidden: document.hidden, inputSuspended: online?.suspended ?? false,
           coveredBufferUnderruns: playback?.coveredBufferUnderruns ?? 0,
