@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { include } from "./tsconfig.engine-tests.json";
+import suites from "./tsconfig.engine-tests.json" with { type: "json" };
 
 // Use the same explicit inventory for execution and static checks. Some other
 // suites depend on example games that aren't distributed with this checkout.
@@ -10,7 +10,7 @@ export default defineConfig({
       test: {
         name: "engine-" + name,
         environment: "node",
-        include: include.filter(file => {
+        include: suites.include.filter(file => {
           if (file.startsWith("packages/game-simulation/")) return name === "headless";
           if (file.includes("/presentation/")) return name === "presentation";
           return name === "browser";

@@ -29,6 +29,8 @@
     "./audio/sample-loop": "./src/sample-loop.ts",
     "./diagnostics": "./src/diagnostics.ts",
     "./audio": "./src/m2-audio.ts",
+    "./input/gamepad": "./src/gamepad.ts",
+    "./time/fixed-step": "./src/time-fixed-step.ts",
     "./input": "./src/input.ts",
     "./input/action-map": "./src/action-map.ts",
     "./host/platform-world-input": "./src/host/platform-world-input.ts",

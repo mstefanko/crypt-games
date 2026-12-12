@@ -246,8 +246,8 @@ describe("prepared circle sweep contacts", () => {
     expect(() => prepared.sweepContacts(unit, zero, [b, b], omitted)).toThrow(/Duplicate/);
     expect(() => prepared.sweepContacts(unit, zero,
       [b, { ...b, shapeId: "other", owner: "other" }], omitted)).toThrow(/owners/);
-    expect(() => prepared.sweepContacts(unit, zero,
-      [{ ...b, velocity: zero } as CircleGeometryShape], omitted)).toThrow(/static target/);
+    const movingTarget = { ...b, velocity: zero };
+    expect(() => prepared.sweepContacts(unit, zero, [movingTarget], omitted)).toThrow(/static target/);
     expect(() => prepared.sweepContacts(unit, zero, [], { excludeBodyIds: ["bad id"] })).toThrow(/identity/);
     expect(() => prepared.sweepContacts(unit, { x: 8192, y: 1 }, [], omitted)).toThrow(/cap/);
     expect(() => prepared.sweepContacts({ x: 262143, y: 0, radius: 1 }, { x: 1, y: 0 }, [], omitted)).toThrow(/bounds/);

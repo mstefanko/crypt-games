@@ -9,3 +9,4 @@ export * as presentationLifecycle from "@onepage/game-runtime/session/presentati
 export * as pixi from "@onepage/game-runtime/pixi";
 export * as sampleLoop from "@onepage/game-runtime/audio/sample-loop";
 export * as diagnostics from "@onepage/game-runtime/diagnostics";
+export * as gamepad from "@onepage/game-runtime/input/gamepad";

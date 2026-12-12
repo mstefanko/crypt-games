@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import {
   gamepadButtonAction,
   StandardGamepadReader,
-} from "../../../packages/game-runtime/src/gamepad.ts";
+} from "./gamepad";
 
 it("applies separate stick thresholds and independent hysteresis for multiple triggers", () => {
   const buttons = Array.from({ length: 8 }, () => ({

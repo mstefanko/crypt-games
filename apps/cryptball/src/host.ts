@@ -509,6 +509,8 @@ export async function mountCryptball() {
         diagnosticMetadataAt = time;
         const playback = online?.diagnostics;
         performanceDiagnostics.setMetadata({ mode: sportId, online: !!online,
+          ...audio.diagnostics, gamepadReadFailures: pad.readFailures,
+          viewportWidth: innerWidth, viewportHeight: innerHeight, devicePixelRatio,
           focused: document.hasFocus(), hidden: document.hidden, inputSuspended: online?.suspended ?? false,
           coveredBufferUnderruns: playback?.coveredBufferUnderruns ?? 0,
           coveredBufferDelayMs: playback?.coveredBufferDelayMs ?? null,

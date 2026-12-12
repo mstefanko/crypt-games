@@ -2,13 +2,15 @@ import {
   gamepadButtonAction,
   StandardGamepadReader,
   type GamepadSource,
-} from "../../../packages/game-runtime/src/gamepad.ts";
+} from "@onepage/game-runtime/input/gamepad";
 
 const PRIMARY = 0;
 const TRIGGER = 7;
 
 /** Standard mapping. Poll on simulation ticks, emitting one edge per action. */
 export class SnowballGamepad {
+  private failures = 0;
+  get readFailures() { return this.failures; }
   private readonly reader: StandardGamepadReader;
 
   constructor(source?: GamepadSource) {
@@ -29,7 +31,8 @@ export class SnowballGamepad {
   }
 
   sample() {
-    const { frames: [frame], lost: [loss] } = this.reader.poll();
+    const { frames: [frame], lost: [loss], failure } = this.reader.poll();
+    if (failure) this.failures++;
     if (loss) return {
       move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, lost: true,
       cancel: loss.held.has(PRIMARY) || loss.held.has(TRIGGER),

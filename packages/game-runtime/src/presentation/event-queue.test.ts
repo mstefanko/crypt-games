@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import {
   PresentationQueue,
   validatePresentationQueueSnapshot,
-} from "../../../packages/game-runtime/src/presentation/event-queue.ts";
+} from "./event-queue";
 
 it.each(["update", "fastForward"] as const)(
   "retains events created during %s in lane order",
