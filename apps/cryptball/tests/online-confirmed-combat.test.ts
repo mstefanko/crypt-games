@@ -177,7 +177,7 @@ it("draws empty confirmed Snowball supply during packing and rejects a stale rec
   expect(modeStatus(awaitingBall)).toBe("PACKING 100%");
   expect(awaitingBall.dodge!.balls).toEqual([]);
   authority.dodge!.balls.push(reused);
-  expect(modeStatus(confirmedCombatPresentation(predicted, authority))).toContain("PACKED");
+  expect(modeStatus(confirmedCombatPresentation(predicted, authority))).toBe("FACE YOUR TARGET · TAP J TO THROW");
   authority.dodge!.balls.length = 0;
   predicted.dodge!.athletes[id].packUntil = predicted.tick + 30;
   authority.dodge!.athletes[id].lives = 2;

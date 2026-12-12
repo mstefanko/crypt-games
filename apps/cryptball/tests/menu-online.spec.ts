@@ -640,6 +640,8 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
     await expect(game).toHaveAttribute("data-controlled-id", "");
     await expect(viewer.locator("#touch-cues")).toBeHidden();
     await expect(viewer.locator("canvas")).toHaveAttribute("data-rendered-players", "8");
+    await expect(viewer.locator("canvas")).toHaveAttribute("data-snowball-local", "");
+    await expect(viewer.locator("#opening-controls")).toBeHidden();
     await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
     await expect(summary).toContainText("4 watching");
     await expect(summary).toContainText("#3 in line");

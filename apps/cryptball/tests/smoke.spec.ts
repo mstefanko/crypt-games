@@ -21,8 +21,9 @@ test("production court accepts keyboard play and pause/resume", async ({
   const errors: string[] = [];
   const loadedPages = new Set<string>();
   page.on("response", (response) => {
-    if (response.ok() && /assets\/cryptball\/page-.*\.png/.test(response.url()))
-      loadedPages.add(response.url().split("/").pop()!);
+    const path = new URL(response.url()).pathname;
+    if (response.ok() && /assets\/cryptball\/page-.*\.png$/.test(path))
+      loadedPages.add(path.split("/").pop()!);
   });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {

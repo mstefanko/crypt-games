@@ -38,6 +38,10 @@ test("two humans start with bots; menu and reload preserve the running match", a
       pages[0].getByRole("button", { name: "Start with bots" }),
     ).toBeVisible();
     await pages[0].getByRole("button", { name: "Start with bots" }).click();
+    const opening = pages[0].locator('#game[data-opening="true"]');
+    await expect(opening.locator("#opening-countdown")).toBeVisible();
+    await expect(opening.locator("#opening-you")).toBeVisible();
+    await expect(opening.locator("canvas")).toHaveAttribute("data-snowball-local", "");
     for (const page of pages)
       await enterOnlineCourt(page, "cryptball", "Cryptball");
     await enterOnlineCourt(pages[0], "cryptball", "Cryptball");
@@ -391,6 +395,8 @@ for (const [sportId, label] of [
       expect(new URL(await copyInvite(returning)).searchParams.get("sport")).toBe(sportId);
       if (sportId === "snowball")
         await returning.screenshot({ path: info.outputPath("online-waiting-short-actions.png") });
+      if (winter)
+        await expect(returning.getByRole("button", { name: "Ready ✓", exact: true })).toBeInViewport({ ratio: 1 });
       await creator.getByRole("button", { name: winter ? "Start match" : "Start with bots", exact: true }).click();
       if (winter) {
         await Promise.all([creator, returning].map(async (page, index) => {
@@ -399,11 +405,17 @@ for (const [sportId, label] of [
           const guide = opening.locator("#opening-controls");
           await expect(guide).toHaveAttribute("data-device", index === 1 ? "touch" : "keyboard");
           await expect(guide).toBeVisible();
-          await expect(guide).toContainText(index === 1 ? "Tap as you stop to pack" : "Right click");
-          await expect(guide).toContainText("Tap to throw");
-          await expect(opening.locator("#opening-you")).toBeVisible();
+          await expect(guide.locator("li")).toHaveCount(2);
+          await expect(guide.locator("kbd")).toHaveText(index === 1 ? ["Drag left half", "Tap right half"] : ["WASD", "J / Click"]);
+          const id = (await opening.getAttribute("data-controlled-id"))!;
+          expect(id).toMatch(/^player-\d$/);
+          await expect(opening.locator("canvas")).toHaveAttribute("data-snowball-local", id);
+          await expect(opening.locator("#opening-you")).toBeHidden();
+          expect((await guide.boundingBox())!.height).toBeLessThan(34);
           await page.screenshot({ path: info.outputPath(`opening-court-${index}.png`) });
           await expect(opening).toHaveCount(0);
+          await expect(page.locator("#opening-controls")).toBeHidden();
+          await expect(page.locator("canvas")).toHaveAttribute("data-snowball-local", id);
         }));
       }
       for (const page of [creator, returning])
@@ -446,6 +458,7 @@ for (const [sportId, label] of [
       await expect(
         creator.getByRole("heading", { name: pauseHeading }),
       ).toBeVisible();
+      if (winter) await expect(creator.locator("canvas")).toHaveAttribute("data-snowball-local", "");
       await creator.getByRole("button", { name: "Return to play" }).click();
       const returningSeat = await returning.locator("#game").getAttribute("data-controlled-id");
       const oldSeat = fixtureLobby?.seats.find(seat => seat.playerId === returningSeat);
@@ -490,6 +503,7 @@ for (const [sportId, label] of [
         .getByRole("button", { name: "Return to play", exact: true })
         .click();
       await expect(returning.locator("#overlay")).toBeHidden();
+      if (winter) await expect(returning.locator("canvas")).toHaveAttribute("data-snowball-local", returningSeat!);
       await returning.screenshot({
         path: `.local-game-tests/cryptball-online-menu-regression/${sportId}-reconnected.png`,
       });

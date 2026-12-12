@@ -1,15 +1,9 @@
 import { SPORTS } from "../sim/sports-spec";
-import type { SnowballSkin } from "../protocol";
-import { SNOWBALL_UNIFORMS, type SnowballColor } from "../sim/snowball-colors";
 import type { SportId } from "./contract";
 
 export type ControlDevice = "keyboard" | "gamepad" | "touch";
 type Hint = readonly [action: string, ...keys: string[]];
-type Identity = {
-  label: string;
-  color: string;
-  portrait?: { skin: SnowballSkin; uniform: SnowballColor };
-};
+type Identity = { label: string; color: string };
 
 function keyboardHints(sport: SportId): Hint[] {
   const move: Hint = ["Move", "WASD", "↑←↓→"];
@@ -19,30 +13,16 @@ function keyboardHints(sport: SportId): Hint[] {
   return [move, [strike, "J", "Left click"], [pass, "K"], [slide, "Shift"]];
 }
 
-export function snowballHints(device: ControlDevice, leftHanded: boolean): Hint[] {
-  const throwing = "Tap to throw. Hold and release for speed.";
-  const fake = "Fake while charging";
+export function snowballOpeningHints(device: ControlDevice, leftHanded: boolean): Hint[] {
   if (device === "touch") {
-    const move = leftHanded ? "Right half" : "Left half";
-    const action = leftHanded ? "Left half" : "Right half";
     return [
-      ["Drag to run", move], ["Drag to aim", action],
-      ["Tap as you stop to pack", action],
-      [throwing, action],
-      [fake, "Fake"],
-      ["Hold to crouch behind low cover", "Duck"], ["Tap to dive", "Dive"],
+      ["to move", leftHanded ? "Drag right half" : "Drag left half"],
+      ["to throw", leftHanded ? "Tap left half" : "Tap right half"],
     ];
   }
-  const pad = device === "gamepad";
-  return [
-    pad ? ["Run", "Left stick"] : ["Run", "WASD", "Arrows"],
-    ["Aim", pad ? "Right stick" : "Mouse"],
-    ["Press as you stop to pack", ...(pad ? ["A", "RT", "X"] : ["J", "Left click", "E"])],
-    [throwing, ...(pad ? ["A", "RT"] : ["J", "Left click"])],
-    [fake, pad ? "Y" : "F"],
-    ["Hold to crouch behind low cover", pad ? "LB" : "C"],
-    ["Dive", ...(pad ? ["RB"] : ["Right click", "Space"])],
-  ];
+  return device === "gamepad"
+    ? [["to move", "Left stick"], ["to throw", "Tap RT"]]
+    : [["to move", "WASD"], ["to throw", "J / Click"]];
 }
 
 const touchActions: Record<Exclude<SportId, "snowball" | "snowball-teams">, readonly [tap: string, hold: string, extra: Hint]> = {
@@ -100,11 +80,8 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
   controls.setAttribute("aria-label", "Opening controls");
   controls.hidden = true;
   const heading = document.createElement("strong");
-  const image = document.createElement("img");
-  image.alt = "";
-  image.draggable = false;
   const hints = document.createElement("ul");
-  controls.append(image, heading, hints);
+  controls.append(heading, hints);
   const marker = document.createElement("span");
   marker.id = "opening-you";
   marker.textContent = "You";
@@ -127,11 +104,14 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
       status.dataset.openingSide = "center";
       controls.dataset.side = leftHanded ? "left" : "right";
     }
+    const winter = sport === "snowball" || sport === "snowball-teams";
     const hidePlayerGuide = !active || !identity;
     if (controls.hidden !== hidePlayerGuide) {
-      controls.hidden = marker.hidden = hidePlayerGuide;
+      controls.hidden = hidePlayerGuide;
       measured = undefined;
     }
+    const hideMarker = hidePlayerGuide || winter;
+    if (marker.hidden !== hideMarker) marker.hidden = hideMarker;
     if (value !== lastDigit) {
       digit.textContent = active ? String(value) : "";
       countdown.setAttribute("aria-label", `Match starts in ${value} ${value === 1 ? "second" : "seconds"}`);
@@ -144,15 +124,12 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
     preferredSide = leftHanded ? "left" : "right";
     measured = undefined;
     controls.dataset.device = device;
+    controls.dataset.winter = String(winter);
     controls.style.setProperty("--opening-uniform", identity.color);
     marker.style.setProperty("--opening-uniform", identity.color);
+    heading.hidden = winter;
     heading.textContent = identity.label;
-    image.hidden = !identity.portrait;
-    if (identity.portrait) {
-      const { skin, uniform } = identity.portrait;
-      image.src = `${import.meta.env.BASE_URL}assets/snowball/select/${skin}-${SNOWBALL_UNIFORMS[uniform].assetPrefix}.png`;
-    }
-    const rows = sport === "snowball" || sport === "snowball-teams" ? snowballHints(device, leftHanded)
+    const rows = winter ? snowballOpeningHints(device, leftHanded)
       : device === "touch" ? touchHints(sport, leftHanded)
       : keyboardHints(sport);
     hints.replaceChildren(...rows.map(([action, ...keys]) => {
@@ -188,6 +165,7 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
     if (status.dataset.openingSide !== side.countdown) status.dataset.openingSide = side.countdown;
     if (controls.dataset.side !== side.guide) controls.dataset.side = side.guide;
 
+    if (marker.hidden) return;
     const x = point.x - bounds.left;
     const y = point.y - bounds.top - 41 * point.scale;
     if (x !== markerX || y !== markerY) {
@@ -201,6 +179,7 @@ export function createOpeningGuide(game: HTMLElement, status: HTMLElement) {
   return {
     update,
     position,
+    get hasPlayerGuide() { return !controls.hidden; },
     get hasPlayerMarker() { return !marker.hidden; },
     dispose() {
       countdown.remove();

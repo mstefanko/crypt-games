@@ -6,7 +6,7 @@ import { DODGE } from '../sim/modes/crypt-dodge/spec';
 import { athleteClipId, SPORT_ART_PROFILES } from '../src/sport-presentation';
 import { ballVisual } from '../src/ball-presentation';
 import { guardianIsGuarding } from '../sim/modes/crypt-guardian/boss';
-import { guardianPose, modeStatus, snowballLocalStatus } from '../src/new-mode-presentation';
+import { guardianPose, modeStatus, snowballLocalStatus, SnowballPossessionGuide } from '../src/new-mode-presentation';
 import { eventCue } from '../src/audio-effects';
 import { CourtTouchControls } from '../src/touch-controls';
 import { resolveCourtAction } from '../src/court-intent';
@@ -145,7 +145,7 @@ it.each(["snowball", "snowball-teams"] as const)("shows the %s local stance and 
   p.x = 0;
   p.y = 0;
   p.heading = 0;
-  expect(modeStatus(s, "gamepad")).toContain("A / RT · TAP TO THROW, HOLD TO CHARGE");
+  expect(modeStatus(s, "gamepad")).toBe("RIGHT STICK AIMS · TAP RT TO THROW");
   expect(snowballLocalStatus(s)).toBe("Ready");
   p.actionReady = s.tick + 1;
   expect(snowballLocalStatus(s)).toBe("Recovering");
@@ -166,4 +166,60 @@ it.each(["snowball", "snowball-teams"] as const)("shows the %s local stance and 
   if ("health" in athlete) athlete.health = 0;
   else athlete.lives = 0;
   expect(snowballLocalStatus(s)).toBe("");
+});
+
+it.each(["snowball", "snowball-teams"] as const)("%s teaches possession from confirmed actions", sportId => {
+  const session = createCryptballSession({ sportId, mode: "practice", seed: 2198 });
+  for (let i = 0; i < 60; i++) session.step({});
+  const state = session.observe();
+  const id = state.controlledId;
+  const solo = state.snowball?.athletes[id];
+  const team = state.dodge?.athletes[id];
+  const held = state.dodge?.balls.find(ball => ball.mode.holderId === id);
+  const guide = new SnowballPossessionGuide();
+  const throwEvent = { type: solo ? "snowball-throw" : "dodge-throw", tick: state.tick + 1, playerId: id } as const;
+  const setSupply = (supply: "held" | "empty" | "packing") => {
+    if (solo) {
+      solo.phase = supply === "held" ? "ready" : supply === "packing" ? "gather" : "empty";
+      solo.actionEnd = state.tick + 15;
+    } else {
+      team!.packUntil = supply === "packing" ? state.tick + 15 : 0;
+      held!.mode.holderId = supply === "held" ? id : null;
+    }
+  };
+
+  expect(modeStatus(state, "keyboard", false, guide.update(state, []))).toBe("FACE YOUR TARGET · TAP J TO THROW");
+  state.tick++;
+  expect(guide.update(state, [{ ...throwEvent, predicted: true }, { ...throwEvent, playerId: "rival" },
+    { ...throwEvent, type: "snowball-fake" }])).toMatchObject({ launches: 0, repacked: false });
+  expect(modeStatus(state, "keyboard", true, guide.update(state, []))).toBe("RECOVERING");
+
+  setSupply("empty");
+  const first = guide.update(state, [throwEvent]);
+  expect(first.launches).toBe(1);
+  expect(modeStatus(state, "touch", false, first, { leftHanded: true })).toBe("EMPTY · STOP · TAP LEFT TO PACK");
+  expect(guide.update(state, [throwEvent]).launches).toBe(1);
+  state.tick++;
+  setSupply("packing");
+  expect(modeStatus(state, "keyboard", false, guide.update(state, []))).toBe("PACKING 50%");
+  state.tick += 15;
+  setSupply("held");
+  const repacked = guide.update(state, []);
+  expect(modeStatus(state, "keyboard", false, repacked, { mouse: true })).toBe("CLICK AGAIN TO THROW");
+  expect(modeStatus(state, "gamepad", false, repacked)).toBe("TAP RT AGAIN TO THROW");
+  state.tick++;
+  setSupply("empty");
+  expect(modeStatus(state, "keyboard", false, guide.update(state, [{ ...throwEvent, tick: state.tick }]))).toBe("EMPTY");
+  guide.update(null, []);
+  expect(modeStatus(state, "keyboard", false, guide.update(state, []))).toBe("EMPTY");
+  state.tick++;
+  setSupply("packing");
+  guide.update(state, []);
+  state.tick++;
+  setSupply("empty");
+  expect(modeStatus(state, "keyboard", false, guide.update(state, []))).toBe("EMPTY · STOP · TAP J TO PACK");
+
+  guide.reset();
+  setSupply("held");
+  expect(modeStatus(state, "touch", false, guide.update(state, [throwEvent]))).toBe("RIGHT SIDE · DRAG TO AIM · TAP TO THROW");
 });

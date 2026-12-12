@@ -11,10 +11,11 @@ import {
   snowballPointAt as pointAt, snowballStepCover,
 } from "./flight";
 import {
-  SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, SNOW_SPAWNS,
+  SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
   SNOWBALL_CHARGE_TICKS, SNOWBALL_CLOCK_TICKS, SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_GATHER_TICKS, SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS,
-  SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballDodgePhase, snowballFlightTicks,
+  SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
+  snowballDodgePhase, snowballFlightTicks, snowballSpawnMarks,
 } from "./spec";
 import {
   advanceSnowballDive, canSnowballDive, SNOWBALL_CROUCH_SCALE, SNOWBALL_DIVE_RECOVERY_SCALE,
@@ -39,8 +40,9 @@ export function resetSnowball(s: State, seed = 0xc7ba11) {
     return items;
   }
 
-  const marks = shuffle(SNOW_SPAWNS.slice(2));
-  const starts: Point[] = SNOW_SPAWNS.slice(0, 2);
+  const spawnMarks = snowballSpawnMarks(activeIds.length);
+  const marks = shuffle<Point>(spawnMarks.slice(2));
+  const starts: Point[] = spawnMarks.slice(0, 2);
   while (starts.length < activeIds.length) {
     const separation = (p: Point) => Math.min(...starts.map((q) => distanceSquared(p, q)));
     marks.sort((a, b) => separation(b) - separation(a));

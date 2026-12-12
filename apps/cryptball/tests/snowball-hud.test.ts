@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { createCryptballSession } from "../sim/session";
+import { snowTeamSpawn } from "../sim/modes/crypt-dodge/snowball";
+import { projectCourt } from "../src/projection";
+import { placeYouBadge, winterLocalId, youBadgeScale } from "../src/snowball-hud";
+import { cryptballViewport } from "../src/viewport";
+
+for (const sportId of ["snowball", "snowball-teams"] as const) describe(sportId, () => {
+  it("locates only the enabled living local seat", () => {
+    const s = createCryptballSession({ sportId }).observe();
+    const id = s.controlledId;
+    expect(winterLocalId(s, false)).toBeUndefined();
+    expect(winterLocalId(s, true)).toBe(id);
+    if (s.snowball) s.snowball.athletes[id].health = 0;
+    if (s.dodge) s.dodge.athletes[id].lives = 0;
+    expect(winterLocalId(s, true)).toBeUndefined();
+    s.controlledId = "missing";
+    expect(winterLocalId(s, true)).toBeUndefined();
+  });
+
+  it("keeps a small overview badge legible and within the viewport at either side of the yard", () => {
+    const layout = cryptballViewport(390, 844, sportId, false);
+    const safe = { ...layout.size, ...layout.overview };
+    const scale = youBadgeScale(layout.scale);
+    const bounds = { x: 0, y: 0, width: 0, height: 0 };
+    for (const x of [-220, 220]) for (const y of [-66, 69]) {
+      const foot = projectCourt(x, y, sportId);
+      expect(placeYouBadge(bounds, foot, [foot], safe, [], scale)).toBe(true);
+      expect(bounds.width * layout.scale).toBeGreaterThanOrEqual(28);
+      expect(bounds.y).toBeGreaterThanOrEqual(safe.y);
+      expect(bounds.x).toBeGreaterThanOrEqual(safe.x);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(safe.x + safe.width);
+      expect(bounds.x + bounds.width / 2).toBeCloseTo(foot.x, 0);
+    }
+  });
+});
+
+it.each([[390, 844], [844, 390], [667, 375], [1280, 720]])(
+  "keeps every Teams starting seat identifiable at %ix%i", (width, height) => {
+    const sport = "snowball-teams";
+    const layout = cryptballViewport(width, height, sport, false);
+    const safe = { ...layout.size, ...layout.overview };
+    for (const count of [2, 3, 4]) {
+      const feet = ([0, 1] as const).flatMap(team => Array.from({ length: count }, (_, rank) => {
+        const p = snowTeamSpawn(team, rank, count);
+        return projectCourt(p.x, p.y, sport);
+      }));
+      const bounds = { x: 0, y: 0, width: 0, height: 0 };
+      for (const foot of feet)
+        expect(placeYouBadge(bounds, foot, feet, safe, [], youBadgeScale(layout.scale)),
+          `${count}v${count} at ${foot.x},${foot.y}`).toBe(true);
+    }
+  },
+);
+
+it("moves above a nearby torso and defers to the grounded locator if the HUD covers every slot", () => {
+  const safe = { x: 0, y: 20, width: 300, height: 250 };
+  const feet = [{ x: 100, y: 150 }, { x: 100, y: 111 }];
+  const bounds = { x: 0, y: 0, width: 0, height: 0 };
+  expect(placeYouBadge(bounds, feet[0], feet, safe, [], 1)).toBe(true);
+  expect(bounds.x + bounds.width).toBeLessThan(feet[0].x - 14);
+  // A covered rival does not influence locator placement.
+  expect(placeYouBadge(bounds, feet[0], [feet[0], undefined], safe, [], 1)).toBe(true);
+  feet[1].y = 137;
+  expect(placeYouBadge(bounds, feet[0], feet, safe, [], 1)).toBe(true);
+  expect(bounds.y + bounds.height).toBeLessThan(feet[1].y - 43);
+  feet[1].y = 158;
+  expect(placeYouBadge(bounds, feet[0], feet, safe, [], 1)).toBe(true);
+  const initialY = bounds.y;
+  expect(placeYouBadge(bounds, feet[0], feet, safe, [{ x: 84, y: 108, width: 32, height: 4 }], 1)).toBe(true);
+  expect(bounds.y).toBeLessThan(initialY);
+  expect(placeYouBadge(bounds, feet[0], feet, safe, [{ x: 0, y: 50, width: 300, height: 90 }], 1)).toBe(false);
+  expect(placeYouBadge(bounds, { x: -3, y: 150 }, [], safe, [], 1)).toBe(false);
+});

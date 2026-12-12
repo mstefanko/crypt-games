@@ -38,12 +38,24 @@ export function snowballFlightTicks(posture: number, charge = 0) {
   return posture === SNOWBALL_DUCK_HEIGHT ? SNOWBALL_LOW_FLIGHT_TICKS :
     SNOWBALL_FLIGHT_TICKS + Math.floor(24 * Math.max(0, charge - 15) / 15);
 }
-export const SNOW_SPAWNS = [
+const SNOW_SPAWNS = [
   { x: -205, y: 0 }, { x: 205, y: 0 },
   { x: -223, y: -66 }, { x: 116, y: 66 },
   { x: -116, y: 66 }, { x: 116, y: -66 },
   { x: 172, y: -63 }, { x: 10, y: 67 },
 ] as const;
+
+const SNOW_FULL_ROSTER_SPAWNS = [
+  { x: -220, y: 42 }, { x: 220, y: 42 },
+  { x: -220, y: -66 }, { x: 112, y: 69 },
+  { x: -112, y: 69 }, { x: 88, y: -66 },
+  { x: 220, y: -66 }, { x: 0, y: 69 },
+] as const;
+
+export function snowballSpawnMarks(activeCount: number) {
+  return activeCount === SNOWBALL_SEATS ? SNOW_FULL_ROSTER_SPAWNS : SNOW_SPAWNS;
+}
+
 export const SNOW_COVER = [
   { id: "yard-mound", kind: "yard-mound", x: -126, y: 39, width: 55, depth: 22, height: 16 },
   { id: "yard-snowman", kind: "yard-snowman", x: 19, y: 14, width: 18, depth: 14, height: 47 },

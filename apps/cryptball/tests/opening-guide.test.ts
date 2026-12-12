@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openingPlacement, snowballHints } from "../src/opening-guide";
+import { openingPlacement, snowballOpeningHints } from "../src/opening-guide";
 
 describe("multiplayer opening guide placement", () => {
   it("chooses the farther edge even when the player overlaps both card positions", () => {
@@ -21,14 +21,9 @@ describe("multiplayer opening guide placement", () => {
   });
 });
 
-it("teaches tap and charge, controller trigger and the swapped touch halves", () => {
-  expect(snowballHints("gamepad", false)).toContainEqual(["Tap to throw. Hold and release for speed.", "A", "RT"]);
-  expect(snowballHints("gamepad", false)).toContainEqual(["Press as you stop to pack", "A", "RT", "X"]);
-  expect(snowballHints("gamepad", false)).toContainEqual(["Fake while charging", "Y"]);
-  expect(snowballHints("keyboard", false)).toContainEqual(["Fake while charging", "F"]);
-  expect(snowballHints("touch", true)).toContainEqual(["Drag to run", "Right half"]);
-  expect(snowballHints("touch", true)).toContainEqual(["Tap to throw. Hold and release for speed.", "Left half"]);
-  expect(snowballHints("touch", true)).toContainEqual(["Hold to crouch behind low cover", "Duck"]);
-  expect(snowballHints("touch", true)).toContainEqual(["Tap to dive", "Dive"]);
-  expect(snowballHints("touch", true)).toContainEqual(["Fake while charging", "Fake"]);
+it("teaches only movement and a quick throw, including the trigger and swapped touch halves", () => {
+  expect(snowballOpeningHints("gamepad", false)).toEqual([["to move", "Left stick"], ["to throw", "Tap RT"]]);
+  expect(snowballOpeningHints("keyboard", false)).toEqual([["to move", "WASD"], ["to throw", "J / Click"]]);
+  expect(snowballOpeningHints("touch", false)).toEqual([["to move", "Drag left half"], ["to throw", "Tap right half"]]);
+  expect(snowballOpeningHints("touch", true)).toEqual([["to move", "Drag right half"], ["to throw", "Tap left half"]]);
 });

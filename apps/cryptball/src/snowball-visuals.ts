@@ -1,12 +1,13 @@
 import type { CryptballEvent, Observation, Player } from "./contract";
 import { cosmeticOriginKey } from "./online/cosmetics";
 import { TICK_MS } from "../protocol";
-import { aimHeading, FIXED } from "../sim/rules";
+import { aimHeading, FIXED, RULES } from "../sim/rules";
 import {
-  SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH,
+  SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
+  SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH,
   SNOWBALL_FAKE_RESET_TICKS, snowballDodgePhase,
 } from "../sim/modes/snowball/spec";
-import { snowballChargeFromSpeed } from "../sim/modes/snowball/flight";
+import { snowballChargeFromSpeed, snowballLaunch } from "../sim/modes/snowball/flight";
 import { snowballSplatMaterial } from "./snowball-audio-events";
 
 type Point = { x: number; y: number };
@@ -192,5 +193,123 @@ export class WinterReleases {
         charge: snowballChargeFromSpeed(physical.vx, physical.vy, 1), low: physical.z === SNOWBALL_DUCK_HEIGHT });
     }
     return this.latest;
+  }
+}
+
+export const SNAP_CHARGE_FIRST = 15;
+export const SNAP_CHARGE_LAST = 19;
+const SNAP_HAND_TICKS = 2;
+const SNAP_WAKE_TICKS = 8;
+const SNAP_LATEST_RECEIPT_AGE = 4;
+
+export function inSnowballSnapBand(charge: number) {
+  return Number.isInteger(charge) && charge >= SNAP_CHARGE_FIRST && charge <= SNAP_CHARGE_LAST;
+}
+
+// Both modes advance the charge on the tick that consumes the release edge.
+export function snowballChargeOnRelease(charge: number) {
+  return Math.min(SNOWBALL_CHARGE_TICKS, charge + 1);
+}
+
+type SnapReceipt = {
+  owner: string;
+  id: number;
+  launchTick: number;
+  receivedTick: number;
+  charge: number;
+  vx?: number;
+  vy?: number;
+  launchX?: number;
+  launchY?: number;
+  frame?: number;
+  age: number;
+  closed: boolean;
+};
+
+/** Keep confirmed accents separate from release poses, which also preview
+ * local predicted launches. Flight age dates the cue even after a late receipt. */
+export class WinterSnaps {
+  private readonly receipts = new Map<string, SnapReceipt>();
+  private viewKey?: string;
+  private frame = 0;
+
+  clear() {
+    this.receipts.clear();
+  }
+
+  begin(s: Observation, events: readonly CryptballEvent[], correcting: boolean) {
+    this.frame++;
+    const key = s.snowballFakeView?.key;
+    if (this.viewKey !== key) this.clear();
+    this.viewKey = key;
+    if (correcting || s.phase !== "play")
+      for (const cue of this.receipts.values()) cue.closed = true;
+    if (s.phase !== "play") return;
+
+    const teams = s.sportId === "snowball-teams";
+    for (const e of events) {
+      if (e.predicted === true || !e.playerId || !Number.isSafeInteger(e.tick)) continue;
+      const id = teams ? e.throwId : e.sequence;
+      const ballKey = teams ? e.ballId : e.playerId;
+      if (typeof ballKey !== "string" || typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+      if (teams ? e.type !== "dodge-throw" || e.low !== false
+        : e.type !== "snowball-throw" || e.ownerId !== e.playerId || e.low === true || e.z !== SNOWBALL_STANDING_HEIGHT) continue;
+
+      const vx = typeof e.vx === "number" && Number.isFinite(e.vx) ? e.vx : undefined;
+      const vy = typeof e.vy === "number" && Number.isFinite(e.vy) ? e.vy : undefined;
+      const charge = teams || vx === undefined || vy === undefined
+        ? e.charge : snowballChargeFromSpeed(vx, vy, RULES.hz);
+      if (typeof charge !== "number" || !inSnowballSnapBand(charge)) continue;
+
+      const old = this.receipts.get(ballKey);
+      if (old && (old.id >= id || old.launchTick > e.tick)) continue;
+      const velocity = teams && typeof e.heading === "number" && Number.isInteger(e.heading) &&
+        e.heading >= 0 && e.heading < 256 ? snowballLaunch(e.heading, charge, 1).velocity : undefined;
+      this.receipts.set(ballKey, { owner: e.playerId, id, launchTick: e.tick, receivedTick: s.tick, charge,
+        vx: velocity?.x ?? vx, vy: velocity?.y ?? vy, launchX: typeof e.launchX === "number" ? e.launchX : undefined,
+        launchY: typeof e.launchY === "number" ? e.launchY : undefined, age: -1, closed: correcting });
+    }
+  }
+
+  sampleRoyale(s: Observation, shot: NonNullable<Observation["snowball"]>["shots"][number], age: number, reducedMotion = false) {
+    const cue = this.receipts.get(shot.ownerId);
+    if (!cue || cue.closed || cue.id !== shot.sequence || cue.launchTick !== shot.spawnTick) return;
+    if ((cue.vx !== undefined && cue.vx !== shot.vx) || (cue.vy !== undefined && cue.vy !== shot.vy) ||
+        // The simulation retires launch coordinates after the first sweep.
+        (shot.launchX !== undefined && cue.launchX !== undefined && cue.launchX !== shot.launchX) ||
+        (shot.launchY !== undefined && cue.launchY !== undefined && cue.launchY !== shot.launchY) ||
+        snowballChargeFromSpeed(shot.vx, shot.vy, RULES.hz) !== cue.charge) {
+      cue.closed = true;
+      return;
+    }
+    return this.sample(cue, s.tick, shot.z, age, shot.expiresTick - shot.spawnTick, reducedMotion);
+  }
+
+  sampleTeams(s: Observation, ball: NonNullable<Observation["dodge"]>["balls"][number],
+    age: number, duration: number, reducedMotion = false) {
+    const { id, mode, physical } = ball;
+    const cue = this.receipts.get(id);
+    if (!cue || cue.closed || ball.retired || mode.state !== "hostile-flight" || mode.passerId !== cue.owner ||
+        mode.throwId !== cue.id || mode.releaseTick !== cue.launchTick) return;
+    if ((cue.vx !== undefined && cue.vx !== physical.vx) || (cue.vy !== undefined && cue.vy !== physical.vy) ||
+        snowballChargeFromSpeed(physical.vx, physical.vy, 1) !== cue.charge) {
+      cue.closed = true;
+      return;
+    }
+    return this.sample(cue, s.tick, physical.z, age, duration, reducedMotion);
+  }
+
+  private sample(cue: SnapReceipt, tick: number, height: number, age: number, duration: number, reducedMotion: boolean) {
+    if (age < 0 && cue.frame === undefined) return;
+    if (height !== SNOWBALL_STANDING_HEIGHT || !Number.isFinite(age) || age < 0 ||
+        age >= Math.min(SNAP_WAKE_TICKS, duration) || cue.age < 0 &&
+          (age > SNAP_LATEST_RECEIPT_AGE || tick - cue.receivedTick > SNAP_WAKE_TICKS) ||
+        cue.frame !== undefined && (cue.frame < this.frame - 1 || age < cue.age - 1)) {
+      cue.closed = true;
+      return;
+    }
+    cue.frame = this.frame;
+    cue.age = Math.max(cue.age, age);
+    return !reducedMotion && cue.age <= SNAP_HAND_TICKS ? "hand-and-wake" : "wake";
   }
 }

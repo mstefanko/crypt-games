@@ -5,15 +5,16 @@ import type { CommandFrame, State } from "../sim/contract";
 import { snowballHideGoal } from "../sim/modes/snowball/ai";
 import { coverContact, coverTime, routeSnowball, snowballCanStand } from "../sim/modes/snowball/geometry";
 import {
-  SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SPAWNS,
+  SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH,
   SNOWBALL_DIVE_TICKS, SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_IMMUNITY_TICKS, snowballFlightTicks,
   SNOWBALL_FLIGHT_TICKS, SNOWBALL_GATHER_TICKS, SNOWBALL_LOW_FLIGHT_TICKS,
-  SNOWBALL_MAX_SHOTS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballDodgePhase,
+  SNOWBALL_MAX_SHOTS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, snowballDodgePhase, snowballSpawnMarks,
 } from "../sim/modes/snowball/spec";
-import { FIXED as F, RULES } from "../sim/rules";
+import { aimHeading, FIXED as F, RULES } from "../sim/rules";
 
 const ids = ["player-2", "player-7"];
+const fullRoster = Array.from({ length: 8 }, (_, index) => `player-${index}`);
 const options = { mode: "practice", sportId: "snowball", snowballActiveIds: ids } as const;
 
 function fixture(activeIds = ids) {
@@ -45,6 +46,62 @@ describe("Snowball free-for-all", () => {
     expect(state.dodge).toBeNull();
     session.restore(session.capture());
     expect(() => createCryptballSession({ ...options, snowballActiveIds: [ids[0], ids[0]] })).toThrow();
+  });
+
+  it.each([
+    { count: 2, marks: [[-205, 0], [205, 0]], tie: [1, 0] },
+    { count: 3, marks: [[205, 0], [-205, 0], [10, 67]], tie: [1, 2, 0] },
+    { count: 4, marks: [[10, 67], [-205, 0], [205, 0], [116, -66]], tie: [3, 1, 2, 0] },
+    { count: 5, marks: [[116, -66], [10, 67], [-205, 0], [205, 0], [-116, 66]], tie: [2, 0, 1, 3, 4] },
+    { count: 6, marks: [[10, 67], [-116, 66], [116, -66], [-205, 0], [205, 0], [116, 66]], tie: [0, 4, 3, 1, 2, 5] },
+    { count: 7, marks: [[116, -66], [205, 0], [-223, -66], [-116, 66], [-205, 0], [10, 67], [116, 66]], tie: [0, 1, 6, 4, 5, 2, 3] },
+  ])("preserves legacy seed-7 marks and tie order for $count players", ({ count, marks, tie }) => {
+    const { s, snow } = fixture(fullRoster.slice(0, count));
+    expect(s.players.map(({ x, y }) => [x / F, y / F])).toEqual(marks);
+    expect(snow.tieOrder).toEqual(tie.map((index) => fullRoster[index]));
+  });
+
+  it("assigns the eight-player marks reproducibly and preserves the seeded tie order", () => {
+    const setup = { ...options, seed: 7, snowballActiveIds: fullRoster };
+    const start = createCryptballSession(setup).capture();
+    const marks = start.state.players.map(({ x, y }) => [x / F, y / F]);
+    expect(marks).toHaveLength(8);
+    expect(marks).toEqual(expect.arrayContaining([
+      [-220, 42], [220, 42], [-220, -66], [112, 69], [-112, 69], [88, -66], [220, -66], [0, 69],
+    ]));
+    expect(start.state.snowball!.tieOrder).toEqual([2, 0, 1, 4, 5, 6, 7, 3].map((index) => fullRoster[index]));
+    expect(createCryptballSession({ ...setup, snowballActiveIds: [...fullRoster].reverse() }).capture()).toEqual(start);
+    const replica = createCryptballSession({ ...setup, seed: 71337 });
+    expect(replica.capture().state.players.map(({ x, y }) => [x / F, y / F])).not.toEqual(marks);
+    replica.restore(JSON.parse(JSON.stringify(start)));
+    expect(replica.capture()).toEqual(start);
+  });
+
+  it("allows 25 of 56 opening quick throws against still targets, with first contact after 31 ticks", () => {
+    const contactTicks: number[] = [];
+    let trials = 0;
+    for (const shooter of fullRoster) {
+      for (const target of fullRoster) {
+        if (shooter === target) continue;
+        trials++;
+        const { s, snow, tick } = fixture(fullRoster);
+        const from = s.players.find(({ id }) => id === shooter)!;
+        const to = s.players.find(({ id }) => id === target)!;
+        const aim = aimHeading(to.x - from.x, to.y - from.y);
+        tick({ [shooter]: { strikePressed: true, strikeReleased: true, aim } });
+        const releaseTick = s.tick;
+        for (let i = 0; i < SNOWBALL_THROW_TICKS + SNOWBALL_FLIGHT_TICKS; i++) {
+          tick();
+          if (snow.athletes[target].health === 2) {
+            contactTicks.push(s.tick - releaseTick);
+            break;
+          }
+        }
+      }
+    }
+    expect(trials).toBe(56);
+    expect(contactTicks).toHaveLength(25);
+    expect(Math.min(...contactTicks)).toBe(31);
   });
 
   it("gathers once, cancels movement on the completion tick, and requires a fresh press", () => {
@@ -613,13 +670,27 @@ describe("Snowball free-for-all", () => {
   });
 
   it("keeps all spawn marks, the central crossing, and both perimeter lanes clear at body radius", () => {
-    for (const spawn of SNOW_SPAWNS) {
+    for (const spawn of [...snowballSpawnMarks(7), ...snowballSpawnMarks(8)]) {
       expect(Math.abs(spawn.x) * F + SNOW_BODY_RADIUS).toBeLessThanOrEqual(SNOW_HALF_LENGTH * F);
       expect(Math.abs(spawn.y) * F + SNOW_BODY_RADIUS).toBeLessThanOrEqual(SNOW_HALF_WIDTH * F);
       expect(coverTime({ x: spawn.x * F, y: spawn.y * F }, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
     }
     for (const y of [-67, -9, 67])
       expect(coverTime({ x: -233 * F, y: y * F }, { x: 466 * F, y: 0 }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
+  });
+
+  it.each([7, 8])("leaves two clear exits at each mark in the %s-player spawn table", (count) => {
+    const spawns = snowballSpawnMarks(count).map(({ x, y }) => ({ x: x * F, y: y * F }));
+    const exits = [{ x: 32 * F, y: 0 }, { x: -32 * F, y: 0 }, { x: 0, y: 32 * F }, { x: 0, y: -32 * F }];
+    for (const [index, spawn] of spawns.entries()) {
+      for (const other of spawns.slice(index + 1)) {
+        expect(Math.hypot(spawn.x - other.x, spawn.y - other.y)).toBeGreaterThan(2 * SNOW_BODY_RADIUS);
+      }
+      const clear = exits.filter((delta) =>
+        snowballCanStand({ x: spawn.x + delta.x, y: spawn.y + delta.y }) &&
+        coverTime(spawn, delta, 0, SNOW_BODY_RADIUS) === Infinity);
+      expect(clear.length, `${spawn.x / F},${spawn.y / F}`).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it("leaves a body diameter and four units of clearance between props", () => {
@@ -632,13 +703,14 @@ describe("Snowball free-for-all", () => {
     }
   });
 
-  it("routes between every pair of spawn marks and around every prop to bot hide goals", () => {
-    const spawns = SNOW_SPAWNS.map(({ x, y }) => ({ x: x * F, y: y * F }));
+  it.each([7, 8])("routes between marks in the %s-player spawn table and around every prop to bot hide goals", (count) => {
+    const spawns = snowballSpawnMarks(count).map(({ x, y }) => ({ x: x * F, y: y * F }));
     const reaches = (start: typeof spawns[number], goal: typeof spawns[number]) => {
       for (let i = 0; i < 8 && start !== goal; i++) {
         const next = routeSnowball(start, goal);
         expect(next).not.toEqual(start);
         expect(snowballCanStand(next)).toBe(true);
+        expect(coverTime(start, { x: next.x - start.x, y: next.y - start.y }, 0, SNOW_BODY_RADIUS)).toBe(Infinity);
         start = next;
       }
       expect(start).toEqual(goal);
@@ -759,7 +831,16 @@ describe("Snowball free-for-all", () => {
   it("lets the opening bot settle near the firewood crib and resume attacking", () => {
     const session = createCryptballSession({ mode: "practice", sportId: "snowball", seed: 7 });
     const crib = SNOW_COVER.find((prop) => prop.id === "yard-crib")!;
-    // The recorded seed-7 failure flips P2 beside the crib during this window.
+    // Replay the recorded seed-7 positions from before the eight-player layout changed.
+    const opening = session.capture();
+    const marks = [[-116, 66], [205, 0], [172, -63], [116, -66], [116, 66], [-205, 0], [10, 67], [-223, -66]];
+    opening.state.players.forEach((player, index) => {
+      const [x, y] = marks[index];
+      const heading = aimHeading(-x, -y);
+      Object.assign(player, { x: x * F, y: y * F, heading });
+      opening.state.snowball!.athletes[player.id].heading = heading;
+    });
+    session.restore(opening);
     for (let tick = 1; tick <= 84; tick++) session.step({});
     const readBot = () => session.observe().players.find((player) => player.id === "player-1")!;
     const settled = readBot();

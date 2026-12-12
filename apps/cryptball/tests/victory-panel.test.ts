@@ -71,8 +71,8 @@ describe("online victory presentation", () => {
     expect(victoryContent({ ...options, reconnecting: true }).markup).toContain('aria-disabled="true">Leave queue');
   });
 
-  it("renders the winning team and only recorded player stats", () => {
-    const snapshot = createCryptballSession({ mode: "match", sportId: "crypt-dodge" }).observe();
+  it.each(["crypt-dodge", "snowball-teams"] as const)("%s renders the winner and only applicable player stats", sportId => {
+    const snapshot = createCryptballSession({ mode: "match", sportId }).observe();
     snapshot.winner = 1;
     snapshot.score = [1, 2];
     const lobby: Lobby = {
@@ -94,7 +94,10 @@ describe("online victory presentation", () => {
 
     expect(labels).toContain("Foxes win");
     expect(markup).toContain("teams/foxes.svg");
-    expect(labels).toContain("1 throw · 0 passes");
+    if (sportId === "snowball-teams") {
+      expect(labels).toContain("1 throw");
+      expect(labels.join(" ")).not.toContain("passes");
+    } else expect(labels).toContain("1 throw · 0 passes");
     expect(labels.join(" ")).not.toContain("2 goals");
     expect(markup).toContain("The next match is starting.");
     expect(markup).toContain('aria-disabled="true">You’re in ✓');

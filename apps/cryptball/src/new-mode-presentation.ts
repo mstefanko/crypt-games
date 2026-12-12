@@ -1,7 +1,7 @@
 import type { ControlDevice } from "./opening-guide";
 import { isSnowballSport } from "../sim/sports-spec";
 import { TEAMS } from "../sim/team-identities";
-import type { Observation, SportId } from './contract';
+import type { CryptballEvent, Observation, SportId } from './contract';
 import { SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS, SNOWBALL_STANDING_HEIGHT } from '../sim/modes/snowball/spec';
 import { coverContact } from "../sim/modes/snowball/geometry";
 import { snowballLaunch } from "../sim/modes/snowball/flight";
@@ -26,9 +26,56 @@ export function teamPackProgress(until: number, tick: number) {
   return Math.min(1, Math.max(0, 1 - (until - tick) / SNOWBALL_GATHER_TICKS));
 }
 
-function emptySnowballHint(device: ControlDevice) {
-  return device === "touch" ? "STAND STILL · TAP ACTION HALF TO PACK"
-    : device === "gamepad" ? "STAND STILL · A / RT / X TO PACK" : "STAND STILL · LEFT CLICK / J / E TO PACK";
+export type SnowballGuide = Readonly<{ launches: number; retryPack: boolean; repacked: boolean }>;
+type SnowballControls = {
+  device: ControlDevice;
+  leftHanded?: boolean;
+  mouse?: boolean;
+};
+
+const freshGuide: SnowballGuide = { launches: 0, retryPack: false, repacked: false };
+
+export class SnowballPossessionGuide {
+  private guide = freshGuide;
+  private lastLaunchTick = 0;
+  private cursor?: { id: string; sport: SportId; round?: number; tick: number; packing: boolean };
+
+  reset() {
+    this.cursor = undefined;
+    this.guide = freshGuide;
+    this.lastLaunchTick = 0;
+  }
+
+  update(state: Observation | null, events: readonly CryptballEvent[]): SnowballGuide {
+    // A pause or a neutral input frame can temporarily hide the same seat.
+    if (!state) return this.guide;
+    const action = snowballInputState(state);
+    if (!action.live) return this.guide;
+    const { controlledId: id, sportId: sport, tick } = state;
+    const { packing, held } = action;
+    const round = state.dodge?.round;
+    const last = this.cursor;
+    this.cursor = { id, sport, round, tick, packing };
+    if (!last || last.id !== id || last.sport !== sport || last.round !== round || tick < last.tick) {
+      this.lastLaunchTick = tick;
+      return this.guide = freshGuide;
+    }
+
+    let launches = this.guide.launches;
+    if (events.length && launches < 2) {
+      const kind = sport === "snowball" ? "snowball-throw" : "dodge-throw";
+      const launchTicks = new Set(events.filter(event => event.type === kind && event.playerId === id &&
+        event.predicted !== true && event.tick > this.lastLaunchTick && event.tick <= tick).map(event => event.tick));
+      for (const launchTick of launchTicks) this.lastLaunchTick = Math.max(this.lastLaunchTick, launchTick);
+      launches = Math.min(2, launches + launchTicks.size);
+    }
+    this.guide = {
+      launches,
+      retryPack: held ? false : this.guide.retryPack || (last.packing && !packing),
+      repacked: held && (last.packing || this.guide.repacked || this.guide.launches > 0),
+    };
+    return this.guide;
+  }
 }
 
 export function snowballLocalStatus(state: Observation, recovering = false) {
@@ -45,59 +92,57 @@ export function snowballLocalStatus(state: Observation, recovering = false) {
   return action.ducking ? "Low shot" : action.charging ? "Release" : "Ready";
 }
 
-function snowballThrowHint(device: ControlDevice) {
-  return device === "touch" ? "TAP TO THROW · HOLD TO CHARGE"
-    : device === "gamepad" ? "A / RT · TAP TO THROW, HOLD TO CHARGE"
-    : "LEFT CLICK / J · TAP TO THROW, HOLD TO CHARGE";
+function snowballPossessionStatus(s: Observation, recovering: boolean, controls: SnowballControls, guide: SnowballGuide) {
+  const action = snowballInputState(s);
+  if (!action.live || !action.player) return "";
+  if (action.player.slideTicks) return "DIVING";
+  if (action.interrupted || recovering || action.player.actionReady > s.tick) return "RECOVERING";
+  if (action.packing) {
+    const until = s.snowball?.athletes[s.controlledId].actionEnd ?? s.dodge!.athletes[s.controlledId].packUntil!;
+    return `PACKING ${Math.floor(teamPackProgress(until, s.tick) * 100)}%`;
+  }
+  if (action.committed) return "WINDUP";
+  if (action.charging) return "RELEASE TO THROW";
+
+  const half = controls.leftHanded ? "LEFT" : "RIGHT";
+  const primary = controls.device === "touch" ? `TAP ${half}`
+    : controls.device === "gamepad" ? "TAP RT" : controls.mouse ? "CLICK" : "TAP J";
+  if (!action.held) return guide.launches >= 2 && !guide.retryPack
+    ? "EMPTY" : `EMPTY · STOP · ${primary} TO PACK`;
+  if (guide.launches >= 2) return "PACKED";
+  if (guide.repacked) return `${primary} AGAIN TO THROW`;
+  if (controls.device === "touch") return `${half} SIDE · DRAG TO AIM · TAP TO THROW`;
+  const aim = controls.device === "gamepad" ? "RIGHT STICK AIMS" : controls.mouse ? "MOUSE AIMS" : "FACE YOUR TARGET";
+  return `${aim} · ${primary} TO THROW`;
 }
 
-export function modeStatus(s: Observation, device: ControlDevice = "keyboard", recovering = false) {
+export function modeStatus(s: Observation, device: ControlDevice = "keyboard", recovering = false,
+  guide: SnowballGuide = freshGuide, options: Omit<SnowballControls, "device"> = {}) {
   const touch = device === "touch";
-  const player = s.players.find(p => p.id === s.controlledId);
-  const diveStatus = player?.slideTicks ? "DIVING" : player?.slideRecovery ? "RECOVERING" : "";
-  const reset = recovering || (player?.actionReady ?? 0) > s.tick;
   if (s.snowball) {
     const mine = s.snowball.athletes[s.controlledId];
     if (!mine) return "";
     if (!mine.health) return "OUT · SPECTATING";
     if (s.phase === "ready") return `THROWS IN ${Math.max(1, Math.ceil(s.phaseTicks / 60))}`;
-    if (diveStatus) return diveStatus;
-    if (mine.phase === "gather") {
-      const progress = (s.tick - mine.actionStart) / Math.max(1, mine.actionEnd - mine.actionStart);
-      return `PACKING ${Math.floor(Math.max(0, Math.min(1, progress)) * 100)}%`;
-    }
-    if (mine.phase === "throw") return "THROWING";
-    if (reset && (mine.phase === "ready" || mine.phase === "charge")) return "RECOVERING";
-    if (mine.phase === "charge") return "RELEASE TO THROW";
-    if (mine.phase === "ready") return snowballThrowHint(device);
-    return emptySnowballHint(device);
+    return snowballPossessionStatus(s, recovering, { device, ...options }, guide);
   }
   if (s.dodge) {
     const d = s.dodge, mine = d.athletes[s.controlledId];
     const winterTeams = s.sportId === 'snowball-teams';
     if (!winterTeams && !mine?.lives) return touch ? 'OUT · TAP AN ALLY RING TO SWITCH' : 'OUT · Q switches to an eligible surviving ally';
     if (d.subphase === 'countdown') {
-      const player = winterTeams && s.players.find(p => p.id === s.controlledId);
-      const label = winterTeams && player ? `YOU: ${TEAMS[s.teamIds[player.team]].name.toUpperCase()}` : `ROUND ${d.round}`;
+      const label = `ROUND ${d.round}`;
       return `${label} · THROWS IN ${Math.max(1, Math.ceil(s.phaseTicks / 60))}`;
     }
     if (d.subphase === 'round-end') return d.roundWinner === 'draw' ? 'DRAWN ROUND · REPLAYING' : `ROUND ${d.round} WON · ${winterTeams && d.roundWinner !== null ? TEAMS[s.teamIds[d.roundWinner]].name.toUpperCase() : d.roundWinner === 0 ? 'LEFT SIDE' : 'RIGHT SIDE'}`;
     if (!mine?.lives) return "OUT · WATCHING THIS ROUND";
     if (d.subphase === 'settling') return 'TIME · LAST LIVE THROW';
     if (d.subphase === 'sudden-death' && !winterTeams) return `SUDDEN DEATH · NEXT DING WINS · ${Math.ceil(d.suddenDeathTicks / 60)}s`;
-    const heldBall = d.balls.find(ball => !ball.retired && ball.mode.state === "held" && ball.mode.holderId === s.controlledId);
     if (winterTeams) {
-      const packUntil = mine.packUntil ?? 0;
       const prefix = d.subphase === "sudden-death" ? "SUDDEN DEATH · " : "";
-      if (diveStatus) return prefix + diveStatus;
-      if (packUntil > 0)
-        return `${prefix}PACKING ${Math.floor(teamPackProgress(packUntil, s.tick) * 100)}%`;
-      if (!heldBall) return prefix + emptySnowballHint(device);
-      if (mine.pendingThrow) return prefix + "THROWING";
-      if (reset) return prefix + "RECOVERING";
-      if (player?.charging) return prefix + "RELEASE TO THROW";
-      return `${prefix}PACKED · ${snowballThrowHint(device)}`;
+      return prefix + snowballPossessionStatus(s, recovering, { device, ...options }, guide);
     }
+    const heldBall = d.balls.find(ball => !ball.retired && ball.mode.state === "held" && ball.mode.holderId === s.controlledId);
     const deadline = d.possessionDeadline;
     const possession = deadline > s.tick ? ` · POSSESSION ${Math.ceil((deadline - s.tick) / 60)}s` : "";
     return `${heldBall ? touch ? 'HOLD / RELEASE TO THROW · TAP TO PASS' : 'HOLD J / RELEASE TO THROW · K PASSES' : touch ? 'TAP TO CATCH · FLICK TO DIVE' : 'J CATCHES · SHIFT DIVES'}${possession}`;

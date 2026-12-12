@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { AtlasLoader, Container } from "@onepage/game-runtime/pixi";
 import { SNOWBALL_SKINS } from "../protocol";
 import { createCryptballSession } from "../sim/session";
-import { SNOW_COVER, SNOW_SPAWNS, SNOWBALL_DIVE_TICKS, SNOWBALL_DIVE_RECOVERY_TICKS } from "../sim/modes/snowball/spec";
+import { SNOW_COVER, SNOWBALL_DIVE_TICKS, SNOWBALL_DIVE_RECOVERY_TICKS, snowballSpawnMarks } from "../sim/modes/snowball/spec";
 import { SNOWBALL_COLORS, SNOWBALL_UNIFORMS } from "../sim/snowball-colors";
 import { athleteAnimation, athleteHeading } from "../src/animation";
 import { athleteClipId } from "../src/sport-presentation";
@@ -158,7 +158,7 @@ it("scales the cabin door and snowman to standing athletes and keeps spawn silho
   expect(snowman.height / standing).toBeGreaterThanOrEqual(1.35);
   expect(snowman.height / standing).toBeLessThanOrEqual(1.5);
 
-  for (const spawn of SNOW_SPAWNS) {
+  for (const spawn of [...snowballSpawnMarks(7), ...snowballSpawnMarks(8)]) {
     const foot = projectCourt(spawn.x, spawn.y, "snowball");
     for (const prop of SNOW_COVER) {
       const frame = atlas.frames[`winter.${prop.kind}`];

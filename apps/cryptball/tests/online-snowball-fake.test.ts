@@ -4,7 +4,10 @@ import {
   decodeSnapshot, encodeSnapshot, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS,
   NETWORK_LIMITS,
 } from "../protocol";
-import { WinterFakes } from "../src/snowball-visuals";
+import { snowballChargeFromSpeed } from "../sim/modes/snowball/flight";
+import { SNOWBALL_CHARGE_TICKS, SNOWBALL_THROW_TICKS } from "../sim/modes/snowball/spec";
+import { aimHeading, RULES } from "../sim/rules";
+import { WinterFakes, WinterSnaps } from "../src/snowball-visuals";
 import type { CommandFrame } from "../sim/contract";
 
 for (const sport of ["snowball", "snowball-teams"] as const) describe(sport, () => {
@@ -26,6 +29,48 @@ for (const sport of ["snowball", "snowball-teams"] as const) describe(sport, () 
     }
     return { room, send };
   }
+
+  it.each([14, 15, 19, 20, 32])("sends the executed charge to players and viewers after a %i tick hold", held => {
+    const { room, send } = match();
+    const actor = room.peers.get("p0")!.playerId;
+    const origin = room.session.observe().players.find(p => p.id === actor)!;
+    const aim = aimHeading(-origin.x, -origin.y);
+    for (let t = 0; t < held - 1; t++) {
+      expect(send("p0", { aim, strikePressed: t === 0, strikeHeld: true })).toBe(true);
+      room.advance();
+    }
+    room.advance(); // No fresh packet. The server carries the previous held input.
+    // A release arriving one tick late must use the actual execution tick.
+    // At 15 and 20 ticks this changes whether the shot earns a snap.
+    expect(send("p0", { aim, strikeReleased: true }, 0)).toBe(true);
+    room.advance();
+    for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) {
+      expect(send("p0", {})).toBe(true);
+      room.advance();
+    }
+    const events = room.session.drainEvents();
+    for (const snapshot of [room.snapshot("p0", events), room.snapshot("p1", events), room.observerSnapshot(events)]) {
+      const launches = decodeSnapshot(encodeSnapshot(snapshot)).events.filter(e =>
+        e.playerId === actor && (e.type === "snowball-throw" || e.type === "dodge-throw"));
+      expect(launches).toHaveLength(1);
+      const shot = launches[0];
+      const charge = shot.type === "snowball-throw"
+        ? snowballChargeFromSpeed(Number(shot.vx), Number(shot.vy), RULES.hz)
+        : shot.charge;
+      expect(charge).toBe(Math.min(held, SNOWBALL_CHARGE_TICKS));
+    }
+
+    // A remote client may first see the confirmed release several ticks
+    // into flight, after the one-step muzzle coordinates have been retired.
+    for (let i = 0; i < 3; i++) room.advance();
+    const current = room.session.observe();
+    const snaps = new WinterSnaps();
+    snaps.begin(current, decodeSnapshot(encodeSnapshot(room.snapshot("p1", events))).events, false);
+    const cue = current.snowball
+      ? snaps.sampleRoyale(current, current.snowball.shots.find(s => s.ownerId === actor)!, 3)
+      : snaps.sampleTeams(current, current.dodge!.balls.find(b => b.mode.passerId === actor)!, 3, 60);
+    expect(cue).toBe(held === 15 || held === 19 ? "wake" : undefined);
+  });
 
   it("executes simultaneous moving fakes once and sends the cue to spectators without replaying the button", () => {
     const { room, send } = match();

@@ -180,13 +180,15 @@ test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', asy
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Battle Royale', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '4v4', exact: true }).click();
+  await page.getByRole('button', { name: 'Teams', exact: true }).click();
   await page.getByRole('combobox', { name: 'Side', exact: true }).selectOption({ label: 'Foxes' });
   await page.getByRole('button', { name: 'Next character' }).click();
   await expect(page.locator('.snow-character-portrait')).toHaveAttribute('src', /keeper-ember\.png$/);
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
   const canvas = page.locator('canvas');
-  await expect(page.locator('#prompt')).toHaveText(/YOU: FOXES · THROWS IN/);
+  await expect(page.locator('#prompt')).toHaveText(/ROUND 1 · THROWS IN/);
+  await expect(canvas).toHaveAttribute('data-snowball-local', 'player-4');
+  await expect(page.locator('#opening-you')).toBeHidden();
   await expect(canvas).toHaveAttribute('data-rendered-players', '8');
   await expect(canvas).toHaveAttribute('data-rendered-balls', '8');
   await expect.poll(() => canvas.evaluate(node => JSON.parse(node.dataset.ballPositions!).map((ball: { holder: string }) => ball.holder).sort())).toEqual(
@@ -195,6 +197,7 @@ test('Snowball defaults to Battle Royale and starts 4v4 on the chosen side', asy
   await page.screenshot({ path: info.outputPath('snowball-teams-desktop.png') });
   await active(page);
   await expect(page.locator('#game')).toHaveAttribute('data-controlled-id', 'player-4');
+  await expect(canvas).toHaveAttribute('data-snowball-local', 'player-4');
   await expect(page.locator('#game')).toHaveAttribute('data-dodge-lives', /^(?:[0-3],){7}[0-3]$/);
   expect(errors).toEqual([]);
 });
@@ -204,14 +207,16 @@ async function startWinterCourt(page: Page, mode: 'snowball' | 'snowball-teams')
   await page.clock.setFixedTime(new Date('2026-12-10T15:00:00Z'));
   await page.goto('/games/cryptball/?sport=snowball');
   await page.getByRole('button', { name: 'Single player', exact: true }).click();
-  if (mode === 'snowball-teams') await page.getByRole('button', { name: '4v4', exact: true }).click();
+  if (mode === 'snowball-teams') await page.getByRole('button', { name: 'Teams', exact: true }).click();
   await page.getByRole('button', { name: 'Begin', exact: true }).click();
   await active(page);
   await expect(page.locator('canvas')).toHaveAttribute('data-rendered-players', '8');
 }
 
+const ready = /MOUSE AIMS · CLICK TO THROW$/;
 const packing = /PACKING \d+%/;
-const empty = /STAND STILL.*PACK/;
+const empty = /EMPTY · STOP · .* TO PACK/;
+const snowballPrompt = (page: Page) => page.locator('#mode-hud [role=status]');
 
 for (const mode of ['snowball', 'snowball-teams'] as const) {
   test(`${mode} uses the standard controller to throw, pack, duck and dive`, async ({ page }) => {
@@ -219,16 +224,17 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       const pad = {
         connected: true, mapping: 'standard', index: 0,
         axes: [0, 0, 0, 0],
-        buttons: Array.from({ length: 6 }, () => ({ pressed: false })),
+        buttons: Array.from({ length: 8 }, () => ({ pressed: false, value: 0 })),
       };
       Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
     });
     const setButton = (index: number, pressed: boolean) => page.evaluate(([index, pressed]) => {
-      const button = navigator.getGamepads()[0]!.buttons[index] as { pressed: boolean };
+      const button = navigator.getGamepads()[0]!.buttons[index] as { pressed: boolean; value: number };
       button.pressed = pressed;
+      button.value = Number(pressed);
     }, [index, pressed] as const);
     await startWinterCourt(page, mode);
-    const game = page.locator('#game'), prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+    const game = page.locator('#game'), prompt = snowballPrompt(page);
 
     await setButton(0, true);
     await expect(game).toHaveAttribute('data-charging', 'true');
@@ -236,15 +242,19 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await expect(game).toHaveAttribute('data-charging', 'false');
     await setButton(3, false);
     await setButton(0, false);
-    await expect(prompt).toContainText('A / RT · TAP TO THROW');
-    await setButton(0, true);
+    await expect(prompt).toContainText('RIGHT STICK AIMS · TAP RT TO THROW');
+    await setButton(7, true);
     await expect(prompt).toHaveText(/RELEASE TO THROW$/);
-    await setButton(0, false);
-    await expect(prompt).toContainText('STAND STILL · A / RT / X TO PACK');
+    await setButton(7, false);
+    await expect(prompt).toContainText('EMPTY · STOP · TAP RT TO PACK');
     await setButton(2, true);
     await expect(prompt).toHaveText(packing);
     await setButton(2, false);
-    await expect(prompt).toHaveText(/A \/ RT · TAP TO THROW, HOLD TO CHARGE/);
+    await expect(prompt).toContainText('TAP RT AGAIN TO THROW');
+    await setButton(0, true);
+    await expect(game).toHaveAttribute('data-charging', 'true');
+    await setButton(0, false);
+    await expect(prompt).toHaveText(/(?:^| · )EMPTY$/);
     await setButton(4, true);
     await expect(game).toHaveAttribute('data-controlled-action', 'duck');
     await setButton(4, false);
@@ -252,11 +262,14 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await expect(game).toHaveAttribute('data-controlled-action', mode === 'snowball' ? 'dodge' : 'slide');
     await setButton(5, false);
     await expect(page.locator('#slide-status')).toHaveText('RB · DIVE');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'How to play', exact: true }).click();
+    await expect(page.getByText(/Run with the left stick and aim with the right stick/)).toBeVisible();
+    await expect(page.getByText(/press A, RT or X to pack/)).toBeVisible();
   });
 }
 
 for (const mode of ['snowball', 'snowball-teams'] as const) {
-  const ready = mode === 'snowball' ? /TAP TO THROW/ : /PACKED/;
 
   for (const armed of [true, false]) {
     test(`${mode} right mouse dives on press while ${armed ? 'armed' : 'empty'}`, async ({ page }) => {
@@ -278,7 +291,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       const revision = atlasRequests[0]!.searchParams.get('v');
       expect(revision).toBeTruthy();
       expect(atlasRequests.every(url => url.searchParams.get('v') === revision)).toBe(true);
-      const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+      const prompt = snowballPrompt(page);
       const slide = page.locator('#slide-status');
       const bounds = (await page.locator('canvas').boundingBox())!;
       const x = bounds.x + bounds.width * .24, y = bounds.y + bounds.height * .55;
@@ -319,7 +332,16 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       if (armed) {
         await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'How to play', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Essentials' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Tricks' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Rules' })).toBeVisible();
+        await expect(page.getByText(/blue halfway mark.*snap throw.*Damage stays the same/)).toBeVisible();
         await expect(page.getByText(/Right-click or press Space to dive/)).toBeVisible();
+        await page.setViewportSize({ width: 844, height: 390 });
+        await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeInViewport({ ratio: 1 });
+        await page.getByRole('heading', { name: 'Rules' }).scrollIntoViewIfNeeded();
+        await expect(page.getByRole('heading', { name: 'Rules' })).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width: 1280, height: 720 });
         await page.getByRole('button', { name: 'Back', exact: true }).click();
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
         await page.getByText('Controls', { exact: true }).click();
@@ -332,7 +354,8 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await startWinterCourt(page, mode);
     const canvas = page.locator('canvas');
     const game = page.locator('#game');
-    const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+    const prompt = snowballPrompt(page);
+    await expect(prompt).toContainText('FACE YOUR TARGET · TAP J TO THROW');
     await page.keyboard.press('j');
     await expect(prompt).toHaveText(empty);
 
@@ -350,7 +373,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await canvas.click({ position: { x: 620, y: 340 } });
     await expect(prompt).toHaveText(packing);
     await page.screenshot({ path: info.outputPath('desktop-packing.png') });
-    await expect(prompt).toHaveText(ready);
+    await expect(prompt).toContainText('CLICK AGAIN TO THROW');
     await expect(game).toHaveAttribute('data-charging', 'false');
     await page.screenshot({ path: info.outputPath('desktop-ready.png') });
   });
@@ -358,7 +381,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
   test(`${mode} desktop dive cancels packing`, async ({ page }) => {
     await startWinterCourt(page, mode);
     const game = page.locator('#game');
-    const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+    const prompt = snowballPrompt(page);
     await page.keyboard.press('j');
     await expect(prompt).toHaveText(empty);
 
@@ -373,17 +396,19 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
   test(`${mode} holds primary to pack only once`, async ({ page }) => {
     await startWinterCourt(page, mode);
     const game = page.locator('#game');
-    const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+    const prompt = snowballPrompt(page);
     await page.keyboard.press('j');
     await expect(prompt).toHaveText(empty);
 
     await page.keyboard.down('j');
     await expect(prompt).toHaveText(packing);
-    await expect(prompt).toHaveText(ready);
+    await expect(prompt).toContainText('TAP J AGAIN TO THROW');
     await expect(game).toHaveAttribute('data-charging', 'false');
     await page.keyboard.up('j');
     await page.waitForTimeout(200);
-    await expect(prompt).toHaveText(ready);
+    await expect(prompt).toContainText('TAP J AGAIN TO THROW');
+    await page.keyboard.press('j');
+    await expect(prompt).toHaveText(/(?:^| · )EMPTY$/);
   });
 
   test(`${mode} holds crouch with C`, async ({ page }) => {
@@ -425,19 +450,18 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
         localStorage.setItem('cryptball-preferences', JSON.stringify({ leftHanded: true }));
       });
       await startWinterCourt(page, mode);
-      const prompt = page.locator(mode === 'snowball' ? '#mode-hud [role=status]' : '#prompt');
+      const prompt = snowballPrompt(page);
       const game = page.locator('#game');
       const bounds = (await page.locator('canvas').boundingBox())!;
       const action = { id: 2, x: bounds.x + bounds.width * (mirrored ? .27 : .73), y: bounds.y + bounds.height * .54 };
       const actionTap = () => page.touchscreen.tap(action.x, action.y);
       await expect(game).toHaveAttribute('data-left-handed', String(mirrored));
 
-      const label = page.locator('.snow-action-label');
-      await expect(label).toBeVisible();
-      await expect(label).toHaveText('Tap or hold to throw');
+      const half = mirrored ? 'LEFT' : 'RIGHT';
+      await expect(prompt).toBeVisible();
+      await expect(prompt).toContainText(`${half} SIDE · DRAG TO AIM · TAP TO THROW`);
       await actionTap();
-      await expect(prompt).toHaveText(empty);
-      await expect(label).toHaveText('Tap to pack');
+      await expect(prompt).toContainText(`EMPTY · STOP · TAP ${half} TO PACK`);
 
       await actionTap();
       await expect(prompt).toHaveText(packing);
@@ -448,23 +472,19 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [drag] });
       await expect.poll(() => game.getAttribute('data-player-y')).not.toBe(yBefore);
       await expect(prompt).toHaveText(empty);
-      await expect(label).toHaveText('Stop to pack');
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [drag, action] });
       const movingTick = Number(await game.getAttribute('data-tick'));
       await expect.poll(async () => Number(await game.getAttribute('data-tick'))).toBeGreaterThan(movingTick + 6);
-      await expect(label).toHaveText('Stop to pack');
       await expect(prompt).toHaveText(empty);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await active(page);
-      await expect(label).toHaveText('Tap to pack');
       await expect(prompt).toHaveText(empty);
 
       await actionTap();
       await expect(prompt).toHaveText(packing);
       await page.screenshot({ path: info.outputPath('touch-packing.png') });
-      await expect(prompt).toHaveText(ready);
+      await expect(prompt).toContainText(`TAP ${half} AGAIN TO THROW`);
       await expect(game).toHaveAttribute('data-charging', 'false');
-      await expect(label).toHaveText('Tap or hold to throw');
       await page.screenshot({ path: info.outputPath('touch-ready.png') });
     });
   });
@@ -483,7 +503,7 @@ test('Snowball practice fake keeps the packed ball through mouse release', async
   await expect(game).toHaveAttribute('data-charging', 'false');
   await page.mouse.up();
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
-  await expect(page.locator('#mode-hud [role=status]')).toContainText('TAP TO THROW');
+  await expect(snowballPrompt(page)).toContainText('MOUSE AIMS · CLICK TO THROW');
   await page.mouse.click(770, 380);
   await expect(game).toHaveAttribute('data-controlled-action', 'empty');
 });
@@ -514,7 +534,7 @@ test.describe('Snowball 4v4 portrait touch', () => {
         JSON.stringify({ leftHanded, snowballTeamFollow: true })), leftHanded);
       await page.goto('/games/cryptball/?sport=snowball');
       await page.getByRole('button', { name: 'Single player', exact: true }).click();
-      await page.getByRole('button', { name: '4v4', exact: true }).click();
+      await page.getByRole('button', { name: 'Teams', exact: true }).click();
       await page.getByRole('button', { name: 'Begin', exact: true }).click();
       await page.locator('#portrait-continue').click();
       await active(page);
@@ -537,7 +557,7 @@ test.describe('Snowball 4v4 portrait touch', () => {
       await page.goto('/games/cryptball/?sport=snowball');
       const button = (name: string) => page.getByRole('button', { name, exact: true });
       await button('Practice').click();
-      await button('4v4').click();
+      await button('Teams').click();
       await button('Begin').click();
       await page.locator('#portrait-continue').click();
       await active(page);
@@ -555,7 +575,8 @@ test.describe('Snowball 4v4 portrait touch', () => {
       await expect(game).toHaveAttribute('data-charging', 'false');
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await expect(button('Fake')).toBeHidden();
-      await expect(page.locator('#prompt')).toContainText('PACKED');
+      const half = leftHanded ? 'LEFT' : 'RIGHT';
+      await expect(snowballPrompt(page)).toContainText(`${half} SIDE · DRAG TO AIM · TAP TO THROW`);
     });
   }
 });

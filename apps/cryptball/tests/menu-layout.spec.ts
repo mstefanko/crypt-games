@@ -142,7 +142,7 @@ test("portrait setup enters the full viewport and pause resumes play", async ({ 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("checkbox", { name: "Always show the whole Snowball FFA yard" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Battle Royale: always show the whole yard" })).toBeVisible();
   expect(await stage.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
@@ -164,7 +164,7 @@ test("the whole-yard Snowball preference applies in a match and survives reload"
   await expect(canvas).toHaveAttribute("data-camera-mode", "follow");
   await page.getByRole("button", { name: "Pause game", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const preference = page.getByRole("checkbox", { name: "Always show the whole Snowball FFA yard" });
+  const preference = page.getByRole("checkbox", { name: "Battle Royale: always show the whole yard" });
   await preference.check();
   await expect(canvas).toHaveAttribute("data-camera-mode", "overview");
   await page.reload();
@@ -172,18 +172,25 @@ test("the whole-yard Snowball preference applies in a match and survives reload"
   await expect(preference).toBeChecked();
 });
 
-test("Snowball 4v4 follow is opt-in and returns to the whole yard in landscape", async ({ page }) => {
+test("Snowball Teams offers portrait follow before Begin and in pause", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/games/cryptball/?sport=snowball");
   await page.getByRole("button", { name: "Single player", exact: true }).click();
-  await page.getByRole("button", { name: "4v4", exact: true }).click();
+  await page.getByRole("button", { name: "Teams", exact: true }).click();
+  await expect(page.getByText(/face your target and tap J/)).toBeVisible();
+  const preference = page.getByRole("checkbox", { name: "Teams: follow my player in portrait" });
+  await expect(preference).toBeVisible();
+  await expect(preference).not.toBeChecked();
   await page.getByRole("button", { name: "Begin", exact: true }).click();
   const canvas = page.locator("canvas");
   await expect(canvas).toHaveAttribute("data-camera-mode", "overview", { timeout: 30000 });
   await page.getByRole("button", { name: "Pause game", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Follow my player in portrait Snowball 4v4" }).check();
+  await preference.check();
   await expect(canvas).toHaveAttribute("data-camera-mode", "follow");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(preference).toBeChecked();
   await page.setViewportSize({ width: 700, height: 345 });
   await expect(canvas).toHaveAttribute("data-camera-mode", "overview");
+  await expect(preference).toBeVisible();
+  await expect(preference).toBeChecked();
 });
