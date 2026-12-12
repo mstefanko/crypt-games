@@ -40,5 +40,6 @@ export function snowballSplatMaterial(event: CryptballEvent) {
     case "yard-spruce":
       return "wood";
   }
-  return event.contact === "wall" ? "wood" : "powder";
+  // Teams reports the outer snowbanks as wall contacts.
+  return "powder";
 }

@@ -157,6 +157,31 @@ for (const teams of [false, true]) {
   });
 }
 
+test("Snowball reaches the new foreground route and slides along the bank in overview", async ({ page }, info) => {
+  // Start just in front of the snow ramp with an unobstructed route to the left bank.
+  await page.clock.setFixedTime(new Date("2026-12-10T15:00:00.007Z"));
+  await page.goto("/games/cryptball/?sport=snowball&renderer=three");
+  await begin(page);
+  await registered(page);
+  const game = page.locator("#game");
+  const camera = () => page.locator(hud).evaluate(el =>
+    [el.dataset.cameraMode, el.dataset.cameraX, el.dataset.cameraY, el.dataset.cameraScale]);
+  const initial = await camera();
+  expect(initial[0]).toBe("overview");
+  await page.keyboard.down("s");
+  await expect(game).toHaveAttribute("data-player-y", String(87 * 256));
+  await page.keyboard.up("s");
+  await page.keyboard.down("a");
+  await expect(game).toHaveAttribute("data-player-x", String(-245 * 256));
+  await page.keyboard.up("a");
+  // Continuing to push left along the cut also moves the player upfield.
+  const y = Number(await game.getAttribute("data-player-y"));
+  expect(y).toBeGreaterThan(62 * 256);
+  expect(y).toBeLessThanOrEqual(78_873 - 245 * 256);
+  expect(await camera()).toEqual(initial);
+  await page.screenshot({ path: info.outputPath("near-bank.png") });
+});
+
 test("a missing vista only disables the optional court", async ({ page }) => {
   let failed = false;
   await page.route("**/diorama/alpenglow.webp*", route => {

@@ -1,4 +1,5 @@
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
+import { birchBend, loft, oval, type Vertex } from "./winter-cover-shapes";
 import { randomSequence, tint, WinterMesh, type Point } from "./winter-mesh";
 
 type Cover = (typeof SNOW_COVER)[number];
@@ -9,272 +10,363 @@ const bark = [0x9d644b, 0xb98060, 0x7f503f, 0x694252, 0x874d42, 0xab7051];
 const wood = 0x905a47;
 const endgrain = 0xc99163;
 const iron = 0x494062;
-const teal = 0x4da991;
-const spruceGreen = [0x327768, 0x2f6962, 0x38746d, 0x2b625f];
+const gold = 0xe5a341;
+const goldLight = 0xffca61;
+const rails = [0x713c3a, 0x904638, 0xaf583e, 0xbc684b, 0xc77a54, 0x9d4c3a, 0x743934, 0x653a3d];
+// A left-to-right beam wraps from the front down under the pad. Facets
+// eight and nine catch the sky. The gold face stays legible from above.
+const leather = [0xce7b28, 0x96502d, 0x82402c, 0xa95f26, 0xc9812e, gold,
+  0xeab052, 0xf0b94f, 0xffdb79, goldLight, 0xf7b53f, 0xec962a];
+const binding = [0x914831, 0x914831, 0x78362e, 0x72322a, 0x78362e, 0x914831,
+  0xb4572a, 0xc5622e, 0xeb9040, 0xec8b37, 0xb4572a, 0x98452d];
 
 function nail(mesh: WinterMesh, x: number, y: number, h: number) {
   mesh.block(x, y, h, 1, .4, .85, iron, 0x9a8c9b);
 }
 
-function ties(mesh: WinterMesh, cover: Cover, height: number) {
-  for (const direction of [-1, 1]) for (const side of [-1, 1]) {
-    const x = cover.x + side * (cover.width / 2 - 7);
-    const y = cover.y + direction * cover.depth / 2;
-    mesh.block(x, y - direction * 1.1, height - 1, 4.8, 2.1, 1.5, 0x2d766e, 0xa2e6cd, .3);
-    mesh.quad([x - 2.4, y, height - .4], [x + 2.4, y, height - .4],
-      [x + 1.8, y + direction * .32, height - 4], [x - 1.6, y + direction * .32, height - 4.7], teal, 0x1d5e66);
-    mesh.quad([x - 1.8, y + direction * .33, height - 1.5], [x + 1.7, y + direction * .33, height - 1.5],
-      [x + 1.7, y + direction * .33, height - 2.1], [x - 1.8, y + direction * .33, height - 2.1], 0xb6e8d6);
-  }
+function foundation(mesh: WinterMesh, p: Cover) {
+  // A collar of wind-packed snow touches all four collision faces at ground level.
+  const rim = (scale: number, lift: number, color: number) => Array.from({ length: 16 }, (_, i): Vertex => {
+    const angle = i * Math.PI / 8;
+    const round = (n: number) => Math.sign(n) * Math.pow(Math.abs(n), .66);
+    return [[p.x + round(Math.cos(angle)) * p.width * scale / 2,
+      p.y + round(Math.sin(angle)) * p.depth * scale / 2, lift], color];
+  });
+  loft(mesh, [rim(1, 0, 0xa8b0d1), rim(1, .4, 0xb3bcdb), rim(.79, 1.22, 0xd7dbef),
+    [[[p.x, p.y, 1.5], 0xa4aed1]]]);
 }
 
 function mound(mesh: WinterMesh, p: Cover) {
-  // Shovel-cut face, blue compacted layers and wind-shaped powder on top.
-  mesh.block(p.x, p.y, 0, p.width, p.depth, 7.3, 0x838fb8, 0xbfc7e4, .85);
-  mesh.rings(p.x, p.y - .5, p.width * .476, p.depth * .46, 14,
-    [[4, 1, 0x8397c7], [9, .99, 0xa9bee0], [12.7, .94, 0xd0def2],
-      [15, .69, snow], [16, .33, white], [16, 0, white]], 1001, .065);
-  for (const direction of [-1, 1]) {
-    const face = p.y + direction * (p.depth / 2 - 1.2);
-    const edge: Point[] = [[p.x - 20, face - direction, 10.1], [p.x - 12, face, 12.6],
-      [p.x + 5, face + direction * .8, 13.2], [p.x + 21, face - direction * 1.1, 11.3]];
-    for (let i = 1; i < edge.length; i++) {
-      const a = edge[i - 1]!, b = edge[i]!;
-      mesh.quad(a, b, [b[0], b[1] + direction * .14, b[2] - 1.15], [a[0], a[1], a[2] - .65],
-        0xdce7f7, 0x9cafd6);
+  foundation(mesh, p);
+  // The smooth chute runs over the crest in both directions. Powder shoulders
+  // curl down over its edges, leaving a blue ribbon of compressed snow.
+  const shape = [
+    [-1, .08, 0], [-.91, .66, .47], [-.73, .93, .92], [-.47, .98, .9],
+    [-.36, .91, .27], [-.28, .93, .03], [0, 1, .26], [.28, .92, .02],
+    [.36, .90, .21], [.50, .97, .9], [.76, .87, .72], [.92, .59, .17], [1, .08, 0],
+  ];
+  const profile = [[-1, .035], [-.82, .15], [-.59, .42], [-.34, .74], [-.14, .96],
+    [0, 1], [.16, .97], [.39, .74], [.64, .40], [.85, .14], [1, .035]];
+  const ribs = shape.map(([across, mass, powder], i) => profile.map(([along, rise]): Vertex => {
+    const rollingEdge = 1 - .075 * powder * Math.abs(along);
+    const depth = along * rollingEdge
+      + .058 * Math.sin(i * .83) * (1 - Math.abs(along)) * Math.min(1, Math.abs(across) * 3);
+    const height = .55 + (p.height - .55) * mass * rise;
+    const pack = tint(0x7488ba, 0xd7def3, Math.min(1, .22 + rise * .48 + along * .12));
+    const drift = tint(0xa4afda, 0xffeef4, .26 + rise * .64);
+    const width = p.width / 2 * (1 - .092 * Math.abs(along));
+    return [[p.x + across * width, p.y + depth * p.depth / 2, height], tint(pack, drift, powder)];
+  }));
+  for (let col = 1; col < ribs.length; col++) {
+    const a = ribs[col - 1]!, b = ribs[col]!;
+    for (let row = 1; row < a.length; row++) {
+      const [q, qc] = a[row - 1]!, [r, rc] = b[row - 1]!;
+      const [s, sc] = b[row]!, [t, tc] = a[row]!;
+      mesh.shadedQuad(q, r, s, t, [qc, rc, sc, tc]);
     }
   }
-  ties(mesh, p, 13.8);
-}
-
-function crib(mesh: WinterMesh, p: Cover) {
-  const left = p.x - p.width / 2;
-  const right = p.x + p.width / 2;
-  mesh.block(p.x, p.y, 0, p.width, p.depth, 1.15, ice, 0xc7cde9, .35);
+  for (const [a, b, h, wide, deep, rise] of [
+    [-20.6, 5.2, 1.6, 5.9, 4.2, 2.8], [-22.1, -4.8, 1.03, 4.25, 4.4, 2.9],
+    [20.9, -.5, 1.4, 5.6, 5.91, 3.35], [20.3, 6.4, 1, 5.6, 3.9, 2.33],
+  ]) {
+    oval(mesh, [p.x + a, p.y + b, h], [wide, deep, rise], 0x9faed4, 0xe4e4f4, 10, 5);
+  }
   for (const side of [-1, 1]) {
-    mesh.block(p.x + side * (p.width / 2 - 4), p.y, 0, 3.6, p.depth, 2.3, 0x5d4054, 0x91664d, .2);
-    for (const depth of [-1, 1])
-      mesh.block(p.x + side * (p.width / 2 - 1.6), p.y + depth * (p.depth / 2 - 1.55),
-        1, 3.2, 3.1, 12, wood, endgrain, .3);
+    const x = p.x + side * 23.8, y = p.y + 7.4 + side * .67;
+    mesh.beam([x - side * .65, y, 1.8], [x, y, 14.7], .87, .57, 6, rails);
+    oval(mesh, [x, y, 15], [1.01, .82, 1], 0xbf782c, 0xffdc80, 8, 4);
+    const a: Point = [x, y, 14.1], b: Point = [x - side * 4.6, y + .64, 13.5];
+    const c: Point = [x - side * 10.2, y + .85, 11.5], d: Point = [x, y, 7.1];
+    const e: Point = [x - side * 4.6, y + .64, 9.35];
+    mesh.shadedQuad(a, b, e, d, [0xffb933, 0xffc640, 0xef861c, 0xb05121]);
+    mesh.triangle(b, c, e, 0xffc640, 0xffac16, 0xef861c);
   }
-  for (let row = 0; row < 3; row++) {
-    const offsets = row === 1 ? [-5.9, 0, 5.9] : [-6.4, -.3, 5.9];
-    offsets.forEach((offset, i) => {
-      const x0 = left + (row * 2 + i) % 3 * .8;
-      const x1 = right - (row + i * 2) % 3 * .72;
-      const h = 4 + row * 3.9;
-      mesh.beam([x0, p.y + offset, h], [x1, p.y + offset, h + .17], 3.05, 2.75, 8, bark, endgrain);
-      for (const [x, step] of [[x0, -.035], [x1, .035]]) {
-        mesh.beam([x, p.y + offset, h], [x + step, p.y + offset, h], 1.77, 1.77, 8, [0xa96d51], 0xa96d51);
-        mesh.beam([x + step, p.y + offset, h], [x + step * 2, p.y + offset, h], 1.25, 1.25, 7, [0xd09c6c], 0xd09c6c);
-      }
-      if (row === 2) {
-        const breakX = p.x + (i - 1) * 8;
-        for (const [a, b] of [[x0 + .6, breakX - .7], [breakX + .9, x1 - .5]]) {
-          mesh.rings((a + b) / 2, p.y + offset, (b - a) / 2, 3, 9,
-            [[12.6, 1, ice], [14.9, .97, snow], [16, .54, white], [16, 0, white]], 191 + i);
-        }
-      }
-    });
-  }
-  ties(mesh, p, 14.4);
 }
 
-function shed(mesh: WinterMesh, p: Cover) {
+function hurdle(mesh: WinterMesh, p: Cover) {
+  foundation(mesh, p);
   const { x, y } = p;
-  mesh.block(x, y, 0, p.width, p.depth, 7.1, 0x5a4a64, 0x89777e, .4);
-  // Short elevated platform with a pair of readable approaches along the play axis.
+  const post = p.width / 2 - 3.1;
+  mesh.block(x, y, 1.8, 2 * post, 8, 3.4, 0x8b4237, 0xba6846, .61);
+  mesh.beam([x - post, y, 11.8], [x + post, y, 11.8], 2.73, 2.73, 10, rails);
   for (const side of [-1, 1]) {
-    const a = x + side * 13.15;
-    for (const edge of [-1, 1]) {
-      const b = y + edge * 7.65;
-      mesh.block(a, b, 0, 4.5, 3.9, 13.1, wood, endgrain, .35);
-      nail(mesh, a, b + edge * 1.99, 6.5);
-      nail(mesh, a, b + edge * 1.99, 10.5);
+    const a = x + side * post;
+    mesh.block(a, y, .7, 5.8, 9.6, 12.6, 0x8e4135, 0xc67549, .57);
+    mesh.block(a, y, 11.7, 6.2, 10.4, 2.25, 0xb77935, goldLight, .39);
+    oval(mesh, [a - side * .15, y - side * .4, 13.75], [3.05, 5.04, 2.25],
+      0xa4add1, 0xffeff4, 10, 5);
+    oval(mesh, [x + side * 12.15, y - side * .22, 13.55], [5.5, 2.28, 1.36],
+      0x9da9cb, white, 10, 5);
+    for (const face of [-1, 1]) {
+      oval(mesh, [a - side * 1.4, y + face * 4.6, 1.3], [4.6, 3.2, 2.3], 0xa2afd3, white, 8, 4);
+      const b = y + face * 4.83;
+      mesh.quad([a, b, 10.6], [a + 1.25, b, 8.65], [a, b, 6.4], [a - 1.25, b, 8.65],
+        goldLight, gold);
     }
-    mesh.block(a, y, 7.2, 4.3, 17.8, 1.7, 0x674759, 0xa97768, .27);
-    mesh.beam([a, y - 7.4, 5.3], [a, y + 7.4, 12], 1.15, 1.15, 4, bark);
-    mesh.block(a, y, 11, 4.4, 18.7, 3.2, wood, endgrain, .3);
-    mesh.rings(a, y, 2.2, 9.3, 8, [[14.1, 1, ice], [15.8, .91, snow], [16, 0, white]], 24 + side);
   }
-  for (let i = 0; i < 6; i++) {
-    mesh.block(x - 10.1 + i * 4.05, y, 12.5, 3.82, 8.4, 2.6, wood, i % 2 ? 0xb08060 : 0xc19672, .18);
-    if (i !== 2 && i !== 3)
-      mesh.block(x - 10.1 + i * 4.05, y + (i % 2 ? 1 : -1), 15.08, 3.36, 4.9, .92, ice, snow, .31);
+
+  // Broad leather pad and raised binding on the only playable rail.
+  const left: Point = [x - 7.8, y, 11.95], right: Point = [x + 7.8, y, 11.95];
+  const padRadius = (p.height - left[2]) / Math.cos(Math.PI / 12);
+  mesh.beam(left, right, padRadius, padRadius, 12, leather);
+  for (const offset of [-6.7, 6.7]) {
+    mesh.beam([x + offset - .66, y, 11.93], [x + offset + .66, y, 11.93],
+      padRadius + .02, padRadius + .02, 12, binding);
   }
-  for (const dir of [-1, 1]) {
+  for (const face of [-1, 1]) {
+    const seam = (a: number, h: number): Point => [x + a, y + face * 4, h];
     for (const side of [-1, 1]) {
-      const a = x + side * 7;
-      mesh.beam([a, y + dir * 9.2, .65], [a, y + dir * 4.15, 14.7], 1.13, 1.04, 4,
-        [0x285c61, 0x458f82, 0x64b5a0, 0x386f70]);
-    }
-    for (let i = 0; i < 4; i++) {
-      const h = 2.4 + i * 3.1;
-      const b = y + dir * (9.5 - i * 1.31);
-      mesh.block(x, b, h, 14.6, 1.8, 1.3, 0x406e6a, i === 3 ? 0xc9e3bf : 0x83b9a2, .17);
-      for (const side of [-1, 1]) nail(mesh, x + side * 6.3, b + dir * .93, h + .25);
+      mesh.beam(seam(-5.2, 11.55), seam(side * 2.55, 13.2), .16, .16, 4, [0xffe8a3]);
+      mesh.beam(seam(side * 2.55, 13.2), seam(5.2, 11.55), .16, .16, 4, [0xffe8a3]);
     }
   }
 }
 
-// A bank of loose powder softens the corners of the collision footprint.
+function platform(mesh: WinterMesh, p: Cover) {
+  foundation(mesh, p);
+  const { x, y } = p;
+  const timber = [0x2b6670, 0x347f83, 0x57a6a0, 0x2b7379, 0x255564];
+  for (const side of [-1, 1]) {
+    const a = x + side * 12.6;
+    for (const face of [-1, 1]) {
+      const foot: Point = [x + side * 13.6, y + face * 7.8, 1];
+      mesh.beam(foot, [a, y + face * 4, 12.5], 2.55, 2.23, 4, timber);
+      mesh.beam([a, y + face * 6.4, 5], [a, y - face * 1.3, 12.65], 1.15, 1.15, 4, timber);
+    }
+    mesh.block(a, y, 10.9, 5.2, 13.9, 3.9, 0x28737c, 0x54a7a5, .35);
+    oval(mesh, [a, y + side * 1.12, 14.55], [2.63, 5.85, 1.45], 0x9aaacf, white, 10, 5);
+  }
+  for (let board = 0; board < 5; board++) {
+    mesh.block(x + (board - 2) * 4.56, y, 12.15, 4.53, 5.35, 3.85,
+      0x346e75, board % 2 ? 0x5e9b96 : 0x71aaa0, .34);
+  }
+  // Mirrored solid treads keep the full ±7 approach visibly open.
+  for (const face of [-1, 1]) {
+    for (const side of [-1, 1]) {
+      const a = x + side * 8.22;
+      mesh.beam([a, y + face * 9.05, 1.25], [a, y + face * 3.25, 15.05], 1.67, 1.46, 4, timber);
+      mesh.beam([a, y + face * 7.36, 5.3], [a, y + face * 5.5, 10.25], .38, .38, 4, leather);
+    }
+    for (let step = 0; step < 3; step++) {
+      const outer = 9.9 - step * 2.1;
+      const h = 2.15 + step * 3.83;
+      mesh.block(x, y + face * (outer - 1.12), h, 15.65, 2.24, 3.25,
+        0xb87834, step === 1 ? 0xf2bb54 : goldLight, .36);
+    }
+    mesh.block(x, y + face * 3.52, 13.23, 15.65, 1.82, 2.77, 0xc18940, goldLight, .31);
+  }
+}
+
 function snowFoot(mesh: WinterMesh, p: Cover) {
-  mesh.block(p.x, p.y, 0, p.width, p.depth, .8, 0x9ea8cf, 0xbac2e0, .28);
-  mesh.rings(p.x, p.y, p.width * .49, p.depth * .49, 10, [
-    [.55, 1, 0xacb8d9], [1.35, .84, 0xcbd3ed], [2.55, .54, snow], [2.7, 0, ice],
-  ], 93, .1);
+  foundation(mesh, p);
+  oval(mesh, [p.x, p.y, .78], [p.width * .49, p.depth * .48, 1.85], 0xa4aed4, 0xe5e1ed, 10, 4);
 }
 
 function snowman(mesh: WinterMesh, p: Cover) {
   const { x, y } = p;
   snowFoot(mesh, p);
-  mesh.rings(x - .5, y, 8.8, 6.8, 10, [
-    [.15, .62, ice], [4.5, .94, 0xc5ceea], [10.5, 1, snow], [16.4, .74, white], [18.5, .42, snow], [19, 0, snow],
-  ], 26);
-  mesh.rings(x, y, 7.5, 5.75, 10, [
-    [15.4, .61, ice], [20.6, 1, 0xcbd6ee], [27.2, .88, white], [31, .42, snow], [31.25, 0, snow],
-  ], 343);
-  mesh.rings(x + .65, y, 5.6, 5.1, 10, [
-    [28.2, .61, ice], [33, 1, snow], [38.2, .94, white], [41.4, .53, snow], [42.4, 0, snow],
-  ], 67);
-  mesh.rings(x + .65, y, 6.5, 5.5, 10, [[39.1, .95, 0x292b4c], [40.4, 1, 0x534763],
-    [41.1, .69, 0x2f2f4a], [46.5, .62, 0x414059], [47, .51, snow], [47, 0, snow]], 58);
-  mesh.rings(x + .65, y, 4.2, 3.8, 10, [[41, 1, 0xa03d58], [43.2, .98, 0xd36460]], 65, .025);
-  mesh.rings(x + .3, y, 6.15, 5.2, 10, [[28.45, 1, 0xa43f55], [30.6, .99, 0xe27a66]], 51, .05);
-  mesh.quad([x + 3.1, y + 5.13, 30], [x + 5.5, y + 4.7, 29.9], [x + 6.0, y + 5.34, 20],
-    [x + 3.2, y + 5.8, 21], 0xc96160, 0x9e4961);
-  for (let i = 0; i < 4; i++) {
-    const bx = x + 3.25 + i * .65;
-    mesh.beam([bx, y + 5.45, 20.8], [bx + .31, y + 5.62, 18.8 - i * .34],
-      .23, .11, 4, [0xe88a70, 0x9e4961]);
+  const blue = 0x929fcf, blush = 0xffeee7;
+  oval(mesh, [x - .3, y, 8.65], [8.89, 6.85, 8.65], blue, blush, 16, 9);
+  oval(mesh, [x + .15, y, 20.2], [8.02, 6.56, 8.17], 0x98a2cd, blush, 16, 9);
+  oval(mesh, [x + .74, y + .41, 32.15], [6.71, 5.72, 6.93], 0xa0aad2, blush, 16, 9);
+
+  // A cocked felt hat with rolled brim and cranberry grosgrain.
+  const hat = [[-.11, 0, 0x32263d], [0, .95, 0x301e34], [.95, 1, 0x3f2c40],
+    [1.48, .92, 0x544055], [1.51, .65, 0x41354c], [3.28, .646, 0xbc374b],
+    [3.52, .647, 0x78293e], [8.10, .59, 0x383045], [8.795, .50, 0x544459], [8.81, 0, 0x514456]];
+  const hatPoint = (up: number, wide: number, deep: number): Point =>
+    [x + .65 + wide - up * .263, y + .41 + deep - up * .045, 37.28 + up + wide * .248];
+  loft(mesh, hat.map(([up, radius, color]) => Array.from({ length: radius ? 16 : 1 }, (_, i): Vertex => {
+    const angle = (i + .5) * 2 * Math.PI / 16;
+    const shine = .12 + .14 * Math.max(0, Math.sin(angle) - .5 * Math.cos(angle));
+    return [hatPoint(up, radius * 7.6 * Math.cos(angle), radius * 5.78 * Math.sin(angle)),
+      tint(color, color === 0xbc374b ? 0xff775f : 0xa07b79, shine)];
+  })));
+
+  const scarf = 0xd23e48, fold = 0x922842;
+  const collar = [[25.3, .87, fold], [26.1, .99, scarf], [27.65, 1, 0xe25252],
+    [28.4, .87, 0xe96959], [28.45, .76, fold]];
+  loft(mesh, collar.map(([h, span, color]) => Array.from({ length: 16 }, (_, i): Vertex => {
+    const angle = (i + .5) * 2 * Math.PI / 16;
+    return [[x + .38 + 6.78 * span * Math.cos(angle), y + 5.86 * span * Math.sin(angle),
+      h + .32 * Math.cos(angle + .3)], tint(color, fold, .27 * (1 - Math.sin(angle)))];
+  })));
+  oval(mesh, [x + 4.45, y + 4.97, 27], [2, 1.38, 1.53], fold, 0xf46755, 10, 5);
+  const ribbons = [
+    [[4.5, 4.8, 27.2, 1.22], [7.3, 5.6, 26.8, 1.6], [10.5, 5.44, 25.1, 1.68],
+      [13.8, 5.02, 25.25, 1.69], [16.8, 4.58, 23.7, 1.62]],
+    [[4.65, 4.5, 26.5, 1.13], [7.6, 5.17, 24.9, 1.26], [9.5, 5.59, 22.2, 1.43],
+      [12.15, 5.1, 20.3, 1.36]],
+  ];
+  for (const ribbon of ribbons) {
+    loft(mesh, ribbon.map(([a, b, h, w]): Vertex[] => [
+      [[x + a - .2, y + b, h + w], 0xf2755e],
+      [[x + a, y + b + .67, h + w * .39], scarf],
+      [[x + a + .55, y + b + .15, h - w], fold],
+      [[x + a + .1, y + b - .36, h - w * .18], 0xa53046],
+    ]));
+    const [a, b, h, w] = ribbon[ribbon.length - 1]!;
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3, z = h + w * (.82 - t * 1.64);
+      mesh.beam([x + a + t * .44, y + b + .17, z], [x + a + 1.22 + t * .61, y + b, z - .68],
+        .18, .12, 4, [scarf, 0xe76756, fold]);
+    }
   }
-  for (const h of [21, 25]) mesh.block(x - .6, y + 5.65, h, 1.25, .75, 1.2, iron, 0x584861, .14);
+
+  const coal = 0x292335, sheen = 0x646079;
+  for (const [a, b, h, r] of [[.1, 6.96, 7.6, 1.22], [.27, 6.48, 16.72, 1.1], [.56, 6.55, 21.14, 1.13]]) {
+    oval(mesh, [x + a, y + b, h], [r, .71, r], coal, sheen, 8, 5);
+  }
   for (const side of [-1, 1]) {
-    mesh.block(x + .55 + side * 2.15, y + 4.55, 35.2, 1.19, .88, 1.9, 0x302846, 0x62536e, .19);
-    mesh.beam([x + side * 5.2, y + .8, 23], [x + side * 8.2, y + 1.7, 27.4 - side],
-      .67, .38, 5, bark);
-    mesh.beam([x + side * 7.1, y + 1.4, 26.5 - side], [x + side * 8.6, y + .9, 29 - side],
-      .34, .15, 4, bark);
+    const a = x + .74 + side * 2.35;
+    oval(mesh, [a, y + 5.48, 34.76], [1.05, .69, 1.21], coal, 0x60516c, 10, 6);
+    oval(mesh, [a - .24, y + 6.05, 35.12], [.28, .16, .31], 0xa3a1bf, 0xfff3de, 6, 4);
+    const arm: Point = [x + side * 6.3, y + 1, 21.6];
+    const elbow: Point = [x + side * 10.8, y + .62, 24.6 - side * 1.3];
+    const wrist: Point = [x + side * 15.2, y + 1.63, 28.1 - side * 2.2];
+    mesh.beam(arm, elbow, .9, .68, 6, rails);
+    mesh.beam(elbow, wrist, .66, .41, 6, rails);
+    mesh.beam(wrist, [x + side * 17.1, y + 1.55, wrist[2] + 3.4], .41, .19, 5, rails);
+    mesh.beam(wrist, [x + side * 18.15, y + 2.02, wrist[2] + .25], .37, .15, 5, rails);
+    mesh.beam([x + side * 13.34, y + 1.28, wrist[2] - 1.45],
+      [x + side * 13.7, y + 1, wrist[2] + 2.84], .42, .16, 5, rails);
   }
-  mesh.beam([x + .74, y + 4.8, 34.3], [x + 1.58, y + 7.65, 33.7],
-    1.42, .15, 6, [0xe89256, 0xfeac6b, 0xba5b4d], 0xd88454);
-  for (let i = 0; i < 5; i++) {
-    const t = (i - 2) / 2;
-    mesh.block(x + .5 + t * 2.9, y + 4.78 - t * t * .45, 32.35 + t * t * .95,
-      .6, .66, .67, iron, 0x71586c, .14);
+  mesh.beam([x + .7, y + 5.58, 33.07], [x + 2.72, y + 7.88, 32.52],
+    1.44, .63, 10, [0xcd623e, 0xe17c3a, 0xf79b48, 0xffbc60, 0xe48740]);
+  mesh.beam([x + 2.72, y + 7.88, 32.52], [x + 3.93, y + 8.91, 32.22],
+    .63, .12, 10, [0xcf6940, 0xe5853d, 0xffad50, 0xffb660, 0xe08740]);
+  for (let i = -2; i <= 2; i++) {
+    oval(mesh, [x + .65 + i * 1.34, y + 5.98 - i * i * .16, 29.65 + i * i * .29],
+      [.55, .39, .58], coal, sheen, 8, 4);
   }
 }
 
-/** Overlapping radial boughs carry distinct green skirts and powder caps. */
+/** Overlapping bough skirts under sculpted drifts with a dark seam at each tier. */
 export function fir(mesh: WinterMesh, x: number, y: number, width: number, depth: number,
   height: number, variant: number, distant = false) {
-  const random = randomSequence(variant);
-  const green = spruceGreen[variant % spruceGreen.length]!;
-  const shade = distant ? tint(green, 0x4d5489, .49) : green;
-  mesh.beam([x, y, 0], [x - width * .07, y, height * .87],
-    width * .17, width * .045, 6, bark);
-  const levels = distant ? (height < 45 ? 3 : 4) : 6;
-  mesh.rings(x - width * .07, y, width * .188, depth * .155, 6, [
-    [height * .886, 1, shade], [height * .928, .77, tint(shade, snow, .36)],
-    [height * .964, .42, snow], [height, 0, white],
-  ], variant, .2);
-  for (let i = 0; i < levels; i++) {
-    const t = i / (levels - 1);
-    const h = height * (.26 + t * .59);
-    const spread = 1 - t * .72;
-    const count = i === levels - 1 ? 4 : distant ? 5 : 6;
-    for (let j = 0; j < count; j++) {
-      const angle = (j + i * .36 + random() * .21) * 2 * Math.PI / count;
-      const reach = spread * (.79 + random() * .23);
-      const dx = Math.cos(angle) * width * reach, dy = Math.sin(angle) * depth * reach;
-      const ux = -Math.sin(angle) * width * reach, uy = Math.cos(angle) * depth * reach;
-      const rise = height * (.155 - t * .042);
-      const fall = height * (.026 + random() * .038);
-      const point = (along: number, across: number, lift: number): Point =>
-        [x - width * t * .07 + dx * along + ux * across, y + dy * along + uy * across, h + lift];
-      const crown = point(0, 0, rise), spine = point(.49, 0, rise * .49), tip = point(1, 0, -fall);
-      const color = tint(shade, 0x203c54, (1 + Math.cos(angle)) * .19);
-      const powder = tint(distant ? 0xb3bbdf : snow, 0x868fbc, (1 + Math.sin(angle)) * .25);
-      for (const side of [-1, 1]) {
-        const shoulder = point(.34, side * .43, rise * .11);
-        const notch = point(.59, side * .2, -.24 * fall);
-        const needle = point(.77, side * .37, -.68 * fall);
-        const outline = [crown, shoulder, notch, needle, tip];
-        const belly = point(.26, 0, -fall * .66);
-        const underside = tint(color, 0x253952, .59);
-        const loaded = (variant + i * 2 + j) % 6 !== 0;
-        const cap = point(.49, 0, rise * .49 + height * .019);
-        const capEdge = (p: Point, t: number, lift: number): Point =>
-          [spine[0] + (p[0] - spine[0]) * t, spine[1] + (p[1] - spine[1]) * t,
-            spine[2] + (p[2] - spine[2]) * t + lift];
-        const amounts = [.97, .82, .92, .78, .79];
-        const edge = tint(powder, ice, .43);
-        for (let blade = 1; blade < outline.length; blade++) {
-          const a = outline[blade - 1]!, b = outline[blade]!;
-          mesh.triangle(a, b, spine, color, color, tint(color, 0x729c82, .39));
-          if (blade > 1) mesh.triangle(a, b, belly, underside);
-          if (loaded) {
-            const l = amounts[blade - 1]!, r = amounts[blade]!;
-            const up = Math.min(.75, height * .013);
-            const u = capEdge(a, l, up), v = capEdge(b, r, up);
-            mesh.triangle(u, v, cap, edge, edge, tint(powder, white, .43));
-            if (!distant && blade > 1)
-              mesh.quad(u, v, capEdge(b, r + .055, .1), capEdge(a, l + .055, .1), powder, edge);
-          }
-        }
-      }
-    }
+  const palette = [0x376856, 0x315d55, 0x3c6f5c, 0x2b6159];
+  const green = palette[variant % palette.length]!;
+  const needles = distant ? tint(green, 0x4a5276, .39) : green;
+  const lower = tint(needles, 0x172d37, .78);
+  const snowBlue = distant ? 0xa5add2 : 0x99abd3;
+  const snowTop = distant ? 0xdcdff1 : 0xf0e9f2;
+  const lean = Math.sin(variant * 1.87) * .13 - .035;
+  const phase = variant * 2.39996;
+  mesh.beam([x, y, 0], [x + width * lean, y, height * .84],
+    width * .166, width * .028, 6, bark);
+  const tiers = distant
+    ? height < 45 ? [[.28, 1], [.54, .69], [.78, .39]]
+      : [[.25, 1], [.46, .80], [.65, .57], [.83, .32]]
+    : [[.22, 1], [.38, .93], [.54, .77], [.69, .58], [.83, .40], [.897, .224]];
+  const sides = distant ? 12 : 24;
+  for (const [tier, [level, spread]] of tiers.entries()) {
+    const top = tier === tiers.length - 1;
+    const crest = top ? 1 : Math.min(.981, level + (distant ? .285 : .19));
+    const branches = distant ? 3 : tier % 2 ? 7 : 6;
+    const leanX = width * (.077 * Math.cos(phase + tier * .84) * spread + lean * level);
+    const leanY = depth * .15 * Math.sin(phase + tier * 1.67) * spread;
+    const section = (r: number, h: number, drape: number, c: number, edge: number): Vertex[] =>
+      Array.from({ length: r ? sides : 1 }, (_, i): Vertex => {
+        const angle = 2 * Math.PI * i / sides;
+        const wave = angle + phase + tier * 1.17;
+        const lobes = .5 + .5 * Math.cos(branches * (angle + tier * .289 + phase * .43));
+        const shelf = .69 + .39 * lobes + .115 * Math.cos(wave) + .09 * Math.sin(2 * wave);
+        const overhang = Math.sin(wave * 2 + .8) * .073 + Math.cos(wave - .8) * .044;
+        const sag = .052 * lobes + .025 * Math.cos(wave - .7);
+        const reach = r * spread * (shelf + (edge > .5 ? overhang : 0));
+        const lift = height * (r ? Math.min(h - drape * sag, crest - .007) : crest);
+        const highlight = edge * (.42 + .3 * Math.sin(angle) - .22 * Math.cos(angle));
+        return [[x + leanX + width * reach * Math.cos(angle), y + leanY + depth * reach * Math.sin(angle), lift],
+          tint(c, edge > .5 ? snowTop : 0x839e88, highlight)];
+      });
+    loft(mesh, [
+      section(.22, level + .029, 0, lower, .11),
+      section(1, level - .008, 1, lower, .19),
+      section(.87, level + .039, .85, needles, .23),
+      section(.85, level + .064, 1.23, snowBlue, .51),
+      section(.71, level + .102, .67, tint(snowBlue, snowTop, .55), .82),
+      section(.34, level + (crest - level) * .72, .08, snowTop, .76),
+      section(0, crest, 0, snowTop, .71),
+    ]);
   }
 }
 
 function birch(mesh: WinterMesh, p: Cover) {
   const { x, y } = p;
-  const bare = [0xc7c6e1, 0xe8d5dc, 0xa09fc2, 0x7d7fa9, 0xdad4e6, 0xe7dbe4];
   snowFoot(mesh, p);
-  const forks: Point[] = [[x, y, 0], [x - .8, y, 23], [x + 1.6, y + .4, 43],
-    [x - .18, y - .6, 60], [x + 2.5, y + .9, 75], [x + .1, y + 1.35, 89]];
-  const widths = [5.5, 4.7, 3.2, 2.45, 1.51, .21];
-  for (let i = 1; i < forks.length; i++) {
-    const from = forks[i - 1]!, to = forks[i]!;
-    mesh.beam(from, to, widths[i - 1]!, widths[i]!, 8, bare);
-    const r = randomSequence(i * 27);
-    for (let j = 0; j < 5; j++) {
-      const t = .1 + r() * .8;
-      const cx = from[0] * (1 - t) + to[0] * t;
-      const cy = from[1] * (1 - t) + to[1] * t;
-      const h = from[2] * (1 - t) + to[2] * t;
-      const radius = (widths[i - 1]! * (1 - t) + widths[i]! * t) * .927;
-      const w = radius * (.52 + r() * .55);
-      const start = cx - radius * .62 + r() * radius * .62;
-      mesh.quad([start, cy + radius + .035, h], [start + w, cy + radius + .035, h + .32],
-        [start + w * .79, cy + radius + .035, h + (j % 3 ? 1.03 : 1.55)],
-        [start + .12, cy + radius + .035, h + .95], j % 2 ? 0x49415e : 0x756981);
-    }
-  }
-  for (const [i, direction, width, reach, depth] of [
-    [1, -1, 2.2, 16, -1], [2, 1, 2.35, 21, 3], [3, -1, 1.75, 18, -.5], [4, 1, 1.2, 13, -2.5],
-  ] as const) {
-    const from = forks[i]!;
-    const elbow: Point = [from[0] + direction * reach * .51, y + depth * .46, from[2] + 7];
-    const tip: Point = [from[0] + direction * reach, y + depth, Math.min(88, from[2] + 16)];
-    mesh.beam(from, elbow, width, width * .61, 6, bare);
-    mesh.beam(elbow, tip, width * .61, .17, 5, bare);
-    mesh.beam(elbow, [elbow[0] + direction * 3.5, elbow[1] + 1.2, Math.min(p.height - .22, elbow[2] + 9.4)], width * .36, .17, 5, bare);
-    mesh.beam([elbow[0], elbow[1], elbow[2] + width * .47],
-      [tip[0] - direction * 1.85, tip[1], tip[2] - 1.3], width * .49, .08, 5, [snow, ice, snow]);
+  const bare = [0x9ba1c1, 0xc6c6df, 0xf5e5df, 0xe3d8df, 0xb3b3d0, 0x8388ac];
+  const young = [0x8589a9, 0xb9b7ce, 0xe1d5d9, 0xd1c8d6, 0x989abb, 0x747b9f];
+  type Node = readonly [across: number, depth: number, height: number, radius: number];
+  const limb = (nodes: readonly Node[], colors: readonly number[]) => {
+    const sides = colors.length;
+    const sections = nodes.map(([a, b, h, r], i) => {
+      const here: Point = [x + a + birchBend(h), y + b, h];
+      const before = nodes[Math.max(0, i - 1)]!, after = nodes[Math.min(nodes.length - 1, i + 1)]!;
+      const lean = Math.atan2(after[0] - before[0], after[2] - before[2]);
+      return Array.from({ length: r ? sides : 1 }, (_, j): Vertex => {
+        const angle = (j + .5) * 2 * Math.PI / sides;
+        const u = Math.cos(angle) * r, v = Math.sin(angle) * r;
+        return [[here[0] + u * Math.cos(lean), here[1] + v, h - u * Math.sin(lean)], colors[j]!];
+      });
+    });
+    loft(mesh, sections);
+    return sections;
+  };
+  const trunk = limb([
+    [-.14, 0, 0, 5.45], [-.78, -.25, 12, 4.67], [.59, .38, 28, 4.15],
+    [1.02, -.35, 43, 3.32], [-1.25, .14, 57, 2.51], [1.42, .52, 70, 1.7],
+    [2.1, .07, 81, .89], [4.6, .1, p.height, 0],
+  ], bare);
+  // Irregular charcoal lenticels sit directly on the near-facing bark facets.
+  for (const [row, facet, t, scale] of [
+    [1, 1, .27, .86], [1, 0, .48, .91], [1, 2, .68, .78], [2, 1, .28, .68],
+    [2, 0, .64, .74], [3, 1, .37, .93], [3, 2, .74, .71], [4, 1, .46, .83],
+    [4, 0, .67, .58], [5, 1, .42, .63], [5, 2, .83, .65], [6, 1, .62, .51],
+  ]) {
+    const a = trunk[row - 1]!, b = trunk[row]!;
+    const patch = (u: number, v: number): Point => {
+      const left = a[facet]![0], right = a[facet + 1]![0];
+      const topLeft = b[facet]![0], topRight = b[facet + 1]![0];
+      const mix = (k: 0 | 1 | 2) => (left[k] * (1 - u) + right[k] * u) * (1 - v)
+        + (topLeft[k] * (1 - u) + topRight[k] * u) * v;
+      return [mix(0), mix(1) + .065, mix(2)];
+    };
+    const edge = .18 + scale * .74;
+    mesh.quad(patch(.12, t), patch(edge, t + .018), patch(edge - .08, t + .068 * scale),
+      patch(.28, t + .109 * scale), 0x594c62, 0x756478);
   }
 
-  // A hand-painted bird box, overhanging shake roof, perch and bracket.
-  const bx = x - 2.9, by = y + 6.8;
-  mesh.beam([bx, y + 3.1, 49.5], [bx, by + 2.4, 54.9], 1.05, .75, 4, [0x6b545f]);
-  mesh.block(bx, by, 54, 8.5, 6.6, 10, 0x659a99, 0x8dbfb0, .25);
-  mesh.block(bx, by + 3.38, 55, 7.25, .48, 8.5, 0xb08d70, 0xd9b08b, .15);
-  mesh.beam([bx, by + 3.3, 60.15], [bx, by + 3.75, 60.15], 1.52, 1.46, 8, [0x453852], 0x302942);
-  mesh.beam([bx, by + 3.5, 57.35], [bx, by + 5.22, 57.12], .52, .44, 6, [wood], endgrain);
+  const limbs: readonly (readonly Node[])[] = [
+    [[.49, -.45, 27, 3], [-7.1, -1.7, 34, 2.4], [-13.1, -.5, 39, 1.49], [-18.3, -.3, 44, .78], [-21.91, .35, 52, 0]],
+    [[-.15, -1.4, 44, 2.9], [7.54, -2.3, 54, 2.24], [9.2, -.39, 66, 1.47], [12.1, .28, 74, .79], [12.98, .81, 82.9, 0]],
+    [[-.9, .25, 56, 1.97], [-4.4, 2.3, 66, 1.55], [-5.5, 2.18, 75, .81], [-10.65, 1.01, 87.1, 0]],
+    [[1.28, -.17, 68, 1.36], [5.1, -3.89, 75, 1.04], [9.1, -4.99, 82.55, .62], [12.94, -5.36, 88.5, 0]],
+    [[-12.48, -.68, 38.43, 1.28], [-19.21, 1.58, 39.8, .86], [-24.08, 1.63, 43, .46], [-26.54, 1.32, 47.6, 0]],
+    [[8.89, -.75, 63.03, 1.18], [12.3, 1.75, 65.28, .81], [15.54, 3.08, 70, .53], [16, 2.57, 75.1, 0]],
+    [[-4.39, 1.87, 65.45, 1.13], [-8.77, 1.07, 68.39, .79], [-10.73, .57, 75.34, .47], [-11.89, .01, 80.3, 0]],
+  ];
+  for (const [index, branch] of limbs.entries()) {
+    limb(branch, index < 3 ? bare : young);
+    if (index > 4) continue;
+    const from = branch[1]!, to = branch[2]!;
+    mesh.beam([x + from[0] + birchBend(from[2]) - .15, y + from[1], from[2] + from[3] * .58],
+      [x + to[0] + birchBend(to[2]), y + to[1], to[2] + to[3] * .77], from[3] * .58, .23, 7,
+      [0xb4bedc, snow, white, 0xe5dcec, 0xa3acd0]);
+  }
+
+  // A gold-edged cedar nest box breaks up the palest section of the bole.
+  const bx = x - 2.75 + birchBend(45), by = y + 4.7, sill = 42.1;
+  mesh.block(bx, by, sill, 7.1, 4.9, 8.8, 0x99614c, 0xc78b61, .26);
+  mesh.block(bx, by + 2.52, sill + .65, 5.65, .55, 7.25, 0xc88c60, 0xe0aa79, .21);
+  mesh.beam([bx, by + 2.64, sill + 5.65], [bx, by + 2.89, sill + 5.65], 1.4, 1.34, 10,
+    [0x423044], 0x3e2b3a);
+  mesh.beam([bx, by + 2.6, sill + 3.2], [bx, by + 4.38, sill + 3.05], .57, .46, 6, [wood, gold]);
   for (const side of [-1, 1]) {
-    const a = bx + side * 5.38;
-    mesh.quad([bx, by - 4, 67.7], [a, by - 4, 63.2], [a, by + 4.2, 63.2], [bx, by + 4.2, 67.7], 0x626181, 0x866b80);
-    mesh.quad([bx, by - 4, 68.85], [a, by - 4, 64.15], [a, by + 4, 64.15], [bx, by + 4, 68.85], 0xdde4f4, snow);
+    const a = bx + side * 4.44;
+    mesh.quad([bx, by - 2.82, sill + 12], [a, by - 2.82, sill + 8.24],
+      [a, by + 3.33, sill + 8.24], [bx, by + 3.33, sill + 12], 0x795260);
+    mesh.quad([bx, by - 2.85, sill + 12.85], [a, by - 2.85, sill + 8.75],
+      [a, by + 3.5, sill + 8.75], [bx, by + 3.5, sill + 12.85], white, snow);
   }
 }
 
@@ -498,8 +590,8 @@ function cabin(mesh: WinterMesh, p: Cover) {
 export function buildCover(mesh: WinterMesh, cover: Cover) {
   switch (cover.kind) {
     case "yard-mound": mound(mesh, cover); break;
-    case "yard-crib": crib(mesh, cover); break;
-    case "yard-shed": shed(mesh, cover); break;
+    case "yard-crib": hurdle(mesh, cover); break;
+    case "yard-shed": platform(mesh, cover); break;
     case "yard-snowman": snowman(mesh, cover); break;
     case "yard-spruce":
       snowFoot(mesh, cover);

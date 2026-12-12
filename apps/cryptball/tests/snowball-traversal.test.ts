@@ -44,7 +44,7 @@ describe("Snowball traversal approaches", () => {
     expect(snowballTraversalClear(start, { x, y: -10 * F + 1 }, "yard-mound")).toBe(true);
     expect(snowballTraversalClear(start, { x, y: -10 * F + 1 }, "yard-crib")).toBe(false);
     expect(snowballTraversalClear(start, { x, y: -10 * F }, "yard-mound")).toBe(false);
-    expect(snowballTraversalClear(start, { x, y: 75 * F + 1 }, "yard-mound")).toBe(false);
+    expect(snowballTraversalClear(start, { x, y: 87 * F + 1 }, "yard-mound")).toBe(false);
   });
 
   it.each(crossingIds)("preserves the pose and distance for one or four substeps across %s", id => {
@@ -321,7 +321,7 @@ for (const sport of sports) describe(`${sport} traversal`, () => {
       expect(() => sim.restore(invalid)).toThrow();
       expect(sim.capture()).toEqual(saved);
     }
-    expect(() => sim.restore({ ...saved, version: 25 })).toThrow(/Incompatible Snowball traversal/);
+    expect(() => sim.restore({ ...saved, version: 25 })).toThrow("Incompatible Snowball clearing checkpoint");
     if (saved.state.dodge) {
       const invalid = structuredClone(saved);
       invalid.state.dodge!.balls.find(b => b.mode.holderId === actor)!.physical.y--;
@@ -346,7 +346,7 @@ it("still restores a version 25 checkpoint in another sport", () => {
   expect(() => sim.restore(saved)).toThrow(/Invalid Snowball traversal/);
 });
 
-it("lets an empty-handed Teams bot escape over the ladder before packing only under nearby pressure", () => {
+it("lets an empty-handed Teams bot escape over the platform before packing only under nearby pressure", () => {
   const sim = createCryptballSession({ sportId: "snowball-teams", mode: "practice" });
   const saved = sim.capture(), state = saved.state, team = state.dodge!;
   const bot = player(saved);

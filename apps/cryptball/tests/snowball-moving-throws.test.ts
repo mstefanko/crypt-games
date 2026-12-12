@@ -254,7 +254,7 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws", sport
     step(tap);
     expect(player().snowMove).toBe("hop");
     const saved = sim.capture();
-    expect(() => sim.restore({ ...saved, version: 26 })).toThrow(/moving throw checkpoint/);
+    expect(() => sim.restore({ ...saved, version: 26 })).toThrow("Incompatible Snowball clearing checkpoint");
     for (const patch of [{ snowMove: "jump" }, { slideTicks: 5 }, { slideRecovery: 9 }]) {
       const invalid = structuredClone(saved);
       Object.assign(invalid.state.players.find(p => p.id === id)!, patch);

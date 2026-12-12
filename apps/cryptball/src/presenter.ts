@@ -17,7 +17,7 @@ import {
 import type { Observation, CryptballEvent } from "./contract";
 import { VIEW, projectCourt } from "./projection";
 import { ArenaPerimeter } from "./arena-perimeter";
-import { incomingSnowball, incomingSnowballFlight } from "./snowball-warning";
+import { incomingSnowball, incomingSnowballFlight, snowballDuelBearing, snowballDuelRival } from "./snowball-warning";
 import { snowballHeightAt, teamSnowballFlight, type SnowballFlight } from "../sim/modes/snowball/flight";
 import { snowballPoseId } from "./online/poses";
 import type { ViewportInsets, ViewportPoint, ViewportRect } from "./viewport";
@@ -1426,11 +1426,13 @@ export class CryptballPresenter {
       const overCover = (winterPoses[localWinterIndex]?.lift ?? 0) > 2;
       this.winter?.fadeCover(winterFeet[localWinterIndex], overCover ? s.players[localWinterIndex].traverse?.id : undefined);
     }
+    let warned = false;
     if (s.sportId === "snowball-teams") {
       this.paintNewMode(s, reducedMotion, localWinterId);
-      this.paintTeamSnowballs(s, presentationTick, reducedMotion, localWinterId, balls, ballCorrectionAlpha);
-    } else if (s.snowball) this.paintSnowball(s, presentationTick, reducedMotion, localWinterId, balls, ballCorrectionAlpha);
-    else {
+      warned = this.paintTeamSnowballs(s, presentationTick, reducedMotion, localWinterId, balls, ballCorrectionAlpha);
+    } else if (s.snowball) {
+      warned = this.paintSnowball(s, presentationTick, reducedMotion, localWinterId, balls, ballCorrectionAlpha);
+    } else {
       const visual = ballVisual(s.sportId, this.orbTravel, presentationTick, this.ballContact, reducedMotion);
       const height = Math.max(0, s.ball.z / 256);
       this.paintNewMode(s, reducedMotion);
@@ -1520,6 +1522,28 @@ export class CryptballPresenter {
       }
       this.stage.canvas.dataset.renderedBalls = String(s.dodge?.balls.filter(b => !b.retired).length ?? s.guardian?.orbs.length ?? 1);
     }
+    let duelId = "";
+    if (localWinterIndex >= 0 && !warned) {
+      const confirmed = snowballAction ? snowballAction.confirmed : s;
+      const rival = snowballDuelRival(s, localWinterId);
+      if (rival && confirmed && confirmed.sportId === s.sportId && confirmed.dodge?.round === s.dodge?.round &&
+          snowballDuelRival(confirmed, localWinterId)?.id === rival.id) {
+        const i = s.players.indexOf(rival);
+        const rivalFoot = winterFeet[i];
+        const localFoot = winterFeet[localWinterIndex];
+        // Include the raised pose and the ground ring when checking the visible edge.
+        const top = rivalFoot.y - (winterPoses[i].lift ?? 0) - 48;
+        const masks = this.youBadge.visible ? [...this.exclusions, this.youBadgeBounds] : this.exclusions;
+        const bearing = snowballDuelBearing({ x: rivalFoot.x - 18, y: top, width: 36, height: rivalFoot.y + 12 - top },
+          { x: localFoot.x, y: localFoot.y - 12 }, this.view, this.safeView, masks);
+        if (bearing) {
+          this.paintSnowballDuel(bearing);
+          duelId = rival.id;
+        }
+      }
+    }
+    if (winter || this.stage.canvas.dataset.snowballDuel)
+      this.stage.canvas.dataset.snowballDuel = duelId;
     if (winter) this.winter?.render(presentationTick, reducedMotion, this.renderDelta, weatherActive);
     else this.animateStadium(presentationTick, reducedMotion);
     this.fx.render(presentationTick, reducedMotion);
@@ -1715,6 +1739,7 @@ export class CryptballPresenter {
     this.stage.canvas.dataset.renderedBalls = String(positions.length);
     this.stage.canvas.dataset.ballFrame = "winter.snowball";
     this.stage.canvas.dataset.ballRadius = String(ballVisual("snowball", 0, tick).radius);
+    return !!warning;
   }
 
   private nextSnapGraphics(depth: number) {
@@ -1766,6 +1791,14 @@ export class CryptballPresenter {
     this.polish.poly(points).fill(0xf5faff).stroke({ color: 0x24324a, width: 2 });
   }
 
+  private paintSnowballDuel({ x, y, angle }: NonNullable<ReturnType<typeof snowballDuelBearing>>) {
+    this.polish.circle(x, y, 9).fill(0x172339).stroke({ color: 0xffda69, width: 2 });
+    const points = [[5, 0], [-3, -4], [-1, 0], [-3, 4]].flatMap(([u, v]) => [
+      x + u * Math.cos(angle) - v * Math.sin(angle), y + u * Math.sin(angle) + v * Math.cos(angle),
+    ]);
+    this.polish.poly(points).fill(0xfff7c9);
+  }
+
   private paintTeamSnowballs(s: Observation, tick: number, reduced: boolean, localId?: string, balls?: CourtBall[], correctionAlpha = 1) {
     const positions = [];
     const threats: (SnowballFlight & { ownerId: string })[] = [];
@@ -1814,17 +1847,16 @@ export class CryptballPresenter {
       }
       positions.push({ id: entry.id, x: b.x, y: b.y, holder: holderId, throwId: holderId ? null : mode.throwId });
     }
-    if (this.following && local) {
-      const warning = incomingSnowballFlight(threats, local, s.tick, s.sportId, this.safeView, this.exclusions, {
-        ducking: !!s.dodge!.athletes[local.id].ducking,
-        invulnerableUntil: s.tick + local.immunityTicks,
-      });
-      if (warning) this.paintSnowballWarning(warning);
-    }
+    const warning = this.following && local ? incomingSnowballFlight(threats, local, s.tick, s.sportId,
+      this.safeView, this.exclusions, {
+        ducking: !!s.dodge!.athletes[local.id].ducking, invulnerableUntil: s.tick + local.immunityTicks,
+      }) : undefined;
+    if (warning) this.paintSnowballWarning(warning);
     this.stage.canvas.dataset.ballPositions = JSON.stringify(positions);
     this.stage.canvas.dataset.renderedBalls = String(positions.length);
     this.stage.canvas.dataset.ballFrame = "winter.snowball";
     this.stage.canvas.dataset.ballRadius = String(ballVisual(s.sportId, 0, tick).radius);
+    return !!warning;
   }
 
   private positionHeldBall(s: Observation, holderId: string | null, ball: Sprite) {

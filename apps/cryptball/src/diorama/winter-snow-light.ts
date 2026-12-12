@@ -3,6 +3,7 @@ import { artPoint } from "@onepage/game-runtime-three";
 import type { SNOW_COVER } from "../../sim/modes/snowball/spec";
 import { projectCourt } from "../projection";
 import { ALPINE_LIGHT } from "./lighting";
+import { birchBend } from "./winter-cover-shapes";
 import type { Point } from "./winter-mesh";
 
 type Foot = readonly [x: number, y: number];
@@ -110,19 +111,6 @@ export function castFir(shadows: SnowPrints, x: number, y: number, width: number
   shadows.pool(x, y, width * .4, depth * .5, contact, .4);
 }
 
-export function castFence(shadows: SnowPrints, start: Point, end: Point, count: number, height: number) {
-  const dx = end[0] - start[0], dy = end[1] - start[1], length = Math.hypot(dx, dy);
-  for (const [t, opacity] of [[.38, .13], [.76, .19]]) {
-    const w = 1.4, nx = -dy / length * w, ny = dx / length * w;
-    shadows.cast([[start[0] + nx, start[1] + ny, height * t], [start[0] - nx, start[1] - ny, height * t],
-      [end[0] + nx, end[1] + ny, height * t], [end[0] - nx, end[1] - ny, height * t]], 1.65, opacity);
-  }
-  for (let i = 0; i <= count; i++) {
-    const x = start[0] + dx * i / count, y = start[1] + dy * i / count;
-    shadows.cast([...rectangle(x, y, 1.65, 1.65, 0), ...rectangle(x, y, 1.65, 1.65, height)], 1.4, .29);
-  }
-}
-
 export function castCover(shadows: SnowPrints, p: Cover) {
   const { x, y, height } = p, w = p.width / 2, d = p.depth / 2;
   switch (p.kind) {
@@ -133,19 +121,40 @@ export function castCover(shadows: SnowPrints, p: Cover) {
     case "yard-spruce":
       castFir(shadows, x, y, 26, 18, height);
       break;
-    case "yard-birch":
-      shadows.cast([[x - 3.7, y, 0], [x + 3.7, y, 0], [x + 2.5, y + .9, 75], [x + .1, y + 1.35, height],
-        [x - 2.1, y - .6, 60]], 2.2, .38);
-      for (const [h, endX, endY, rise] of [[22, -16, -1, 16], [43, 21, 3, 16], [60, -18, -.5, 16], [75, 13, -2.5, 13]]) {
-        shadows.cast([[x - 1.85, y, h], [x + 1.85, y, h], [x + endX, y + endY, h + rise]], 1.55, .31);
+    case "yard-birch": {
+      const point = (offset: number, depth: number, lift: number): Point =>
+        [x + offset + birchBend(lift), y + depth, lift];
+      shadows.cast([point(-3.7, 0, 0), point(3.7, 0, 0), point(3, .9, 75),
+        point(4.6, .1, height), point(-2.1, -.6, 57)], 2.2, .38);
+      for (const [h, endX, endY, tip] of [[27, -22, .35, 52], [44, 16, 2.57, 75],
+        [56, -11.89, 0, 80], [68, 12.94, -5.36, 88.5]]) {
+        shadows.cast([point(-1.85, 0, h), point(1.85, 0, h), point(endX, endY, tip)], 1.55, .31);
       }
       break;
+    }
     case "yard-snowman":
       shadows.cast([[x - w, y, 10], [x + w, y, 10], [x + 5.3, y, 41], [x + 3.9, y, height],
         [x - 2.6, y, height], [x - 5.1, y, 38]], 3.2, .38);
       break;
-    default:
-      shadows.cast([...rectangle(x, y, w * .99, d, 0), ...rectangle(x, y, w * .92, d * .86, height)], 2.8, .32);
+    case "yard-crib":
+      shadows.cast(rectangle(x, y, w * .85, 2.6, height * .83), 1.8, .31);
+      for (const side of [-1, 1]) {
+        const end = x + side * (w - 3);
+        shadows.cast([...rectangle(end, y, 2.8, 4.2, 0), ...rectangle(end, y, 2.9, 4.4, height)], 1.6, .25);
+      }
+      break;
+    case "yard-shed":
+      shadows.cast(rectangle(x, y, w * .96, d * .74, height), 2.4, .31);
+      for (const side of [-1, 1]) for (const face of [-1, 1]) {
+        const foot = x + side * w * .86;
+        shadows.cast([[foot - 1.7, y + face * d * .78, 0], [foot + 1.7, y + face * d * .78, 0],
+          [x + side * w * .8, y + face * d * .32, height]], 1.6, .24);
+      }
+      break;
+    case "yard-mound":
+      shadows.cast([[x - w, y, 2], [x - w * .7, y + d * .64, 4.4], [x + w * .73, y + d * .66, 5.2],
+        [x + w, y, 3.5], [x + w * .58, y, height * .9], [x - w * .58, y, height * .94]], 2.8, .29);
+      break;
   }
   shadows.pool(x, y + d * .36, w * 1.15, d * 1.05, contact, .43);
 }

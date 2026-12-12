@@ -412,7 +412,7 @@ function snowballCrossingPose(p: Player, reducedMotion: boolean) {
   const plant = rise(elapsed / (climb ? 5 : 4));
   const lift = (prop.height + (climb ? 4 : 7)) * plant * ascent * descent;
   // Run in, reach for the lip, tuck over the vault or alternate feet up
-  // the ladder, then extend a boot and settle into a bent-knee landing.
+  // the steps, then extend a boot and settle into a bent-knee landing.
   const [clip, phase]: [string, number] = approach > body + 3 ? ["run", reducedMotion ? 0 : elapsed * .18 % 1]
     : approach > 2 ? ["gather", .3]
     : approach > -prop.depth + 3 ? climb ? ["run", reducedMotion ? .35 : .15 + elapsed * .15 % .8] : ["duck", 1]

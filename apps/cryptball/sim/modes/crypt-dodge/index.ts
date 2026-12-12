@@ -30,14 +30,15 @@ import {
   SNOWBALL_CHARGE_TICKS, SNOWBALL_COMBO_CAP, SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_GATHER_TICKS, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_JUMP_HEIGHT, SNOWBALL_RECOVERY_TICKS,
   SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS, SNOW_BLOCKERS, SNOW_BODY_RADIUS,
-  SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
+  SNOW_SHOT_RADIUS,
   snowballFlightTicks, validSnowballRelease,
 } from "../snowball/spec";
-import { coverContact, movePastCover, routeSnowball, snowballCanStand, snowballShelterContact } from "../snowball/geometry";
+import { clampSnowballPoint, snowballBoundaryTime, snowballContains } from "../snowball/boundary";
+import { coverContact, moveSnowballBody, routeSnowball, snowballCanStand, snowballShelterContact } from "../snowball/geometry";
 import { snowballBodyPosture, snowballBodyTime } from "../snowball/body-height";
 import {
-  snowballAttack, snowballBoundaryTime, snowballChargeFromSpeed, snowballContactHeight,
-  snowballHeightAt, snowballLaunch, snowballMuzzleShare, snowballPointAt, snowballSpeed, snowballStepCover, snowballThreat, teamSnowballFlight,
+  snowballAttack, snowballChargeFromSpeed, snowballContactHeight,
+  snowballHeightAt, snowballLaunch, snowballMuzzleShare, snowballPointAt, snowballSpeed, snowballStepBoundary, snowballStepCover, snowballThreat, teamSnowballFlight,
 } from "../snowball/flight";
 import {
   advanceSnowballDive, canSnowballDive, moveSnowballTraversal, snowballComboHeight, snowballComboOpen,
@@ -46,7 +47,7 @@ import {
   validSnowballComboTell, validSnowballDiveTiming, validSnowballLaunch, validSnowballTraversal,
   SNOWBALL_CROUCH_SCALE, SNOWBALL_DIVE_DISTANCE, SNOWBALL_DIVE_RECOVERY_SCALE,
 } from "../snowball/movement";
-import { clampSnowTeamPoint, snowTeamBallLine, snowTeamSpawn } from "./snowball";
+import { snowTeamBallLine, snowTeamSpawn } from "./snowball";
 export { DODGE, DODGE_DOWN_TICKS } from "./spec";
 const RESET_TICKS = 24;
 export interface DodgeAthlete {
@@ -199,14 +200,19 @@ function living(s: Pick<State, "dodge">, p: Player) {
 function snowTeams(s: Pick<State, "sportId">) {
   return s.sportId === "snowball-teams";
 }
-function ballBounds(s: State) {
-  return snowTeams(s)
-    ? { x: SNOW_HALF_LENGTH * F - SNOW_SHOT_RADIUS, y: SNOW_HALF_WIDTH * F - SNOW_SHOT_RADIUS }
-    : { x: 161 * F, y: 91 * F };
-}
+const DODGE_BALL_BOUNDS = { x: 161 * F, y: 91 * F };
+const LEGACY_SNOW_BALL_BOUNDS = { x: 237 * F, y: 79 * F };
+
 function clampBall(s: State, x: number, y: number) {
-  const edge = ballBounds(s);
+  if (snowTeams(s)) return clampSnowballPoint({ x, y }, SNOW_SHOT_RADIUS);
+  const edge = DODGE_BALL_BOUNDS;
   return { x: Math.max(-edge.x, Math.min(edge.x, x)), y: Math.max(-edge.y, Math.min(edge.y, y)) };
+}
+
+function snowTeamBallInBounds(ball: { x: number; y: number }, legacyHeld: boolean) {
+  return legacyHeld
+    ? Math.abs(ball.x) <= LEGACY_SNOW_BALL_BOUNDS.x && Math.abs(ball.y) <= LEGACY_SNOW_BALL_BOUNDS.y
+    : snowballContains(ball, SNOW_SHOT_RADIUS);
 }
 function landingTeam(s: State, x: number) {
   return snowTeams(s) || x === 0 ? s.dodge!.ball.receivingTeam : x < 0 ? 0 : 1;
@@ -250,7 +256,7 @@ function snowTeamSocketPoint(p: Player, target: { x: number; y: number }, height
   const fraction = contact ? Math.max(0, contact.time - 256) / 65536 : 1;
   target.x = p.x + Math.trunc((target.x - p.x) * fraction);
   target.y = p.y + Math.trunc((target.y - p.y) * fraction);
-  return target;
+  return clampSnowballPoint(target, SNOW_SHOT_RADIUS);
 }
 function hold(s: State, p: Player, caught = false) {
   const d = s.dodge!,
@@ -527,11 +533,11 @@ function snowTeamMuzzle(s: State, p: Player, muzzle: { x: number; y: number }, h
     (circleSweepCircle({ ...p, radius: SNOW_SHOT_RADIUS }, muzzle, { ...q, radius: SNOW_BODY_RADIUS }) ?? Infinity) < stop);
   if (bodyFirst) {
     // Keep the launch-side pose until the moving-body sweep can resolve it.
-    Object.assign(s.ball, snowballPointAt(p, muzzle, Math.max(0, stop - 1)));
+    Object.assign(s.ball, clampSnowballPoint(snowballPointAt(p, muzzle, Math.max(0, stop - 1)), SNOW_SHOT_RADIUS));
     return;
   }
   const coverId = cover?.time === stop ? cover.id : undefined;
-  const point = snowballPointAt(p, muzzle, stop);
+  const point = clampSnowballPoint(snowballPointAt(p, muzzle, stop), SNOW_SHOT_RADIUS);
   snowTeamSplat(s, point, height, coverId ? "cover" : "wall", coverId);
   dead(s, s.dodge!.ball.receivingTeam, point.x, point.y);
 }
@@ -809,8 +815,7 @@ function boundMovement(s: State, p: Player, x: number, y: number) {
     clampDodgePlayer(p);
     return;
   }
-  const target = clampSnowTeamPoint(p);
-  Object.assign(p, movePastCover({ x, y }, { x: target.x - x, y: target.y - y }));
+  Object.assign(p, moveSnowballBody({ x, y }, { x: p.x - x, y: p.y - y }));
 }
 function movement(s: State, sub: number): Path[] {
   const paths: Path[] = [];
@@ -880,10 +885,9 @@ function pushPlayer(s: State, p: Player, other: Player, dx: number, dy: number, 
   for (const sign of [side, -side]) {
     const targetX = other.x + sign * radius;
     if (Math.abs(targetX - x) > radius || targetX === x) continue;
-    const target = clampSnowTeamPoint({ x: targetX, y: p.y });
-    const next = movePastCover(p, { x: target.x - p.x, y: 0 });
+    const next = moveSnowballBody(p, { x: targetX - p.x, y: 0 });
     if ((next.x - other.x) ** 2 + (next.y - other.y) ** 2 >= radius ** 2) {
-      p.x = next.x;
+      Object.assign(p, next);
       break;
     }
   }
@@ -1009,15 +1013,20 @@ function ballStep(s: State, paths: Path[], sub: number) {
   const heightAt = (t: number) => snow
     ? snowballContactHeight(start, muzzle, end, before, after, t, firstStep)
     : b.z + Math.round((verticalDelta * t) / 65536);
-  const { x: wallX, y: wallY } = ballBounds(s);
-  for (const [pos, speed, limit] of [
-    [b.x, dx, wallX],
-    [b.y, dy, wallY],
-  ]) {
-    if (speed && Math.abs(pos + speed) >= limit) {
-      const edge = speed > 0 ? limit : -limit;
-      const t = Math.ceil(((edge - pos) * 65536) / speed);
-      if (t >= 0 && t <= 65536) contacts.push({ t, priority: 0, kind: "wall" });
+  const { x: wallX, y: wallY } = DODGE_BALL_BOUNDS;
+  if (snow) {
+    const t = snowballStepBoundary(start, muzzle, end, firstStep, SNOW_SHOT_RADIUS);
+    if (t !== Infinity) contacts.push({ t, priority: 0, kind: "wall" });
+  } else {
+    for (const [pos, speed, limit] of [
+      [b.x, dx, wallX],
+      [b.y, dy, wallY],
+    ]) {
+      if (speed && Math.abs(pos + speed) >= limit) {
+        const edge = speed > 0 ? limit : -limit;
+        const t = Math.ceil(((edge - pos) * 65536) / speed);
+        if (t >= 0 && t <= 65536) contacts.push({ t, priority: 0, kind: "wall" });
+      }
     }
   }
   if (db.state === "hostile-flight" || db.state === "friendly-pass")
@@ -1104,7 +1113,9 @@ function ballStep(s: State, paths: Path[], sub: number) {
   });
   const contact = contacts[0];
   if (contact) {
-    if (contact.kind === "cover") {
+    if (snow && contact.kind === "wall") {
+      Object.assign(b, clampSnowballPoint(snowballPointAt(start, { x: dx, y: dy }, contact.t), SNOW_SHOT_RADIUS));
+    } else if (contact.kind === "cover") {
       const t = Math.max(0, contact.t - 1);
       b.x += Math.trunc((dx * t) / 65536);
       b.y += Math.trunc((dy * t) / 65536);
@@ -1113,7 +1124,7 @@ function ballStep(s: State, paths: Path[], sub: number) {
       b.y += Math.round((dy * contact.t) / 65536);
     }
     if (snow) {
-      const point = contact.shelterPoint ?? {
+      const point = contact.kind === "wall" ? { x: b.x, y: b.y } : contact.shelterPoint ?? {
         x: start.x + Math.round(dx * contact.t / 65536),
         y: start.y + Math.round(dy * contact.t / 65536),
       };
@@ -1151,6 +1162,8 @@ function ballStep(s: State, paths: Path[], sub: number) {
       dead(s, landingTeam(s, b.x));
       b.vx = Math.round(b.vx * 0.35);
       b.vy = Math.round(b.vy * 0.35);
+    } else if (snow) {
+      dead(s, db.receivingTeam);
     } else {
       if (db.state !== "dead-loose")
         dead(s, landingTeam(s, b.x));
@@ -1232,7 +1245,7 @@ function fireDodgeTarget(s: State, p: Player, ball: DodgeBall["physical"], dista
   const target = (sign: number) => {
     const x = p.x + sign * sideways.x * distance;
     const y = p.y + sign * sideways.y * distance;
-    return snowTeams(s) ? clampSnowTeamPoint({ x, y }) : {
+    return snowTeams(s) ? clampSnowballPoint({ x: Math.round(x), y: Math.round(y) }, SNOW_BODY_RADIUS) : {
       x: Math.max(minX, Math.min(maxX, x)),
       y: Math.max(-89 * F, Math.min(89 * F, y)),
     };
@@ -1332,7 +1345,7 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
       out.set(p.id, { ...c, ...shortcut });
       continue;
     }
-    const waypoint = routeSnowball(p, clampSnowTeamPoint(destination));
+    const waypoint = routeSnowball(p, destination);
     const n = normalized(waypoint.x - p.x, waypoint.y - p.y);
     c.moveX = Math.abs(waypoint.x - p.x) > 3 * F ? n.x : 0;
     c.moveY = Math.abs(waypoint.y - p.y) > 3 * F ? n.y : 0;
@@ -1343,10 +1356,9 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
       const dx = Math.round(vector.x * SNOWBALL_DIVE_DISTANCE / 65536);
       const dy = Math.round(vector.y * SNOWBALL_DIVE_DISTANCE / 65536);
       const { vx, vy } = threat.ball.physical;
-      const end = clampSnowTeamPoint({ x: p.x + dx, y: p.y + dy });
       c.slide = c.moveX * c.moveX + c.moveY * c.moveY > SNOWBALL_DEAD_ZONE ** 2 &&
         Math.abs(dx * vy - dy * vx) > Math.abs(dx * vx + dy * vy) &&
-        end.x === p.x + dx && end.y === p.y + dy &&
+        snowballContains({ x: p.x + dx, y: p.y + dy }, SNOW_BODY_RADIUS) &&
         !coverContact(p, { x: dx, y: dy }, 0, SNOW_BODY_RADIUS);
       if (c.slide) delete c.strikeHeld;
     }
@@ -1692,7 +1704,7 @@ function advanceDodgeClock(s: State) {
 }
 
 /** Strict bounded mode state, including lifecycle consistency and legal restores. */
-function validateSingleDodgeState(s: State) {
+function validateSingleDodgeState(s: State, legacyClearing = false) {
   const d = s.dodge;
   if (!usesDodgeRules(s.sportId)) {
     if (d !== null) throw Error("Dodge state belongs to Crypt Dodge");
@@ -1815,7 +1827,8 @@ function validateSingleDodgeState(s: State) {
     )
       throw Error("Invalid Dodge catch");
     if (snowTeams(s)) {
-      if (!p.traverse && !snowballCanStand(p)) throw Error("Invalid Snowball athlete position");
+      if (p.traverse ? !snowballContains(p, SNOW_BODY_RADIUS) : !snowballCanStand(p))
+        throw Error("Invalid Snowball athlete position");
     } else {
       if (p.team === 0 ? p.x > -DODGE.halfStrip : p.x < DODGE.halfStrip)
         throw Error("Dodge athlete crossed center");
@@ -1885,10 +1898,15 @@ function validateSingleDodgeState(s: State) {
       d.possessionTeam !== b.receivingTeam)
   )
     throw Error("Invalid Dodge holder");
-  const bounds = ballBounds(s);
-  const heldOverhang = b.state === "held" ? 12 * F : 0;
-  if (Math.abs(s.ball.x) > bounds.x + heldOverhang || Math.abs(s.ball.y) > bounds.y + heldOverhang)
-    throw Error("Dodge ball outside court");
+  if (snow) {
+    if (!snowTeamBallInBounds(s.ball, legacyClearing && b.state === "held"))
+      throw Error("Dodge ball outside court");
+  } else {
+    const heldOverhang = b.state === "held" ? 12 * F : 0;
+    if (Math.abs(s.ball.x) > DODGE_BALL_BOUNDS.x + heldOverhang ||
+        Math.abs(s.ball.y) > DODGE_BALL_BOUNDS.y + heldOverhang)
+      throw Error("Dodge ball outside court");
+  }
   if (
     b.state === "friendly-pass" &&
     (!b.passTarget ||
@@ -1900,10 +1918,10 @@ function validateSingleDodgeState(s: State) {
     throw Error("Invalid Dodge pass");
 }
 
-export function validateDodgeState(s: State) {
+export function validateDodgeState(s: State, legacyClearing = false) {
   const d = s.dodge;
   if (!usesDodgeRules(s.sportId)) return validateSingleDodgeState(s);
-  if (snowTeams(s)) return validateSnowTeamState(s);
+  if (snowTeams(s)) return validateSnowTeamState(s, legacyClearing);
   if (!d || !Array.isArray(d.balls) || d.balls.length !== 2) throw Error("Invalid Dodge balls");
   if (JSON.stringify(d.ball) !== JSON.stringify(d.balls[0].mode) || JSON.stringify(s.ball) !== JSON.stringify(d.balls[0].physical) || s.possessionId !== d.balls[0].mode.holderId || d.possessionTeam !== d.balls[0].possessionTeam || d.possessionDeadline !== d.balls[0].possessionDeadline || d.transferAt !== d.balls[0].transferAt) throw Error("Invalid Dodge primary alias");
   const holders = new Set<string>();
@@ -1942,12 +1960,11 @@ function validateSnowTeamPrimary(s: State, d: CryptDodgeState) {
     s.possessionId !== main.mode.holderId) throw Error("Invalid Snowball primary alias");
 }
 
-function validateSnowTeamState(s: State) {
+function validateSnowTeamState(s: State, legacyClearing: boolean) {
   const d = s.dodge;
   if (!d || !Array.isArray(d.balls) || d.balls.length > SNOW_TEAM_BALL_LIMIT)
     throw Error("Invalid Snowball pool");
   const inactive = snowRecord("");
-  const bounds = ballBounds(s);
   const holders = new Set<string>();
   const throws = new Set<number>();
   const players = new Map(s.players.map(p => [p.id, p]));
@@ -1991,7 +2008,7 @@ function validateSnowTeamState(s: State) {
       ball.passTeam !== null || ball.dragCarry !== 0 || ball.powerTeam !== null ||
       ball.powerActionKey !== null || ball.bankBonusRemaining !== 0 || ball.powerExpires !== 0 ||
       [ball.x, ball.y, ball.z, ball.vz, ball.rx, ball.ry, ball.rz].some(n => !Number.isSafeInteger(n)) ||
-      Math.abs(ball.x) > bounds.x || Math.abs(ball.y) > bounds.y || ball.vz !== 0 || ball.rz !== 0 ||
+      !snowTeamBallInBounds(ball, legacyClearing && b.state === "held") || ball.vz !== 0 || ball.rz !== 0 ||
       ball.vx * ball.vx + ball.vy * ball.vy > maxSpeed * maxSpeed ||
       Math.abs(ball.rx) >= 240 || Math.abs(ball.ry) >= 240 ||
       SNOW_BLOCKERS.some(({ height, rect }) => lift <= height &&
@@ -2033,6 +2050,6 @@ function validateSnowTeamState(s: State) {
     }
   }
   validateSnowTeamPrimary(s, d);
-  validateSingleDodgeState(s);
+  validateSingleDodgeState(s, legacyClearing);
   primary(s);
 }

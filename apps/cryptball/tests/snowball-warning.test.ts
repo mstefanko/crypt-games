@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { incomingSnowball } from "../src/snowball-warning";
+import { incomingSnowball, snowballDuelBearing } from "../src/snowball-warning";
 import type { SnowballShot } from "../sim/modes/snowball/types";
 import { SNOWBALL_APEX_HEIGHT, SNOWBALL_DUCK_HEIGHT } from "../sim/modes/snowball/spec";
 
@@ -68,5 +68,30 @@ describe("Snowball offscreen warning", () => {
     ], player, 0, camera)).toBeUndefined();
     const blockedLane = -24 * FIXED;
     expect(incomingSnowball([{ ...shot, y: blockedLane }], { ...player, y: blockedLane }, 0, camera)).toBeUndefined();
+  });
+});
+
+describe("Snowball final duel bearing", () => {
+  const view = { x: 90, y: 40, width: 400, height: 300 };
+  const safe = { x: 115, y: 57, width: 350, height: 256 };
+  const from = { x: 290, y: 185 };
+  const left = { x: 30, y: 165, width: 36, height: 40 };
+  const right = { ...left, x: 510 };
+
+  it("points toward either flank from within the safe area", () => {
+    expect(snowballDuelBearing(left, from, view, safe, [])).toEqual({ x: 127, y: 185, angle: Math.PI });
+    expect(snowballDuelBearing(right, from, view, safe, [])).toEqual({ x: 453, y: 185, angle: 0 });
+  });
+
+  it("skips even a partial visible body, including one behind a control inside the canvas", () => {
+    const clipped = { ...left, x: view.x - 1 };
+    expect(snowballDuelBearing(clipped, from, view, safe, [clipped])).toBeUndefined();
+  });
+
+  it("clears masked controls and disappears when no edge has room", () => {
+    const control = { x: 115, y: 160, width: 40, height: 60 };
+    expect(snowballDuelBearing(left, from, view, safe, [control])).toMatchObject({ x: 127, y: 150 });
+    expect(snowballDuelBearing(left, from, view, safe, [view])).toBeUndefined();
+    expect(snowballDuelBearing(left, from, view, { ...safe, width: 20 }, [])).toBeUndefined();
   });
 });

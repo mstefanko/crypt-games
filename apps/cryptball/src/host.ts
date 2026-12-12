@@ -2251,8 +2251,8 @@ export async function mountCryptball() {
       ["Tricks", [
         `${fake} while charging upright to fake a throw. Let go, wait for recovery, then press again. You keep the ball.`,
         "Release upright at the blue halfway mark for a snap throw with an icy trail. Damage stays the same.",
-        `${duck} behind the mound or woodpile to block high shots from that side. Throw from a crouch for a short, low shot.`,
-        "Run straight at the turquoise ties to vault the mound or woodpile. Run toward the woodshed steps to climb over.",
+        `${duck} behind the mound or hurdle to block high shots from that side. Throw from a crouch for a short, low shot.`,
+        "Run straight at the golden marks to vault the mound or hurdle. Approach the climbing platform by its golden steps.",
         "Use the same button when Vault or Climb appears. You keep your packed ball through the crossing. Wait for your feet to settle before throwing. You can still get hit.",
       ]],
       ["Rules", [

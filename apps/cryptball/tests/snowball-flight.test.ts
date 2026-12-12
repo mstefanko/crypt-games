@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CommandFrame, Observation } from "../sim/contract";
 import { createCryptballSession } from "../sim/session";
 import { SNOW_TEAM_BALL_LIMIT } from "../sim/modes/crypt-dodge/spec";
-import { snowballAttack, snowballChargeFromSpeed, snowballHeightAt, snowballLaunch, snowballThreat, teamSnowballFlight } from "../sim/modes/snowball/flight";
+import { snowballAttack, snowballChargeFromSpeed, snowballHeightAt, snowballLaunch, snowballStepBoundary, snowballThreat, teamSnowballFlight } from "../sim/modes/snowball/flight";
 import { snowballBodyPosture, snowballBodyTime, snowballSoleLift } from "../sim/modes/snowball/body-height";
 import {
   SNOWBALL_APEX_HEIGHT, SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS, SNOWBALL_MAX_SHOTS, SNOWBALL_STANDING_HEIGHT,
@@ -104,6 +104,16 @@ it("traces AI aim through low cover early and rejects descending or unreachable 
   }
 });
 
+it("sweeps through the muzzle before the first flight step around a grazing cut", () => {
+  const start = { x: 238 * F, y: 80 * F - 2 };
+  const muzzle = { x: start.x + 1000, y: start.y - 997 };
+  const end = { x: muzzle.x + 300, y: muzzle.y - 302 };
+  expect(snowballStepBoundary(start, muzzle, end, false)).toBe(Infinity);
+  const stop = snowballStepBoundary(start, muzzle, end, true);
+  expect(stop).toBeGreaterThan(0);
+  expect(stop).toBeLessThan(65536);
+});
+
 it.each([undefined, "slide"] as const)("lowers %s only on the established travel ticks", snowMove => {
   const duration = snowMove ? 24 : SNOWBALL_DIVE_TICKS;
   const lowered = (tick: number) => snowballBodyPosture({ snowMove, slideTicks: duration - tick + 1 }).lowered;
@@ -147,7 +157,7 @@ it("forecasts a descending threat, standing counters, and a low miss under a hop
 
 it.each(["player-4", "player-5"])("gives low shelter priority over a simultaneous exposed body with %s sheltered", duckId => {
   // Both bodies enter the horizontal sweep together. They are two radii
-  // apart, on opposite sides of the centre line through the firewood crib.
+  // apart, on opposite sides of the centre line through the wooden hurdle.
   const session = fixture("snowball", {
     "player-0": [115, -37], "player-4": [176, -45], "player-5": [176, -29],
   });
@@ -232,7 +242,7 @@ describe.each(modes)("%s flight", sportId => {
     const resumed = createCryptballSession({ sportId, snowballActiveIds: roster, mode: "practice" });
     resumed.restore(JSON.parse(JSON.stringify(midFlight)));
     expect(resumed.capture()).toEqual(midFlight);
-    expect(() => resumed.restore({ ...midFlight, version: 24 })).toThrow(/Incompatible Snowball flight checkpoint/);
+    expect(() => resumed.restore({ ...midFlight, version: 24 })).toThrow("Incompatible Snowball clearing checkpoint");
     session.drainEvents();
     resumed.drainEvents();
     advance(session, duration);
@@ -298,23 +308,88 @@ describe.each(modes)("%s flight", sportId => {
     expect(impacts[0].z).toBeGreaterThan(21 * F);
   });
 
-  it("uses the first body before a fence inside the muzzle offset", () => {
-    const session = fixture(sportId, { "player-0": [227, 65], "player-4": [233, 65] });
-    launch(session, { "player-0": 0 }, 0);
+  it("uses the first body before a bank inside the muzzle offset", () => {
+    const x = sportId === "snowball" ? 245 : 242;
+    const session = fixture(sportId, { "player-0": [x, 43], "player-4": [245, 57] });
+    launch(session, { "player-0": 32 }, 0);
+    expect(flights(session.observe())).toHaveLength(1);
+    session.restore(session.capture());
     advance(session, 3);
     expect(lives(session.observe(), "player-4")).toBe(2);
     expect(splats(session)).toHaveLength(1);
   });
 
-  it("hits the far fence before the maximum flight runs out", () => {
-    const session = fixture(sportId, { "player-0": [-233, 65] });
+  it("crosses the diagonal on the first tick after an in-bounds release", () => {
+    const y = sportId === "snowball" ? 71 : 67;
+    const session = fixture(sportId, { "player-0": [230, y] });
+    launch(session, { "player-0": 32 }, 0);
+    expect(flights(session.observe())).toHaveLength(1);
+    session.restore(session.capture());
+    advance(session, 1);
+    expect(flights(session.observe())).toHaveLength(0);
+    const impacts = splats(session);
+    expect(impacts).toHaveLength(1);
+    const sum = Number(impacts[0].x) + Number(impacts[0].y);
+    const limit = sportId === "snowball" ? 81408 : 80321;
+    expect(sum).toBeLessThanOrEqual(limit);
+    expect(sum).toBeGreaterThanOrEqual(limit - 1);
+    session.restore(session.capture());
+  });
+
+  it("ends an outward muzzle sweep at the diagonal without creating a flight", () => {
+    const session = fixture(sportId, { "player-0": [233, 75] });
+    launch(session, { "player-0": 32 }, 0);
+    expect(flights(session.observe())).toHaveLength(0);
+    const impacts = splats(session);
+    expect(impacts).toHaveLength(1);
+    const [impact] = impacts;
+    expect(Number(impact.x) + Number(impact.y)).toBe(sportId === "snowball" ? 81408 : 80320);
+    expect(impact.coverId).toBeUndefined();
+    expect(impact.z).toBe(SNOWBALL_STANDING_HEIGHT);
+    session.restore(session.capture());
+  });
+
+  it("rejects an in-flight ball and its launch origin beyond the diagonal", () => {
+    const session = fixture(sportId, { "player-0": [-233, 70] });
+    launch(session, { "player-0": 0 }, 0);
+    const saved = session.capture();
+    const invalid = JSON.parse(JSON.stringify(saved)) as typeof saved;
+    if (invalid.state.snowball) {
+      const [shot] = invalid.state.snowball.shots;
+      Object.assign(shot, { x: 81409 - 80 * F, y: 80 * F });
+    } else {
+      const shot = invalid.state.dodge!.balls.find(({ mode }) => mode.state === "hostile-flight")!;
+      Object.assign(shot.physical, { x: 80322 - 80 * F, y: 80 * F });
+      Object.assign(invalid.state.ball, shot.physical);
+    }
+    expect(() => session.restore(invalid)).toThrow(/Invalid Snowball/);
+    expect(session.capture()).toEqual(saved);
+    const invalidOrigin = JSON.parse(JSON.stringify(saved)) as typeof saved;
+    if (invalidOrigin.state.snowball) {
+      Object.assign(invalidOrigin.state.snowball.shots[0],
+        { launchX: -(78874 - 76 * F), launchY: 76 * F, x: -(78874 - 76 * F) + 11 * F, y: 76 * F });
+    } else {
+      const shot = invalidOrigin.state.dodge!.balls.find(({ mode }) => mode.state === "hostile-flight")!;
+      Object.assign(shot.mode, { lastX: -(78874 - 76 * F), lastY: 76 * F });
+      Object.assign(shot.physical, { x: shot.mode.lastX + 11 * F, y: shot.mode.lastY });
+      Object.assign(invalidOrigin.state.dodge!.ball, shot.mode);
+      Object.assign(invalidOrigin.state.ball, shot.physical);
+    }
+    expect(() => session.restore(invalidOrigin)).toThrow(/Invalid Snowball/);
+    expect(session.capture()).toEqual(saved);
+  });
+
+  it.each([55, 70])("hits the far bank at depth %i before the maximum flight runs out", y => {
+    const session = fixture(sportId, { "player-0": [-233, y] });
     launch(session, { "player-0": 0 }, 30);
     const [flight] = flights(session.observe());
     advance(session, 84);
     const impacts = splats(session);
     expect(impacts).toHaveLength(1);
     expect(impacts[0].tick - flight.launchTick).toBeLessThan(84);
-    expect(impacts[0].x).toBe((sportId === "snowball" ? 240 : 237) * F);
+    const limit = sportId === "snowball" ? 81408 : 80321;
+    expect(impacts[0].x).toBe(Math.min((sportId === "snowball" ? 252 : 249) * F, limit - y * F));
+    expect(impacts[0].y).toBe(y * F);
     expect(impacts[0].z).toBeGreaterThan(0);
   });
 

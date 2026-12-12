@@ -54,6 +54,7 @@ import { MatchAuthority } from "../../cryptball-server/src/model";
 import { encodeSnapshot, PROTOCOL, REMATCH_EXPIRED, MULTIPLAYER_LOBBY_TICKS, MULTIPLAYER_OPENING_TICKS, TICK_MS, type InputPacket } from "../protocol";
 import { createCryptballSession, SPORT_IDS } from "../sim/session";
 import { WinterFakes } from "../src/snowball-visuals";
+import { snowballDuelRival } from "../src/snowball-warning";
 function advanceToPlay(match: MatchAuthority) {
   for (let i = 0; i < MULTIPLAYER_LOBBY_TICKS + MULTIPLAYER_OPENING_TICKS; i++) match.advance();
 }
@@ -1644,6 +1645,11 @@ it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated s
   const deliver = () => fake.messages.get("snapshot")!(encodeSnapshot(authority.snapshot("p0", [], undefined, authority.session.getTick() * TICK_MS)));
   deliver();
   expect(client.openingTicksRemaining).toBe(MULTIPLAYER_OPENING_TICKS);
+  const confirmedDuel = () => {
+    const state = client.inputAuthority();
+    return state && snowballDuelRival(state, state.controlledId);
+  };
+  expect(confirmedDuel()).toBeUndefined();
   client.update();
   const ping = fake.sent.find(([type]) => type === "ping")![1] as { id: number; sent: number };
   now = 100;
@@ -1665,6 +1671,7 @@ it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated s
     players: spawn.players, remainingTicks: spawn.remainingTicks });
   if (sportId === "snowball-teams") expect(released.dodge?.subphase).toBe("live");
   expect(client.openingTicksRemaining).toBe(0);
+  expect(confirmedDuel()).toBeUndefined();
   client.step({ strikeHeld: true, moveX: 1 });
   client.step({ strikeReleased: true, duckHeld: true, moveX: 1 });
   client.step({ duckHeld: true, moveX: 1 });
@@ -1693,6 +1700,9 @@ it.each(["snowball", "snowball-teams"] as const)("%s releases on the estimated s
   const applied = authority.snapshot("p0", []);
   expect(applied.terminalSeq).toBe(3);
   expect(applied.feedback.rejectionReasons["sequence-gap"]).toBe(0);
+  deliver();
+  if (sportId === "snowball") expect(confirmedDuel()?.id).toBe(authority.peers.get("p1")!.playerId);
+  else expect(confirmedDuel()).toBeUndefined();
 });
 
 it.each(["snowball", "snowball-teams"] as const)("%s rejoins the same opening and controls the original athlete on release", async sportId => {

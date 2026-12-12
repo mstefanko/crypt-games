@@ -1,12 +1,13 @@
 import { Group, Mesh } from "three";
 import { DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
 import { describe, expect, it } from "vitest";
-import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
+import { SNOW_CLEARING, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
 import { ALPINE_LIGHT } from "../src/diorama/lighting";
 import { buildCover } from "../src/diorama/winter-cover";
 import { WinterMesh } from "../src/diorama/winter-mesh";
 import { castCover, SnowPrints } from "../src/diorama/winter-snow-light";
 import { buildWinterYard, winterMaterial } from "../src/diorama/winter-yard";
+import { clearingBanks, TRAIL_LAMPS, trailBulb } from "../src/winter-clearing";
 import { projectCourt, unprojectCourt } from "../src/projection";
 
 function coverMesh(cover: (typeof SNOW_COVER)[number]) {
@@ -62,7 +63,7 @@ describe("winter scenery geometry", () => {
   it("keeps upright sideline scenery out of the projected throwing lanes", () => {
     const yard = new Group();
     buildWinterYard(yard);
-    const details = yard.getObjectByName("winter rails, trails and sideline woods") as Mesh;
+    const details = yard.getObjectByName("alpine trails and sideline woods") as Mesh;
     const back = projectCourt(0, -SNOW_HALF_WIDTH, "snowball").y;
     const front = projectCourt(0, SNOW_HALF_WIDTH, "snowball").y;
     const obstruction = geometryPoints(details).find(point => {
@@ -72,6 +73,36 @@ describe("winter scenery geometry", () => {
       return Math.abs(world.x) <= SNOW_HALF_LENGTH - 4;
     });
     expect(obstruction).toBeUndefined();
+  });
+
+  it("marks each real edge with low relief outside the playable snowball clearing", () => {
+    const edges = SNOW_CLEARING.map((point, i) => {
+      const next = SNOW_CLEARING[(i + 1) % SNOW_CLEARING.length]!;
+      const dx = next.x - point.x, dy = next.y - point.y;
+      const length = Math.hypot(dx, dy);
+      return { length, signed: (x: number, y: number) => (dy * (x - point.x) - dx * (y - point.y)) / length };
+    });
+    const banks = clearingBanks();
+    let index = 0;
+    for (const edge of edges) {
+      const count = Math.ceil(edge.length / 6);
+      const run = banks.slice(index, index + count);
+      index += count;
+      for (const [toe, , , crest] of run) {
+        expect(edge.signed(toe!.x, toe!.y)).toBeGreaterThan(0);
+        expect(edge.signed(toe!.x, toe!.y)).toBeLessThan(7);
+        expect(edge.signed(crest!.x, crest!.y)).toBeGreaterThan(edge.signed(toe!.x, toe!.y));
+        expect(crest!.lift).toBeGreaterThan(0);
+      }
+      if (edge.length < 50) {
+        expect(run.every(section => section[3]!.lift > 2)).toBe(true);
+      }
+    }
+    for (const lamp of TRAIL_LAMPS) {
+      const bulb = trailBulb(lamp);
+      expect(edges.some(edge => edge.signed(lamp.x, lamp.y) > 0)).toBe(true);
+      expect(edges.some(edge => edge.signed(bulb.x, bulb.y) > 0)).toBe(true);
+    }
   });
 
   it("projects a directional, feathered lodge shadow onto a depth-tested ground pass", () => {

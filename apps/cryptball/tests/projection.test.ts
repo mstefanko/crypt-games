@@ -1,4 +1,4 @@
-import { SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
+import { SNOW_CLEARING, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
 import { describe, expect, it } from "vitest";
 import { COURT } from "../sim/spec";
 import { projectCourt, unprojectCourt, screenVectorToWorld } from "../src/projection";
@@ -28,13 +28,17 @@ describe("registered frontal court camera", () => {
   });
 });
 
-it.each(["snowball", "snowball-teams"] as const)("fits both %s backlines and inverts the long-yard pointer", sport => {
-  for (const [x, screenX] of [[-SNOW_HALF_LENGTH, 122], [SNOW_HALF_LENGTH, 518]]) {
-    const p = projectCourt(x, -SNOW_HALF_WIDTH, sport);
-    expect(p).toEqual({ x: screenX, y: 132 });
-    expect(unprojectCourt(p.x, p.y, sport)).toEqual({ x, y: -SNOW_HALF_WIDTH });
+it.each(["snowball", "snowball-teams"] as const)("projects the wider %s clearing and inverts the pointer", sport => {
+  expect([SNOW_HALF_LENGTH, SNOW_HALF_WIDTH]).toEqual([252, 94]);
+  for (const [x, y, screenX, screenY] of [
+    [-252, -94, 112, 126], [252, -94, 528, 126],
+    [-252, 94, 31, 316], [252, 94, 609, 316],
+  ]) {
+    const p = projectCourt(x, y, sport);
+    expect(p).toEqual({ x: screenX, y: screenY });
+    expect(unprojectCourt(p.x, p.y, sport)).toEqual({ x, y });
   }
-  for (const [x, y] of [[205, 62], [-104, -34], [0, 0]]) {
+  for (const { x, y } of [...SNOW_CLEARING, { x: 205, y: 62 }, { x: -104, y: -34 }, { x: 0, y: 0 }, { x: 269, y: 110 }]) {
     const p = projectCourt(x, y, sport);
     const world = unprojectCourt(p.x, p.y, sport);
     expect(world.x).toBeCloseTo(x, 9);

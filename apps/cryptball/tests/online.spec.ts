@@ -722,6 +722,20 @@ test("two humans start a Snowball duel without bots", async ({browser}, info) =>
     await expect(pages[0].locator("canvas:not([data-diorama])")).toHaveAttribute("data-court-renderer", "classic");
     await expect(actor.locator("canvas:not([data-diorama])")).toHaveAttribute("data-court-renderer", "three", { timeout: 15000 });
     await expect(actor.locator("#game")).toHaveAttribute("data-phase", "play");
+    // The duel starts with the two rivals on opposite sides of the clearing.
+    // Cropping the view should reveal a bearing in both renderers.
+    for (const [index, page] of pages.entries()) {
+      const hud = page.locator("canvas:not([data-diorama])");
+      const rival = await pages[1 - index].locator("#game").getAttribute("data-controlled-id");
+      await expect(hud).toHaveAttribute("data-snowball-duel", "");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(hud).toHaveAttribute("data-camera-mode", "follow");
+      await expect(hud).toHaveAttribute("data-snowball-duel", rival!);
+      await page.screenshot({ path: info.outputPath(`duel-bearing-${index}.png`) });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(hud).toHaveAttribute("data-camera-mode", "overview");
+      await expect(hud).toHaveAttribute("data-snowball-duel", "");
+    }
     await actor.keyboard.down("j");
     await checkFake(actor, pages[0], async () => {
       await actor.keyboard.press("f");

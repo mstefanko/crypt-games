@@ -14,8 +14,8 @@ import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster 
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v33 adds Snowball slide and jump inputs and moving throw checkpoints.
-export const PROTOCOL = 33;
+// v34 requires the shared Snowball clearing and checkpoint 28.
+export const PROTOCOL = 34;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {

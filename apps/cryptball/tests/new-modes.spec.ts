@@ -118,7 +118,7 @@ test('Snowball contestants pack with E and dive once while holding Space', async
   await expect(game).toHaveAttribute('data-controlled-action', 'ready');
 });
 
-test('Snowball shows the ladder approach and climbs across with a packed ball', async ({ page }) => {
+test('Snowball shows the platform approach and climbs across with a packed ball', async ({ page }) => {
   // This seed starts the local athlete just behind the east side of the shed.
   await page.clock.setFixedTime(new Date('2026-12-10T15:00:00.003Z'));
   await page.goto('/games/cryptball/?sport=snowball');

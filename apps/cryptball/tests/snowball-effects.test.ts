@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CryptballEvent } from "../sim/contract";
 import { FIXED as F, aimHeading, RULES } from "../sim/rules";
 import { createInitialState } from "../sim/session";
+import { SNOW_HALF_LENGTH } from "../sim/modes/snowball/spec";
 import { snowballLaunch } from "../sim/modes/snowball/flight";
 import { SnowballEffectMix } from "../src/snowball-effect-mix";
 import { snowballAudioEvent } from "../src/snowball-audio-events";
@@ -95,10 +96,10 @@ describe("snowball listening perspective", () => {
   it("limits remote bursts across deliveries and clears the budget between matches", () => {
     const mix = new SnowballEffectMix();
     const throwAt = (tick: number, x: number) => event("snowball-throw", tick, tick, { playerId: rival, ownerId: rival, x });
-    const distant = throwAt(10, -160 * F);
+    const distant = throwAt(10, (80 - SNOW_HALF_LENGTH) * F);
     const near = throwAt(20, 75 * F);
     const first = select(mix, [distant, event("snowball-gather", 10, 8, { playerId: other })]);
-    expect(first).toMatchObject([{ perspective: "remote", gain: .2, panX: -240 * F }]);
+    expect(first).toMatchObject([{ perspective: "remote", gain: .2, panX: -SNOW_HALF_LENGTH * F }]);
     expect(select(mix, [throwAt(17, 75 * F)])).toEqual([]);
     const next = select(mix, [near, throwAt(19, 75 * F)]);
     expect(next).toHaveLength(1);
@@ -158,6 +159,8 @@ it("shares charged throw, wood and powder timbres while preserving other Dodge e
     expect(ids(event(type, 11, 2, { coverId: "yard-cabin" }), sport)).toEqual(["snow-wood"]);
     expect(ids(event(type, 11, 2, { coverId: "yard-mound" }), sport)).toEqual(["snow-powder"]);
     expect(ids(event(type, 11, 2), sport)).toEqual(["snow-powder"]);
+    expect(ids(event(type, 11, 2, { contact: "wall" }), sport)).toEqual(["snow-powder"]);
+    expect(ids(event(type, 11, 2, { coverId: "yard-crib" }), sport)).toEqual(["snow-wood"]);
   }
   expect(ids(event("dodge-throw", 10, 1, { charge: 30 }), "crypt-dodge")).toEqual(["ball-strike"]);
 });

@@ -24,6 +24,81 @@ function setup(sport:'crypt-dodge'|'crypt-guardian'|'snowball'|'snowball-teams')
   return {canvas,presenter,atlas,sprites:(presenter as unknown as {sprites:Map<string,Sprite>}).sprites};
 }
 
+it.each(["snowball", "snowball-teams"] as const)("shows a %s duel only for the confirmed live local pair", sport => {
+  const { canvas, presenter } = setup(sport);
+  const winterAtlas = new AtlasLoader();
+  winterAtlas.manifest = JSON.parse(readFileSync(new URL('../public/assets/snowball/manifest.json', import.meta.url), 'utf8'));
+  Object.assign(presenter, { winter: new WinterArena(winterAtlas, new Container()), winterAtlas });
+  const state = createCryptballSession({ sportId: sport }).observe();
+  const local = state.players.find(p => p.id === state.controlledId)!;
+  const rival = state.players.find(p => p.id !== local.id && (sport === "snowball" || p.team !== local.team))!;
+  const reserve = state.players.find(p => p.id !== local.id && p.id !== rival.id)!;
+  const view = { x: 160, y: 0, width: 336, height: 400 };
+  state.phase = "play";
+  state.tick = 100;
+  if (state.dodge) state.dodge.subphase = "live";
+  Object.assign(local, { x: 0, y: 64 * 256, immunityTicks: 0 });
+  Object.assign(rival, { x: -195 * 256, y: local.y });
+  const setLife = (observation: Observation, id: string, lives: number) => {
+    if (observation.snowball) observation.snowball.athletes[id].health = lives;
+    else observation.dodge!.athletes[id].lives = lives;
+  };
+  for (const p of state.players) setLife(state, p.id, p === local || p === rival ? 1 : 0);
+  const paint = (confirmed: Observation | null = state, activeLocal = true) => {
+    presenter.render(state, [], true, {}, state.tick, 1, false, false, activeLocal, null, { raw: state, confirmed });
+    return canvas.dataset.snowballDuel;
+  };
+  presenter.setViewport(view, [], undefined, 1.16, true);
+  try {
+    expect(paint()).toBe(rival.id);
+    const authority = structuredClone(state);
+    setLife(authority, reserve.id, 1);
+    expect(paint(authority)).toBe("");
+    setLife(authority, reserve.id, 0);
+    setLife(authority, local.id, 0);
+    expect(paint(authority)).toBe("");
+    expect(paint(null)).toBe("");
+    expect(paint(state, false)).toBe("");
+    if (state.dodge) {
+      authority.dodge!.subphase = "countdown";
+      setLife(authority, local.id, 1);
+      expect(paint(authority)).toBe("");
+      const team = rival.team;
+      rival.team = local.team;
+      expect(paint()).toBe("");
+      rival.team = team;
+      state.dodge.subphase = "sudden-death";
+      expect(paint()).toBe(rival.id);
+      const thrown = state.dodge.balls[0];
+      Object.assign(thrown.mode, { state: "hostile-flight", holderId: null, attackingTeam: rival.team,
+        passerId: rival.id, lastX: -165 * 256, lastY: local.y, releaseTick: state.tick });
+      Object.assign(thrown.physical, { x: thrown.mode.lastX, y: thrown.mode.lastY, z: 18 * 256,
+        vx: 350 * 256, vy: 0, rx: 0, ry: 0 });
+      expect(paint()).toBe("");
+      thrown.mode.state = "dead-loose";
+    }
+    if (state.snowball) {
+      state.snowball.shots.push({
+        ownerId: rival.id, sequence: 1, x: -165 * 256, y: local.y, z: 18 * 256,
+        vx: Math.round(350 * 256 / 60), vy: 0, spawnTick: state.tick, expiresTick: state.tick + 60,
+      });
+      expect(paint()).toBe("");
+      state.snowball.shots.length = 0;
+    }
+    rival.x *= -1;
+    expect(paint()).toBe(rival.id);
+    presenter.setViewport(view, [view], undefined, 1.16, true);
+    expect(paint()).toBe("");
+    presenter.setViewport({ x: 0, y: 0, width: 640, height: 400 });
+    expect(paint()).toBe("");
+    presenter.setViewport(view, [], undefined, 1.16, true);
+    state.phase = "results";
+    expect(paint()).toBe("");
+  } finally {
+    presenter.dispose();
+  }
+});
+
 it('caps decorative snowfall after a long render gap even when the presentation tick rewinds', () => {
   const { presenter } = setup('snowball');
   const winterAtlas = new AtlasLoader();

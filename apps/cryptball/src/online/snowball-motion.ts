@@ -2,11 +2,8 @@ import { TICK_MS, isMultiplayerOpening } from "../../protocol";
 import type { Observation, Player } from "../contract";
 import { FIXED, RULES } from "../../sim/rules";
 import { coverContact, type Point } from "../../sim/modes/snowball/geometry";
-import {
-  SNOW_BODY_RADIUS,
-  SNOW_HALF_LENGTH,
-  SNOW_HALF_WIDTH,
-} from "../../sim/modes/snowball/spec";
+import { clampSnowballPoint, snowballContains } from "../../sim/modes/snowball/boundary";
+import { SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "../../sim/modes/snowball/spec";
 
 const RUN_STEP = RULES.runSpeed / RULES.hz;
 // Keep a small margin on the predicted timeline. A hard two-tick
@@ -86,8 +83,7 @@ function walkingKey(s: Observation, p: Player) {
 
 function clearPath(start: Point, end: Point) {
   return (
-    Math.abs(end.x) <= SNOW_HALF_LENGTH * FIXED - SNOW_BODY_RADIUS &&
-    Math.abs(end.y) <= SNOW_HALF_WIDTH * FIXED - SNOW_BODY_RADIUS &&
+    snowballContains(start, SNOW_BODY_RADIUS) && snowballContains(end, SNOW_BODY_RADIUS) &&
     !coverContact(
       start,
       { x: end.x - start.x, y: end.y - start.y },
@@ -347,8 +343,7 @@ export class SnowballMotion {
             ...b,
             physical: {
               ...b.physical,
-              x: b.physical.x + offset.x,
-              y: b.physical.y + offset.y,
+              ...clampSnowballPoint({ x: b.physical.x + offset.x, y: b.physical.y + offset.y }, SNOW_SHOT_RADIUS),
             },
           }
         : b;

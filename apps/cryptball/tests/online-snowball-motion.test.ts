@@ -318,6 +318,26 @@ describe.each(["snowball", "snowball-teams"] as const)(
       expect(motion.draw(moving, moving, 101, 80)).toBe(moving);
     });
 
+    it("keeps a remote stop correction and its held ball inside the cut", () => {
+      const { motion, controller, pose, player } = fixture();
+      motion.reset();
+      motion.ingest(pose(600, 230, 76), 0, [controller]);
+      const stopped = pose(603, 232, 76);
+      player(stopped).vx = 0;
+      motion.ingest(stopped, 50, [controller]);
+      const source = pose(605, 230, 76);
+      const held = (s: Observation) => s.dodge?.balls.find(b => b.mode.holderId === player(s).id);
+      if (source.dodge) Object.assign(held(source)!.physical, { x: 80321 - 77 * FIXED, y: 77 * FIXED });
+      const drawn = motion.draw(source, source, 66, 80);
+      expect(player(drawn)).toMatchObject({ x: 232 * FIXED, y: 76 * FIXED });
+      if (source.dodge) {
+        const ball = held(drawn)!.physical;
+        expect(ball.x + ball.y).toBe(80321);
+        expect(ball.x).toBe(held(source)!.physical.x + FIXED);
+        expect(ball.y).toBe(held(source)!.physical.y - FIXED);
+      }
+    });
+
     it.each(["charge", "body"])(
       "eases into and out of %s without losing the drawn position",
       (kind) => {

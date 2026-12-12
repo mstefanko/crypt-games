@@ -12,7 +12,8 @@ import { SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster } from "./modes/crypt-dodge/s
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
 import { validateSnowball } from "./modes/snowball/checkpoint";
-import { isSnowballId, SNOWBALL_FAKE_RESET_TICKS } from "./modes/snowball/spec";
+import { isSnowballId, SNOWBALL_FAKE_RESET_TICKS, SNOW_SHOT_RADIUS } from "./modes/snowball/spec";
+import { clampSnowballPoint } from "./modes/snowball/boundary";
 import { HOCKEY } from "./modes/cryptcheck/spec";
 import {
   DeterministicRandom,
@@ -29,12 +30,15 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    ![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, CHECKPOINT_VERSION].includes(checkpoint.version) ||
+    ![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
     throw Error("Incompatible checkpoint");
   const s = checkpoint.state;
+  const legacyClearing = checkpoint.version < 28 && isSnowballSport(s.sportId);
+  if (legacyClearing && s.phase === "play")
+    throw Error("Incompatible Snowball clearing checkpoint");
   if (s.sportId === "snowball-teams" && (checkpoint.version < 23 ||
     (checkpoint.version < 24 && s.dodge?.humanOnly)))
     throw Error("Incompatible team Snowball checkpoint");
@@ -46,14 +50,6 @@ export function validateCheckpoint(
   }
   if (checkpoint.version < 23 && s.sportId === "snowball")
     throw Error("Incompatible Snowball movement checkpoint");
-  // Older snow trajectories cannot resume in flight or replay under the
-  // new rules. Kickoff and finished checkpoints have no active flights.
-  if (checkpoint.version < 25 && isSnowballSport(s.sportId) && s.phase === "play")
-    throw Error("Incompatible Snowball flight checkpoint");
-  if (checkpoint.version < 26 && isSnowballSport(s.sportId) && s.phase === "play")
-    throw Error("Incompatible Snowball traversal checkpoint");
-  if (checkpoint.version < 27 && isSnowballSport(s.sportId) && s.phase === "play")
-    throw Error("Incompatible Snowball moving throw checkpoint");
   validateMatchConfig(s.config);
   validateTeamSelection(s.teamIds);
   const bounded = (n: unknown, min: number, max: number) => {
@@ -589,7 +585,8 @@ export function validateCheckpoint(
   if (checkpoint.version === 16 && s.sportId === "crypt-dodge")
     upgradeLegacyDodge(s);
   validateSnowball(s, origin);
-  validateDodgeState(s);
+  validateDodgeState(s, legacyClearing);
+  if (legacyClearing && s.sportId === "snowball-teams") upgradeSnowTeamClearing(s);
   validateGuardianState(s);
   if (!sportHasSpecials(s.sportId) && s.specials.some((t) => t.active !== null))
     throw Error("Specials disabled for this mode");
@@ -614,6 +611,14 @@ export function validateCheckpoint(
   );
   stagedRng.restore(checkpoint.rng);
   return { ...checkpoint, version: CHECKPOINT_VERSION };
+}
+
+/** Check the original bounds and restore the primary alias before moving any
+ * held balls left in a former square corner at the end of a round. */
+function upgradeSnowTeamClearing(state: Checkpoint["state"]) {
+  for (const { mode, physical } of state.dodge!.balls) {
+    if (mode.state === "held") Object.assign(physical, clampSnowballPoint(physical, SNOW_SHOT_RADIUS));
+  }
 }
 
 /** Only the v16 read path supplies defaults. Keep validating the legacy alias

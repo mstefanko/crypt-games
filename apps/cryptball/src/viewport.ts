@@ -3,6 +3,8 @@ import { VIEW } from "./projection";
 import type { PixiStage } from "@onepage/game-runtime/pixi";
 import type { SportId } from "./session";
 
+const SNOWBALL_FOREGROUND = 20;
+
 /** The near court is y=305; extra clearance preserves actors and effects.
  * Aerial modes retain y=0 so existing lob/set headroom is unchanged. */
 export const SPORT_FRAME_HEIGHT: Record<SportId, number> = {
@@ -11,8 +13,8 @@ export const SPORT_FRAME_HEIGHT: Record<SportId, number> = {
   "rift-volley": 368,
   cryptcheck: 348,
   "crypt-dodge": 360,
-  snowball: 348,
-  "snowball-teams": 348,
+  snowball: 348 + SNOWBALL_FOREGROUND,
+  "snowball-teams": 348 + SNOWBALL_FOREGROUND,
   "crypt-guardian": 368,
 };
 export const SPORT_FRAME_TOP: Record<SportId, number> = {
@@ -45,8 +47,12 @@ export function cryptballViewport(
   const top = SPORT_FRAME_TOP[sport];
   const arena = { x: 0, y: top, width: VIEW.width, height: SPORT_FRAME_HEIGHT[sport] - top };
   const fit = Math.min(safeWidth / arena.width, safeHeight / arena.height);
+  // Reserve foreground below the clearing for touch controls in overview.
+  // A crop of that extra snow alone does not require camera follow.
+  const winter = sport === "snowball" || sport === "snowball-teams";
+  const followHeight = arena.height - (winter ? SNOWBALL_FOREGROUND : 0);
   const croppedAtReadableScale = arena.width - safeWidth / SNOWBALL_READABLE_SCALE > MIN_CROP_FOR_FOLLOW ||
-    arena.height - safeHeight / SNOWBALL_READABLE_SCALE > MIN_CROP_FOR_FOLLOW;
+    followHeight - safeHeight / SNOWBALL_READABLE_SCALE > MIN_CROP_FOR_FOLLOW;
   const canFollow = sport === "snowball" || (sport === "snowball-teams" && safeHeight > safeWidth);
   const mode = follow && canFollow && croppedAtReadableScale ? "follow" : "overview";
   const scale = mode === "follow" ? SNOWBALL_READABLE_SCALE : fit;

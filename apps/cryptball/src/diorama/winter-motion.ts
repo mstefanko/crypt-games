@@ -3,10 +3,14 @@ import {
   MeshBasicMaterial, Object3D, type Group,
 } from "three";
 import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import type { Player } from "../../sim/contract";
+import { SNOWBALL_CLOCK_TICKS } from "../../sim/modes/snowball/spec";
 import { RULES } from "../../sim/rules";
+import { projectCourt } from "../projection";
 import type { CourtActor, CourtFrame } from "./types";
 import { winterPoint, WinterMesh, type Point } from "./winter-mesh";
-import { addSnowMotes, windTravel } from "./winter-weather";
+import { addBootPowder } from "./winter-powder";
+import { windTravel } from "./winter-weather";
 import { winterMaterial } from "./winter-yard";
 
 function instances(mesh: InstancedMesh, count: number) {
@@ -34,17 +38,14 @@ interface Track {
   x: number; y: number; tick: number; angle: number; skid: boolean;
 }
 interface Step {
-  x: number; y: number; lift: number; tick: number; plant: number; traveled: number; side: number;
-}
-interface Powder {
-  x: number; y: number; tick: number; dx: number; dy: number; strength: number; wind: number;
+  x: number; y: number; airborne: boolean; tick: number; plant: number;
+  traveled: number; side: number; skid: boolean;
 }
 
 const maximumTracks = 96;
 const trackLifetime = 108;
-const maximumBursts = 24;
-const powderLifetime = 22;
-const soleClearance = 1.25;
+const maximumSampleGap = 5;
+const soleClearance = .75;
 
 function printGeometry() {
   const shoe = new WinterMesh(([x, z, y]) => [x, y, z]);
@@ -67,37 +68,47 @@ function printGeometry() {
   return new InstancedMesh(geometry, material, maximumTracks);
 }
 
-function plant(actor: CourtActor, tick: number, previous?: Step) {
+function plant(actor: CourtActor, tick: number, player: Player | undefined, previous?: Step) {
   const running = actor.clip === "run" || actor.clip === "carry-run";
-  const skid = actor.clip === "slide-glide" || actor.clip === "slide-release" || actor.clip === "dive-land";
+  const skid = !!(player?.snowMove === "slide" && player.slideTicks) ||
+    actor.clip === "slide-glide" || actor.clip === "slide-release" || actor.clip === "dive-land";
+  // Crossing poses can reach zero lift before the far boot has cleared the
+  // obstacle. Wait for the actual action to enter recovery.
+  const airborne = actor.lift >= soleClearance ||
+    !!(player?.slideTicks && (player.traverse || player.snowMove === "jump" || player.snowMove === "hop"));
   const cycle = running ? Math.floor(actor.phase * 2) : -1;
   const elapsed = tick - (previous?.tick ?? tick);
   const dx = actor.x - (previous?.x ?? actor.x), dy = actor.y - (previous?.y ?? actor.y);
   const distance = Math.hypot(dx, dy);
-  const traveled = (previous?.traveled ?? 0) + distance;
-  const step: Step = { x: actor.x, y: actor.y, lift: actor.lift, tick, plant: cycle, traveled, side: previous?.side ?? -1 };
-  if (!previous || elapsed <= 0 || elapsed > 5 || distance > elapsed * 9 || actor.lift >= soleClearance) {
-    step.traveled = 0;
-    return { step };
-  }
-  const landing = previous.lift >= soleClearance;
-  if (!landing && !(running || skid)) step.traveled = 0;
-  const planted = landing || (running || skid) && distance >= .25 &&
-    (skid ? traveled >= 5 : traveled >= 2.1 && (previous.plant !== cycle || traveled >= 8));
-  if (!planted) {
-    return { step };
+  const step: Step = { x: actor.x, y: actor.y, airborne, tick, plant: cycle, traveled: 0,
+    side: previous?.side ?? -1, skid };
+  if (!previous || elapsed <= 0 || elapsed > maximumSampleGap || distance > elapsed * 9 || airborne) return { step };
+  const landing = previous.airborne;
+  if (!landing) {
+    if ((!running && !skid) || distance < .25) return { step };
+    step.traveled = (skid === previous.skid ? previous.traveled : 0) + distance;
+    const planted = skid ? !previous.skid || step.traveled >= 5
+      : step.traveled >= 2.1 && (previous.plant !== cycle || step.traveled >= 8);
+    if (!planted) return { step };
   }
 
-  const direction = distance > .001 ? Math.atan2(dy, dx) : actor.heading * Math.PI / 128;
-  const side = skid || landing ? 0 : 1.57 * step.side;
+  let direction = Math.atan2(dy, dx);
+  // For an in-place touchdown, use the facing projected into art space.
+  if (distance < .25) {
+    const heading = actor.heading * Math.PI / 128;
+    const origin = projectCourt(0, 0, "snowball");
+    const facing = projectCourt(Math.cos(heading), Math.sin(heading), "snowball");
+    direction = Math.atan2(facing.y - origin.y, facing.x - origin.x);
+  }
+  const side = skid || landing ? 0 : 2.6 * step.side;
   if (!skid && !landing) step.side *= -1;
   step.traveled = 0;
   const track: Track = {
     x: actor.x - Math.sin(direction) * side,
     y: actor.y + Math.cos(direction) * side,
-    tick, angle: -Math.atan2(Math.sin(direction) * DEPTH_SCALE, Math.cos(direction)), skid,
+    tick, angle: -Math.atan2(Math.sin(direction) * DEPTH_SCALE, Math.cos(direction)), skid: skid && !landing,
   };
-  return { step, track, strength: landing ? 1 : skid ? .87 : .34 };
+  return { step, track, direction, kind: landing ? "landing" : skid ? "skid" : "step" } as const;
 }
 
 export function addTracks(group: Group) {
@@ -107,47 +118,44 @@ export function addTracks(group: Group) {
   mesh.count = 0;
   mesh.renderOrder = -1;
   group.add(mesh);
-  const powder = addSnowMotes(group, "snowball footfall powder", maximumBursts * 4);
-  const powderColor = new Color(0xe0ebff);
+  const powder = addBootPowder(group);
   const transform = new Object3D();
   const steps = new Map<string, Step>();
   const prints: Track[] = [];
-  const bursts: Powder[] = [];
   let lastTick = -1;
   let lastRound = "";
+  let lastClock: number | undefined;
   return (frame: CourtFrame) => {
     const tick = Math.floor(frame.tick);
-    const { dodge, phase, sportId } = frame.state;
+    const { dodge, snowball, phase, sportId, players } = frame.state;
     const round = `${sportId}:${dodge?.round}:${dodge?.drawnRounds}`;
     const playing = !frame.reduced && phase === "play" && dodge?.subphase !== "countdown" && dodge?.subphase !== "round-end";
-    if (!playing || tick < lastTick || round !== lastRound) {
+    const seek = tick < lastTick || tick - lastTick > maximumSampleGap;
+    const rematch = snowball?.clock === SNOWBALL_CLOCK_TICKS && lastClock !== snowball.clock;
+    lastClock = snowball?.clock;
+    if (!playing || seek || rematch || round !== lastRound) {
       steps.clear();
       prints.length = 0;
-      bursts.length = 0;
       mesh.count = 0;
-      if (lastTick !== -1) powder.finish(0);
+      if (lastTick !== -1) powder.reset();
       lastTick = -1;
       lastRound = round;
     }
     if (!playing || tick === lastTick) return;
     lastTick = tick;
 
-    for (const id of steps.keys()) {
-      if (!frame.actors.some(actor => actor.id === id && actor.alpha > .15)) steps.delete(id);
-    }
+    const time = frame.weatherSeconds ?? 0;
+    const wind = (windTravel(time) - windTravel(time - .15)) / .15 / RULES.hz;
     for (const actor of frame.actors) {
-      if (actor.alpha <= .15) continue;
-      const { step, track, strength } = plant(actor, tick, steps.get(actor.id));
+      if (actor.alpha <= .3) continue;
+      const player = players.find(player => player.id === actor.id);
+      const { step, track, direction, kind } = plant(actor, tick, player, steps.get(actor.id));
       steps.set(actor.id, step);
       if (!track) continue;
       prints.push(track);
-      if (strength !== undefined) {
-        const time = frame.weatherSeconds ?? 0;
-        const wind = (windTravel(time) - windTravel(time - .15)) / .15 / RULES.hz;
-        bursts.push({ x: track.x, y: track.y, tick, dx: Math.cos(track.angle),
-          dy: -Math.sin(track.angle) / DEPTH_SCALE, strength, wind });
-      }
+      powder.emit(kind, { x: track.x, y: track.y, tick, direction, wind });
     }
+    for (const [id, step] of steps) if (step.tick !== tick) steps.delete(id);
     const excess = prints.length - maximumTracks;
     if (excess > 0) prints.splice(0, excess);
     while (prints.length && tick - prints[0]!.tick >= trackLifetime) prints.shift();
@@ -155,30 +163,14 @@ export function addTracks(group: Group) {
     prints.forEach((print, i) => {
       artPoint(print.x, print.y, .075, transform.position);
       transform.rotation.y = print.angle;
-      transform.scale.set(print.skid ? 4.2 : 1.86, 1, print.skid ? 2.9 : 1.33);
+      transform.scale.set(print.skid ? 5.6 : 1.86, 1, print.skid ? 2.65 : 1.33);
       transform.updateMatrix();
       mesh.setMatrixAt(i, transform.matrix);
-      opacity.setX(i, Math.min(1, (trackLifetime - tick + print.tick) / 56) * (print.skid ? .29 : .49));
+      opacity.setX(i, Math.min(1, (trackLifetime - tick + print.tick) / 56) * (print.skid ? .46 : .54));
     });
     mesh.instanceMatrix.needsUpdate = opacity.needsUpdate = true;
 
-    const excessBursts = bursts.length - maximumBursts;
-    if (excessBursts > 0) bursts.splice(0, excessBursts);
-    while (bursts.length && tick - bursts[0]!.tick >= powderLifetime) bursts.shift();
-    let grains = 0;
-    for (const { x, y, tick: started, dx, dy, strength, wind } of bursts) {
-      const age = tick - started;
-      const t = age / powderLifetime;
-      const opacity = Math.min(1, (age + 1) / 3) * (1 - t) ** 2 * (.24 + strength * .33);
-      for (let i = 0; i < (strength < .5 ? 2 : 4); i++) {
-        const side = (i - 1.5) * (1 + t * 3);
-        const distance = (1 + t * (4 + i * 1.7)) * strength;
-        powder.set(grains++, x - dx * distance - dy * side + wind * age * .62, y - dy * distance + dx * side,
-          1.35 + strength * Math.sin(Math.PI * t) * (3 + i * .76),
-          1.9 + strength + t * 3.2, 1.25 + strength + t * 1.3, -.32, opacity, powderColor, 2);
-      }
-    }
-    powder.finish(grains);
+    powder.draw(tick);
   };
 }
 

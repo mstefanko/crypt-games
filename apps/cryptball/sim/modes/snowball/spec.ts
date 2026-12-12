@@ -1,8 +1,19 @@
 import type { Player } from "../../contract";
 import { FIXED as F } from "../../rules";
 
-export const SNOW_HALF_LENGTH = 240;
-export const SNOW_HALF_WIDTH = 82;
+export const SNOW_HALF_LENGTH = 252;
+export const SNOW_HALF_WIDTH = 94;
+export const SNOW_CORNER_CUT = 28;
+export const SNOW_CLEARING: readonly Readonly<{ x: number; y: number }>[] = [
+  { x: -SNOW_HALF_LENGTH + SNOW_CORNER_CUT, y: -SNOW_HALF_WIDTH },
+  { x: SNOW_HALF_LENGTH - SNOW_CORNER_CUT, y: -SNOW_HALF_WIDTH },
+  { x: SNOW_HALF_LENGTH, y: -SNOW_HALF_WIDTH + SNOW_CORNER_CUT },
+  { x: SNOW_HALF_LENGTH, y: SNOW_HALF_WIDTH - SNOW_CORNER_CUT },
+  { x: SNOW_HALF_LENGTH - SNOW_CORNER_CUT, y: SNOW_HALF_WIDTH },
+  { x: -SNOW_HALF_LENGTH + SNOW_CORNER_CUT, y: SNOW_HALF_WIDTH },
+  { x: -SNOW_HALF_LENGTH, y: SNOW_HALF_WIDTH - SNOW_CORNER_CUT },
+  { x: -SNOW_HALF_LENGTH, y: -SNOW_HALF_WIDTH + SNOW_CORNER_CUT },
+];
 export const SNOW_BODY_RADIUS = 7 * F;
 export const SNOW_SHOT_RADIUS = 3 * F;
 export const SNOWBALL_SEATS = 8;

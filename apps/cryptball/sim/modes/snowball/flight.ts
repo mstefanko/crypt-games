@@ -1,10 +1,10 @@
 import { CIRCLE_LIMITS, circleSweepCircle } from "@onepage/game-simulation/circle-geometry";
 import { FIXED as F, headingVector, length, RULES } from "../../rules";
 import { snowballBodyPosture, snowballBodyTime, type SnowballDefense } from "./body-height";
+import { snowballBoundaryTime } from "./boundary";
 import { coverContact, snowballShelterContact, type Point } from "./geometry";
 import {
-  SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH,
-  SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS, snowballFlightTicks,
+  SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, snowballFlightTicks,
 } from "./spec";
 
 const SPEED_SPAN = 140 * F;
@@ -49,22 +49,12 @@ export function snowballPointAt(start: Point, motion: Point, time: number): Poin
   };
 }
 
-export function snowballBoundaryTime(start: Point, motion: Point, inset = 0) {
-  let first = Infinity;
-  for (const [axis, edge] of [["x", SNOW_HALF_LENGTH * F], ["y", SNOW_HALF_WIDTH * F]] as const) {
-    const limit = edge - inset;
-    if (motion[axis] && Math.abs(start[axis] + motion[axis]) >= limit)
-      first = Math.min(first, Math.ceil((Math.sign(motion[axis]) * limit - start[axis]) * 65536 / motion[axis]));
-  }
-  return first;
-}
-
 export type SnowballFlight = {
   x: number; y: number; z: number; vx: number; vy: number; age: number; duration: number;
   // Teams retains native velocity and substep carry in its existing ball state.
   carry?: { rx: number; ry: number };
   launch?: Point;
-  fenceInset?: number;
+  boundaryInset?: number;
 };
 
 export function teamSnowballFlight(
@@ -73,7 +63,7 @@ export function teamSnowballFlight(
 ): SnowballFlight {
   return {
     ...ball, age, duration: snowballFlightTicks(ball.z, snowballChargeFromSpeed(ball.vx, ball.vy, 1)),
-    carry: ball, launch, fenceInset: SNOW_SHOT_RADIUS,
+    carry: ball, launch, boundaryInset: SNOW_SHOT_RADIUS,
   };
 }
 
@@ -83,7 +73,7 @@ export function snowballThreat(
   flight: SnowballFlight, target: Point & SnowballDefense, lookahead: number,
   radius = SNOW_BODY_RADIUS, ducking = target.ducking,
 ) {
-  const { vx, vy, age, duration, z, carry, launch, fenceInset } = flight;
+  const { vx, vy, age, duration, z, carry, launch, boundaryInset } = flight;
   const steps = carry ? 4 : 1;
   const divisor = carry ? 240 : 1;
   const maxSteps = Math.min(lookahead, duration - age) * steps;
@@ -114,7 +104,7 @@ export function snowballThreat(
     const entry = circleSweepCircle(shotCircle, motion, targetCircle);
     const firstStep = step === 1 && start === launch;
     const cover = snowballStepCover(start, muzzle, end, before, after, firstStep);
-    const stop = Math.min(cover?.time ?? Infinity, snowballBoundaryTime(start, motion, fenceInset));
+    const stop = Math.min(cover?.time ?? Infinity, snowballStepBoundary(start, muzzle, end, firstStep, boundaryInset));
     if (entry !== null && entry < stop) {
       const point = snowballPointAt(start, motion, entry);
       const traveled = launch ? length(point.x - launch.x, point.y - launch.y) :
@@ -138,6 +128,15 @@ export function snowballThreat(
 export function snowballMuzzleShare(start: Point, muzzle: Point, end: Point) {
   const offset = length(muzzle.x - start.x, muzzle.y - start.y);
   return offset / (offset + length(end.x - muzzle.x, end.y - muzzle.y));
+}
+
+export function snowballStepBoundary(start: Point, muzzle: Point, end: Point, firstStep: boolean, inset = 0) {
+  if (!firstStep) return snowballBoundaryTime(start, { x: end.x - start.x, y: end.y - start.y }, inset);
+  const muzzleStop = snowballBoundaryTime(start, { x: muzzle.x - start.x, y: muzzle.y - start.y }, inset);
+  const muzzleFraction = snowballMuzzleShare(start, muzzle, end);
+  if (muzzleStop !== Infinity) return muzzleStop * muzzleFraction;
+  const flightStop = snowballBoundaryTime(muzzle, { x: end.x - muzzle.x, y: end.y - muzzle.y }, inset);
+  return flightStop === Infinity ? Infinity : 65536 * muzzleFraction + flightStop * (1 - muzzleFraction);
 }
 
 export function snowballContactHeight(start: Point, muzzle: Point, end: Point,
@@ -167,7 +166,7 @@ export function snowballAttack(start: Point, target: Point & SnowballDefense, he
   const flight: SnowballFlight = {
     x: start.x + muzzle.x, y: start.y + muzzle.y, vx: velocity.x, vy: velocity.y,
     z: posture, age: 0, duration, launch: start,
-    ...(teams ? { carry: { rx: 0, ry: 0 }, fenceInset: SNOW_SHOT_RADIUS } : {}),
+    ...(teams ? { carry: { rx: 0, ry: 0 }, boundaryInset: SNOW_SHOT_RADIUS } : {}),
   };
   const threat = snowballThreat(flight, target, duration, SNOW_BODY_RADIUS, ducking);
   if (!threat || (ducking && threat.shelter)) return false;

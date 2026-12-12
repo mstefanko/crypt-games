@@ -1,6 +1,7 @@
 import { CIRCLE_LIMITS, circleSweepRect, verticalCircleClearsRect } from "@onepage/game-simulation/circle-geometry";
 import { FIXED as F, length } from "../../rules";
-import { SNOW_BLOCKERS, SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS } from "./spec";
+import { clampSnowballPoint, SNOW_BODY_DIAGONAL, snowballContains } from "./boundary";
+import { SNOW_BLOCKERS, SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "./spec";
 
 export type Point = { x: number; y: number };
 
@@ -105,10 +106,16 @@ export function coverTime(start: Point, motion: Point, height: number, radius = 
   return coverContact(start, motion, height, radius)?.time ?? Infinity;
 }
 
-export function movePastCover(start: Point, motion: Point) {
-  const result = { ...start };
-  for (const axis of ["x", "y"] as const) {
-    const delta = { x: 0, y: 0, [axis]: motion[axis] };
+export function moveSnowballBody(start: Point, motion: Point) {
+  const target = clampSnowballPoint({ x: start.x + motion.x, y: start.y + motion.y }, SNOW_BODY_RADIUS);
+  const result = { x: start.x, y: start.y };
+  // Move inward first if the usual x-first bend would cross a bank.
+  // A blocked first leg can leave less room for the second one.
+  const yFirst = Math.abs(target.x) + Math.abs(start.y) > SNOW_BODY_DIAGONAL;
+  for (const axis of yFirst ? ["y", "x"] as const : ["x", "y"] as const) {
+    const limit = SNOW_BODY_DIAGONAL - Math.abs(axis === "x" ? result.y : result.x);
+    const end = Math.max(-limit, Math.min(limit, target[axis]));
+    const delta = { x: 0, y: 0, [axis]: end - start[axis] };
     if (!delta[axis]) continue;
     const time = coverTime(result, delta, 0, SNOW_BODY_RADIUS);
     result[axis] += Math.trunc(delta[axis] * Math.min(65536, Math.max(0, time - 1)) / 65536);
@@ -117,15 +124,13 @@ export function movePastCover(start: Point, motion: Point) {
 }
 
 export function snowballCanStand(p: Point) {
-  return Math.abs(p.x) <= SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS &&
-    Math.abs(p.y) <= SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS &&
+  return snowballContains(p, SNOW_BODY_RADIUS) &&
     coverTime(p, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS) === Infinity;
 }
 
 export function snowballTraversalClear(start: Point, end: Point, crossed: Blocker["id"]) {
   const minY = Math.min(start.y, end.y), maxY = Math.max(start.y, end.y);
-  if (Math.abs(start.x) > SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS ||
-    Math.max(Math.abs(minY), Math.abs(maxY)) > SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS) return false;
+  if (!snowballContains(start, SNOW_BODY_RADIUS) || !snowballContains(end, SNOW_BODY_RADIUS)) return false;
   return SNOW_BLOCKERS.every(({ id, rect }) =>
     id === crossed || verticalCircleClearsRect(start.x, minY, maxY, SNOW_BODY_RADIUS, rect));
 }
@@ -172,6 +177,7 @@ function clear(start: Point, goal: Point) {
 const links = corners.map((a) => corners.map((b) => clear(a, b) ? length(a.x - b.x, a.y - b.y) : Infinity));
 
 export function routeSnowball(start: Point, goal: Point) {
+  if (!snowballContains(goal, SNOW_BODY_RADIUS)) goal = clampSnowballPoint(goal, SNOW_BODY_RADIUS);
   if (clear(start, goal)) return goal;
   const costs = corners.map((p) => clear(start, p) ? length(p.x - start.x, p.y - start.y) : Infinity);
   const first = corners.map((_, i) => i);

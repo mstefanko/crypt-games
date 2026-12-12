@@ -4,15 +4,16 @@ import { TICK_MS } from "../protocol";
 import { aimHeading, FIXED, headingVector, RULES } from "../sim/rules";
 import {
   SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
-  SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH,
+  SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS,
   SNOWBALL_FAKE_RESET_TICKS, SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_THROW_TICKS,
   snowballDodgePhase, snowballFlightTicks,
 } from "../sim/modes/snowball/spec";
 import {
-  snowballBoundaryTime, snowballChargeFromSpeed, snowballContactHeight, snowballHeightAt,
+  snowballChargeFromSpeed, snowballContactHeight, snowballHeightAt,
   snowballLaunch, snowballPointAt, snowballStepCover,
 } from "../sim/modes/snowball/flight";
-import { coverContact, movePastCover } from "../sim/modes/snowball/geometry";
+import { clampSnowballPoint, snowballBoundaryTime, snowballContains } from "../sim/modes/snowball/boundary";
+import { coverContact, moveSnowballBody } from "../sim/modes/snowball/geometry";
 import { snowballComboHeight, snowballComboOpen, snowballMoveDuration, snowballMoveSpeed } from "../sim/modes/snowball/movement";
 import { snowballSplatMaterial } from "./snowball-audio-events";
 
@@ -23,11 +24,8 @@ export type SnowballBody = Point & { height: number; eligible: boolean; groundY?
  * position six ticks after that input, including the final travel step. */
 export function snowballComboGuide(p: Player, teams: boolean) {
   if (!snowballComboOpen(p)) return;
-  const clamp = (value: number, limit: number) => Math.min(limit, Math.max(-limit, value));
   const steps = teams ? 4 : 1;
   const divisor = steps * RULES.hz;
-  const xMax = SNOW_HALF_LENGTH * FIXED - SNOW_BODY_RADIUS;
-  const yMax = SNOW_HALF_WIDTH * FIXED - SNOW_BODY_RADIUS;
   const direction = headingVector(p.slideHeading);
   let start = { x: Math.round(p.x), y: Math.round(p.y) };
   let { rx, ry } = p;
@@ -40,10 +38,7 @@ export function snowballComboGuide(p: Player, teams: boolean) {
       const dy = Math.trunc((ry + vy) / divisor);
       rx += vx - dx * divisor;
       ry += vy - dy * divisor;
-      const next = teams ? movePastCover(start, {
-        x: clamp(start.x + dx, xMax) - start.x, y: clamp(start.y + dy, yMax) - start.y,
-      }) : movePastCover(start, { x: dx, y: dy });
-      start = { x: clamp(next.x, xMax), y: clamp(next.y, yMax) };
+      start = moveSnowballBody(start, { x: dx, y: dy });
     }
   }
 
@@ -56,7 +51,7 @@ export function snowballComboGuide(p: Player, teams: boolean) {
   const launchStop = Math.min(coverContact(start, muzzle, z)?.time ?? Infinity,
     snowballBoundaryTime(start, muzzle, inset));
   let blocked = launchStop !== Infinity;
-  let from = snowballPointAt(start, muzzle, blocked ? launchStop : 65536);
+  let from = clampSnowballPoint(snowballPointAt(start, muzzle, blocked ? launchStop : 65536), inset);
   points.push({ ...from, z });
   for (let step = 1; step <= 8 * steps && !blocked; step++) {
     const end = {
@@ -69,7 +64,7 @@ export function snowballComboGuide(p: Player, teams: boolean) {
     const stop = Math.min(snowballStepCover(from, from, end, before, after, false)?.time ?? Infinity,
       snowballBoundaryTime(from, motion, inset));
     blocked = stop !== Infinity;
-    points.push(blocked ? { ...snowballPointAt(from, motion, stop),
+    points.push(blocked ? { ...clampSnowballPoint(snowballPointAt(from, motion, stop), inset),
       z: snowballContactHeight(from, from, end, before, after, stop, false) } : { ...end, z: after });
     from = end;
   }
@@ -198,8 +193,7 @@ export function winterContacts(events: readonly CryptballEvent[]) {
     // Battle Royale omits the target. An elevated, interior impact away
     // from cover ends on a body, including an already protected athlete.
     const interior = e.type === "snowball-splat" && !e.coverId && Number(e.z) > 0 &&
-      Math.abs(Number(e.x)) < (SNOW_HALF_LENGTH - 1) * FIXED &&
-      Math.abs(Number(e.y)) < (SNOW_HALF_WIDTH - 1) * FIXED;
+      snowballContains({ x: Number(e.x), y: Number(e.y) }, FIXED, true);
     contacts.set(e, material === "body" || interior ? "deflection" : material);
   }
   for (const hit of events) {

@@ -1,9 +1,10 @@
 import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, length, normalized, RULES } from "../../rules";
+import { clampSnowballPoint, snowballContains } from "./boundary";
 import { coverTime, routeSnowball, snowballCanStand, type Point } from "./geometry";
 import {
   SNOWBALL_CLOCK_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT,
-  SNOW_BODY_RADIUS, SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, snowballDodgePhase,
+  SNOW_BODY_RADIUS, SNOW_COVER, snowballDodgePhase,
 } from "./spec";
 import { snowballAttack, snowballThreat } from "./flight";
 import { canSnowballDive, SNOWBALL_DIVE_DISTANCE, snowballTraversalShortcut } from "./movement";
@@ -13,10 +14,9 @@ export function snowballHideGoal(prop: typeof SNOW_COVER[number], target: Point)
   const rx = prop.width / 2 + 14;
   const ry = prop.depth / 2 + 14;
   const offset = 1 / Math.max(Math.abs(away.x) / rx, Math.abs(away.y) / ry);
-  const at = (dx: number, dy: number) => ({
-    x: Math.round((prop.x + dx) * F),
-    y: Math.round(Math.max(9 - SNOW_HALF_WIDTH, Math.min(SNOW_HALF_WIDTH - 9, prop.y + dy)) * F),
-  });
+  const at = (dx: number, dy: number) => clampSnowballPoint({
+    x: Math.round((prop.x + dx) * F), y: Math.round((prop.y + dy) * F),
+  }, SNOW_BODY_RADIUS + 2 * F);
   const ideal = Number.isFinite(offset) ? at(away.x * offset, away.y * offset) : at(-rx, 0);
   if (snowballCanStand(ideal)) return ideal;
   const alternatives = [at(-rx, 0), at(rx, 0), at(0, -ry), at(0, ry)].filter(snowballCanStand);
@@ -48,8 +48,7 @@ function evadeShot(s: State, p: Player, rank: number): SnowballCommand | undefin
       const travel = {
         x: Math.round(moveX * SNOWBALL_DIVE_DISTANCE), y: Math.round(moveY * SNOWBALL_DIVE_DISTANCE),
       };
-      if (Math.abs(p.x + travel.x) <= SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS &&
-        Math.abs(p.y + travel.y) <= SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS &&
+      if (snowballContains({ x: p.x + travel.x, y: p.y + travel.y }, SNOW_BODY_RADIUS) &&
         coverTime(p, travel, 0, SNOW_BODY_RADIUS) === Infinity) {
         return { aim: p.heading, moveX, moveY, slide: true };
       }

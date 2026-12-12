@@ -398,8 +398,8 @@ describe("Snowball free-for-all", () => {
 
   it.each([
     { obstacle: "cabin", x: -109, y: -44, limit: -97.5 },
-    { obstacle: "firewood crib", x: 106, y: -37, limit: 115.5 },
-    { obstacle: "yard edge", x: 220, y: 65, limit: SNOW_HALF_LENGTH - SNOW_BODY_RADIUS / F },
+    { obstacle: "wooden hurdle", x: 106, y: -37, limit: 115.5 },
+    { obstacle: "yard edge", x: 220, y: 55, limit: SNOW_HALF_LENGTH - SNOW_BODY_RADIUS / F },
   ])("keeps a human dodge inside the $obstacle boundary for its full travel", ({ x, y, limit }) => {
     const { a, tick } = fixture();
     Object.assign(a, { x: x * F, y: y * F });
@@ -493,7 +493,7 @@ describe("Snowball free-for-all", () => {
     { name: "low cover blocks a low shot before a crouched target", x: 115, y: -37, target: 176, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
     { name: "an exposed crouched target can be hit by a low shot", x: 115, y: -65, target: 171, z: SNOWBALL_DUCK_HEIGHT, duckHeld: true, damage: 1 },
     { name: "a high shot hits an exposed crouched target", x: 115, y: -65, target: 171, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 1 },
-    { name: "crouching behind the firewood crib shelters against a high shot", x: 115, y: -37, target: 176, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
+    { name: "crouching behind the wooden hurdle shelters against a high shot", x: 115, y: -37, target: 176, z: SNOWBALL_STANDING_HEIGHT, duckHeld: true, damage: 0, coverId: "yard-crib" },
     { name: "a trunk blocks a high flight", x: 63, y: 31, target: 99, z: SNOWBALL_STANDING_HEIGHT, duckHeld: false, damage: 0, coverId: "yard-birch" },
   ])("$name", ({ x, y, target, z, duckHeld, damage, coverId }) => {
     const { s, tick, snow, a, b } = fixture();
@@ -748,18 +748,15 @@ describe("Snowball free-for-all", () => {
     expect(a.y).toBeGreaterThan((cabin.y + cabin.depth / 2) * F);
   });
 
-  it("clears uncommitted input on handoff and rejects team Snowball saves", () => {
+  it("clears uncommitted input on handoff and rejects old active Snowball saves", () => {
     const session = createCryptballSession(options);
     session.step({ strikeHeld: true, strikePressed: true });
     expect(session.observe().snowball!.athletes[ids[0]].phase).toBe("charge");
     session.setParticipantActive("local", false);
     expect(session.observe().snowball!.athletes[ids[0]]).toMatchObject({ primaryHeld: false, phase: "ready" });
     const checkpoint = session.capture();
-    expect(() => session.restore({ ...checkpoint, version: 17 })).toThrow(/team Snowball/);
-    for (const version of [18, 19])
-      expect(() => session.restore({ ...checkpoint, version })).toThrow(/Snowball yard/);
-    for (const version of [20, 21, 22])
-      expect(() => session.restore({ ...checkpoint, version })).toThrow(/Incompatible Snowball movement checkpoint/);
+    for (const version of [17, 18, 19, 20, 21, 22, 27])
+      expect(() => session.restore({ ...checkpoint, version })).toThrow("Incompatible Snowball clearing checkpoint");
     checkpoint.state.snowball!.athletes[ids[0]].health = 4;
     expect(() => session.restore(checkpoint)).toThrow(/Invalid Snowball checkpoint/);
   });
@@ -828,7 +825,7 @@ describe("Snowball free-for-all", () => {
     expect(Math.abs(a.y - b.y)).toBeGreaterThan(12 * F);
   });
 
-  it("lets the opening bot settle near the firewood crib and resume attacking", () => {
+  it("lets the opening bot settle near the wooden hurdle and resume attacking", () => {
     const session = createCryptballSession({ mode: "practice", sportId: "snowball", seed: 7 });
     const crib = SNOW_COVER.find((prop) => prop.id === "yard-crib")!;
     // Replay the recorded seed-7 positions from before the eight-player layout changed.
@@ -880,7 +877,7 @@ describe("Snowball free-for-all", () => {
     );
   });
 
-  it("lets a controlled player slide along the firewood crib and clear its end", () => {
+  it("lets a controlled player slide along the wooden hurdle and clear its end", () => {
     const { a, tick } = fixture();
     const crib = SNOW_COVER.find((prop) => prop.id === "yard-crib")!;
     const right = (crib.x + crib.width / 2) * F;

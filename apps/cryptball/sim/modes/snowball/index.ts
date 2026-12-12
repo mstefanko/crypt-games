@@ -6,13 +6,14 @@ import { snowballBot, type SnowballCommand } from "./ai";
 import { abandonSnowballCharge, isSnowballFakeCommand } from "./actions";
 import { snowballBodyPosture, snowballBodyTime } from "./body-height";
 import { rankSnowball } from "./results";
-import { coverContact, movePastCover, snowballShelterContact, type Point } from "./geometry";
+import { clampSnowballPoint, snowballBoundaryTime } from "./boundary";
+import { coverContact, moveSnowballBody, snowballShelterContact, type Point } from "./geometry";
 import {
-  snowballBoundaryTime, snowballContactHeight, snowballHeightAt, snowballLaunch, snowballMuzzleShare,
-  snowballPointAt as pointAt, snowballStepCover,
+  snowballContactHeight, snowballHeightAt, snowballLaunch, snowballMuzzleShare,
+  snowballPointAt as pointAt, snowballStepBoundary, snowballStepCover,
 } from "./flight";
 import {
-  SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
+  SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS,
   SNOWBALL_CHARGE_TICKS, SNOWBALL_CLOCK_TICKS, SNOWBALL_COMBO_CAP, SNOWBALL_DEAD_ZONE, SNOWBALL_DUCK_HEIGHT,
   SNOWBALL_GATHER_TICKS, SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS,
   SNOWBALL_RECOVERY_TICKS, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
@@ -148,10 +149,8 @@ function move(s: State, p: Player, c: SnowballCommand, a: SnowballAthlete) {
   const motion = c.waypoint && !direction
     ? { x: clamp(dx, Math.abs(x)), y: clamp(dy, Math.abs(y)) }
     : { x: dx, y: dy };
-  const next = movePastCover({ x: p.x, y: p.y }, motion);
   const oldX = p.x, oldY = p.y;
-  p.x = clamp(next.x, SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS);
-  p.y = clamp(next.y, SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS);
+  Object.assign(p, moveSnowballBody(p, motion));
   p.distance += Math.floor(length(p.x - oldX, p.y - oldY));
   return moving;
 }
@@ -181,7 +180,7 @@ function resolveShots(s: State, start: Map<string, Point>) {
     delete shot.launchX;
     delete shot.launchY;
     const cover = snowballStepCover(from, muzzle, endPoint, before, after, firstStep);
-    const boundary = snowballBoundaryTime(from, motion);
+    const boundary = snowballStepBoundary(from, muzzle, endPoint, firstStep);
     let stop = Math.min(cover?.time ?? Infinity, boundary);
     let coverId = cover?.time === stop ? cover.id : undefined;
     let shelterPoint: Point | undefined;
@@ -214,7 +213,10 @@ function resolveShots(s: State, start: Map<string, Point>) {
       coverId = shelter?.id;
       shelterPoint = shelter?.point;
     }
-    const end = pointAt(from, motion, Math.min(stop, 65536));
+    const point = pointAt(from, motion, Math.min(stop, 65536));
+    // First-step timing follows the muzzle path. Keep the interpolated
+    // contact on the snow even if the rounded straight sweep overshoots.
+    const end = stop === boundary && stop !== Infinity ? clampSnowballPoint(point) : point;
     shot.x = end.x;
     shot.y = end.y;
     if (target) contacts.push({ shot, target, time: stop });
@@ -277,10 +279,10 @@ function launch(s: State, p: Player, a: SnowballAthlete) {
       (circleSweepCircle(shotCircle(p), muzzle, { ...q, radius: SNOW_BODY_RADIUS }) ?? Infinity) < stop);
     if (bodyFirst) {
       // Keep the launch-side pose until the moving-body sweep can resolve it.
-      Object.assign(shot, pointAt(p, muzzle, Math.max(0, stop - 1)));
+      Object.assign(shot, clampSnowballPoint(pointAt(p, muzzle, Math.max(0, stop - 1)), 0, true));
       s.snowball!.shots.push(shot);
     } else {
-      emitSplat(s, shot, pointAt(p, muzzle, stop), cover?.time === stop ? cover.id : undefined);
+      emitSplat(s, shot, clampSnowballPoint(pointAt(p, muzzle, stop)), cover?.time === stop ? cover.id : undefined);
     }
   } else {
     s.snowball!.shots.push(shot);

@@ -41,7 +41,43 @@ function command(tick: number, offset = 0) {
   };
 }
 
-/** The random movement stream rarely reaches a ladder on a Dive edge. Cross
+/** Approach all four cuts together, throw outward from the bank, then
+ * skate along it. Restore every tick, including the clipped held poses. */
+export function runSnowballBanks() {
+  const roster = ["player-0", "player-1", "player-4", "player-5"];
+  const corners = [[-1, -1, 160], [-1, 1, 96], [1, -1, 224], [1, 1, 32]] as const;
+  return (["snowball", "snowball-teams"] as const).map(sportId => {
+    const session = createCryptballSession({ sportId, mode: "practice", snowballActiveIds: roster });
+    session.setParticipants(session.observe().players.map(p => ({ id: p.id, playerId: p.id, team: p.team })));
+    const fixture = session.capture();
+    fixture.state.players.forEach((p, i) => {
+      const [sx, sy] = corners[i];
+      p.x = sx * 228 * FIXED;
+      p.y = sy * 64 * FIXED;
+    });
+    session.restore(fixture);
+    const hashes = [];
+    let splats = 0;
+    for (let tick = 0; tick < 48; tick++) {
+      session.stepParticipants(Object.fromEntries(roster.map((id, i) => {
+        const [moveX, sy, aim] = corners[i];
+        return [id, { moveX, moveY: tick < 30 ? sy : 0, aim,
+          strikePressed: tick === 20, strikeReleased: tick === 20 }];
+      })));
+      const events = session.drainEvents();
+      splats += events.filter(e => e.type === "snowball-splat" || e.type === "snow-splat").length;
+      const checkpoint = session.capture();
+      if (tick === 19 && checkpoint.state.players.some(p => Math.abs(p.x) + Math.abs(p.y) !== 78_873))
+        throw Error(`${sportId} missed the diagonal body limit`);
+      session.restore(checkpoint);
+      hashes.push(hash({ checkpoint, events }));
+    }
+    if (splats !== 4) throw Error(`${sportId} expected four bank contacts, saw ${splats}`);
+    return { sportId, hashes };
+  });
+}
+
+/** The random movement stream rarely reaches the platform on a Dive edge. Cross
  * all three props in both directions and restore on each side of the crest. */
 export function runSnowballCrossings() {
   const rows = [];

@@ -73,6 +73,25 @@ function incoming(session: ReturnType<typeof fixture>, count = 1, offset = 0) {
 }
 
 describe("online human Snowball teams", () => {
+  it("settles a tied round with a sudden-death throw along the new foreground route", () => {
+    const { session } = humanMatch(["player-0", "player-1", "player-4", "player-5"]);
+    advance(session, DODGE.countdown);
+    const lastTick = session.capture();
+    lastTick.state.remainingTicks = 1;
+    const y = 78_873 - 225 * F;
+    const players = lastTick.state.players;
+    Object.assign(players.find(p => p.id === "player-0")!, { x: -225 * F, y });
+    Object.assign(players.find(p => p.id === "player-4")!, { x: -170 * F, y });
+    session.restore(lastTick);
+    session.stepParticipants({});
+    expect(session.observe().dodge!.subphase).toBe("sudden-death");
+    session.restore(session.capture());
+    quickThrow(session, { "player-0": 0 });
+    advance(session, 20);
+    expect(session.observe()).toMatchObject({ score: [1, 0], phase: "goal" });
+    session.restore(session.capture());
+  });
+
   it.each([
     { roster: ["player-1", "player-3", "player-4", "player-7"] },
     { roster: ["player-0", "player-2", "player-3", "player-4", "player-5", "player-7"] },
@@ -190,7 +209,7 @@ describe("online human Snowball teams", () => {
     session.restore(session.capture());
   });
 
-  it("continues a legacy v23 kickoff and rejects active legacy snow flight rules", () => {
+  it("continues a legacy v23 kickoff and rejects active legacy clearing rules", () => {
     const original = createCryptballSession({ sportId: "snowball-teams", seed: 123 });
     original.setParticipants([]);
     const legacy = { ...original.capture(), version: 23 };
@@ -202,8 +221,8 @@ describe("online human Snowball teams", () => {
     expect(resumed.drainEvents()).toEqual(original.drainEvents());
     expect(resumed.observe().dodge!.throwSerial).toBeGreaterThan(0);
     const current = resumed.capture();
-    for (const version of [23, 24])
-      expect(() => resumed.restore({ ...current, version })).toThrow(/Incompatible Snowball flight checkpoint/);
+    for (const version of [23, 24, 27])
+      expect(() => resumed.restore({ ...current, version })).toThrow("Incompatible Snowball clearing checkpoint");
     expect(resumed.capture()).toEqual(current);
   });
 });
@@ -250,8 +269,30 @@ describe("4v4 Snowball authority", () => {
     const [a, , , , b] = session.observe().players;
     expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(2 * DODGE.bodyRadius - 2);
     advance(session, 50, { "player-0": { moveX: 1 } });
-    expect(session.observe().players[0].x).toBe(233 * F);
+    expect(session.observe().players[0].x).toBe(245 * F);
     session.restore(session.capture());
+  });
+
+  it("keeps the held ball in the cut and rejects one-unit overhangs on either alias", () => {
+    const session = fixture();
+    const setup = session.capture();
+    const holder = setup.state.players[0];
+    Object.assign(holder, { x: 78873 - 76 * F, y: 76 * F, heading: 32 });
+    session.restore(setup);
+    session.stepParticipants({ [holder.id]: { aim: 32 } });
+    const saved = session.capture();
+    const ball = saved.state.dodge!.balls[0].physical;
+    expect(ball.x + ball.y).toBe(80321);
+    expect(ball.x).toBeGreaterThan(holder.x);
+    expect(ball.y).toBeGreaterThan(holder.y);
+    session.restore(saved);
+    for (const perturb of ["primary", "pool", "both"]) {
+      const invalid = JSON.parse(JSON.stringify(saved)) as typeof saved;
+      if (perturb !== "pool") invalid.state.ball.x++;
+      if (perturb !== "primary") invalid.state.dodge!.balls[0].physical.x++;
+      expect(() => session.restore(invalid)).toThrow(/Invalid Snowball/);
+      expect(session.capture()).toEqual(saved);
+    }
   });
 
   it("spends a snowball on cover without creating a shared pickup", () => {
@@ -464,6 +505,18 @@ describe("4v4 Snowball authority", () => {
     winRound();
     for (let i = 0; i <= DODGE.settleTicks && session.getPhase() === "play"; i++) session.stepParticipants();
     expect(session.observe().score).toEqual([0, 1]);
+    const between = { ...session.capture(), version: 27 };
+    expect(between.state.phase).toBe("goal");
+    const held = between.state.dodge!.balls[0];
+    const athlete = between.state.players.find(p => p.id === held.mode.holderId)!;
+    Object.assign(athlete, { x: -233 * F, y: 75 * F, heading: 96 });
+    Object.assign(held.physical, { x: -237 * F, y: 79 * F });
+    Object.assign(between.state.ball, held.physical);
+    session.restore(JSON.parse(JSON.stringify(between)));
+    const upgraded = session.capture();
+    expect(upgraded.state.ball.y - upgraded.state.ball.x).toBe(80321);
+    expect(upgraded.state.ball).toEqual(upgraded.state.dodge!.balls[0].physical);
+    session.restore(upgraded);
     while (session.getPhase() === "goal") session.stepParticipants();
     expect(session.observe().dodge!.round).toBe(2);
     expect(formation(session)).toEqual(opening);
@@ -474,12 +527,25 @@ describe("4v4 Snowball authority", () => {
     expect(session.observe().winner).toBe(1);
     expect(session.getPhase()).toBe("results");
     session.restore(session.capture());
+    const legacy = { ...session.capture(), version: 27 };
+    const record = legacy.state.dodge!.balls[0];
+    const holder = legacy.state.players.find(p => p.id === record.mode.holderId)!;
+    Object.assign(holder, { x: 233 * F, y: 75 * F, heading: 32 });
+    Object.assign(record.physical, { x: 237 * F, y: 79 * F });
+    Object.assign(legacy.state.ball, record.physical);
+    session.restore(legacy);
+    const restored = session.capture();
+    expect(restored.version).toBe(28);
+    expect(restored.state.ball.x + restored.state.ball.y).toBe(80321);
+    expect(restored.state.ball).toEqual(restored.state.dodge!.balls[0].physical);
+    expect(restored.state.phase).toBe("results");
+    session.restore(restored);
   });
 
   it.each([20, 21, 22])("rejects v%i team Snowball checkpoints without replacing the live match", version => {
     const session = fixture();
     const current = session.capture();
-    expect(() => session.restore({ ...structuredClone(current), version })).toThrow(/team Snowball checkpoint/);
+    expect(() => session.restore({ ...structuredClone(current), version })).toThrow("Incompatible Snowball clearing checkpoint");
     expect(session.capture()).toEqual(current);
   });
 

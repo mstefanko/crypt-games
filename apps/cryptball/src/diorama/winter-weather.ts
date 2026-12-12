@@ -3,8 +3,9 @@ import {
   PlaneGeometry, type Group,
 } from "three";
 import { artPoint, LIFT_SCALE } from "@onepage/game-runtime-three";
-import { SNOW_COVER, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "../../sim/modes/snowball/spec";
+import { SNOW_COVER } from "../../sim/modes/snowball/spec";
 import { projectCourt, VIEW } from "../projection";
+import { TRAIL_LAMPS, trailBulb } from "../winter-clearing";
 import type { CourtFrame, CourtView } from "./types";
 import { randomSequence } from "./winter-mesh";
 
@@ -86,10 +87,11 @@ const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
 const lodge = projectCourt(cabin.x, cabin.y + cabin.depth / 2, "snowball");
 const lamps = [
   { x: lodge.x, y: lodge.y - 34, radius: 53 },
-  ...[-1, 1].flatMap(side => [-SNOW_HALF_WIDTH - 7, SNOW_HALF_WIDTH + 23].map((y, index) => {
-    const point = projectCourt(side * (SNOW_HALF_LENGTH + 11), y, "snowball");
-    return { x: point.x, y: point.y - (index ? 16 : 21), radius: 27 };
-  })),
+  ...TRAIL_LAMPS.map(lamp => {
+    const bulb = trailBulb(lamp);
+    const point = projectCourt(bulb.x, bulb.y, "snowball");
+    return { x: point.x, y: point.y - bulb.lift, radius: 27 };
+  }),
 ];
 
 export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) => void {

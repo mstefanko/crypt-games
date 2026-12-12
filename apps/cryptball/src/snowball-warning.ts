@@ -2,11 +2,35 @@ import type { SportId } from "../sim/contract";
 import type { SnowballDefense } from "../sim/modes/snowball/body-height";
 import { snowballHeightAt, snowballThreat, type SnowballFlight } from "../sim/modes/snowball/flight";
 import type { SnowballShot } from "../sim/modes/snowball/types";
+import type { Observation } from "./contract";
 import { projectCourt } from "./projection";
-import type { ViewportRect } from "./viewport";
+import { snowballInputState } from "./snowball-input";
+import type { ViewportPoint, ViewportRect } from "./viewport";
 
 const WARNING_TICKS = 30;
 type WarningTarget = { id: string; x: number; y: number } & SnowballDefense;
+
+export function snowballDuelRival(state: Observation, localId: string | undefined) {
+  if (!localId || state.controlledId !== localId ||
+      (state.sportId !== "snowball" && state.sportId !== "snowball-teams")) return;
+  const { player, live } = snowballInputState(state);
+  if (!player || !live) return;
+  const solo = state.snowball;
+  const living = solo
+    ? solo.activeIds.filter(id => solo.athletes[id]?.health > 0)
+    : state.players.filter(p => (state.dodge?.athletes[p.id]?.lives ?? 0) > 0).map(p => p.id);
+  if (living.length !== 2 || !living.includes(localId)) return;
+  const rival = state.players.find(p => p.id !== localId && living.includes(p.id));
+  if (rival && (state.sportId === "snowball" || rival.team !== player.team)) return rival;
+}
+
+export function snowballDuelBearing(rival: ViewportRect, from: ViewportPoint,
+  view: ViewportRect, safeView: ViewportRect, exclusions: readonly ViewportRect[]) {
+  // A clipped athlete is still visible. Cover and UI occlusion do not count as offscreen.
+  if (rival.x <= view.x + view.width && rival.x + rival.width >= view.x &&
+      rival.y <= view.y + view.height && rival.y + rival.height >= view.y) return;
+  return edgeBearing({ x: rival.x + rival.width / 2, y: rival.y + rival.height / 2 }, from, safeView, exclusions);
+}
 
 /** Pick the soonest offscreen public shot whose current path approaches the
  * athlete. This is presentation only. Cover and target movement can change its outcome. */
@@ -40,24 +64,29 @@ export function incomingSnowballFlight(
     if (!threat || (defense?.ducking && threat.shelter)) continue;
     const time = threat.ticks;
     if ((warning && warning.time <= time) || tick + Math.max(1, Math.ceil(time)) < (defense?.invulnerableUntil ?? 0)) continue;
-    const left = view.x + 12, right = view.x + view.width - 12;
-    const top = view.y + 12, bottom = view.y + view.height - 12;
-    if (left > right || top > bottom) continue;
     const foot = projectCourt(player.x / 256, player.y / 256, sport);
-    const fromX = Math.max(left, Math.min(right, foot.x));
-    const fromY = Math.max(top, Math.min(bottom, foot.y - 12));
-    const x = point.x - fromX, y = point.y - fromY;
-    const edge = Math.min(
-      x > 0 ? (right - fromX) / x : x < 0 ? (left - fromX) / x : Infinity,
-      y > 0 ? (bottom - fromY) / y : y < 0 ? (top - fromY) / y : Infinity,
-      1,
-    );
-    const edgeX = Math.max(left, Math.min(right, fromX + edge * x));
-    const edgeY = Math.max(top, Math.min(bottom, fromY + edge * y));
-    const clear = clearEdgePoint(edgeX, edgeY, left, right, top, bottom, exclusions);
-    if (clear) warning = { ...clear, angle: Math.atan2(point.y - clear.y, point.x - clear.x), time };
+    const bearing = edgeBearing(point, { x: foot.x, y: foot.y - 12 }, view, exclusions);
+    if (bearing) warning = { ...bearing, time };
   }
   return warning;
+}
+
+function edgeBearing(point: ViewportPoint, from: ViewportPoint, view: ViewportRect, exclusions: readonly ViewportRect[]) {
+  const left = view.x + 12, right = view.x + view.width - 12;
+  const top = view.y + 12, bottom = view.y + view.height - 12;
+  if (left > right || top > bottom) return;
+  const fromX = Math.max(left, Math.min(right, from.x));
+  const fromY = Math.max(top, Math.min(bottom, from.y));
+  const x = point.x - fromX, y = point.y - fromY;
+  const edge = Math.min(
+    x > 0 ? (right - fromX) / x : x < 0 ? (left - fromX) / x : Infinity,
+    y > 0 ? (bottom - fromY) / y : y < 0 ? (top - fromY) / y : Infinity,
+    1,
+  );
+  const edgeX = Math.max(left, Math.min(right, fromX + edge * x));
+  const edgeY = Math.max(top, Math.min(bottom, fromY + edge * y));
+  const clear = clearEdgePoint(edgeX, edgeY, left, right, top, bottom, exclusions);
+  if (clear) return { ...clear, angle: Math.atan2(point.y - clear.y, point.x - clear.x) };
 }
 
 // The nearest clear position on an edge is either the original coordinate,

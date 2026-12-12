@@ -2,11 +2,37 @@ import {
   AdditiveBlending, BufferGeometry, Color, Float32BufferAttribute, Mesh, MeshBasicMaterial, type Group,
 } from "three";
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
+import { TRAIL_LAMPS, trailBulb, type TrailLamp } from "../winter-clearing";
+import type { SnowPrints } from "./winter-snow-light";
 import { winterPoint, type WinterMesh } from "./winter-mesh";
+
+function trailPost(mesh: WinterMesh, shadows: SnowPrints, lamp: TrailLamp) {
+  const { x, y, height, arm } = lamp;
+  const bulb = trailBulb(lamp);
+  const wood = [0x624351, 0x956357, 0xa77765, 0x755065];
+  const iron = [0x514052, 0x604658, 0x886269, 0x745569];
+  mesh.beam([x, y, -.4], [x - arm * .65, y, height], 1.95, 1.44, 6, wood);
+  mesh.beam([x - arm * 1.4, y, height - 1.2], [bulb.x, y + .2, height - 1.65], 1.45, 1.03, 5, wood);
+  mesh.beam([x, y, height - 6.25], [x + arm * 3.1, y + .09, height - 1.6], .61, .54, 5, wood);
+  mesh.beam([bulb.x, y + .2, height - 1.75], [bulb.x, y + .2, height - 3.1], .59, .45, 5, iron);
+  mesh.rings(x - arm * .85, y, 2.65, 1.85, 7,
+    [[height - .9, 1, 0xa9abd0], [height + .83, .78, 0xe8e1f0], [height + 1.15, 0, 0xf5edf4]], 16);
+  mesh.rings(bulb.x, y + .24, 2.85, 2.32, 6,
+    [[bulb.lift + 1.8, 1, 0x755060], [bulb.lift + 3.1, .57, 0xb57c67], [bulb.lift + 3.32, 0, 0xd3a187]], 78);
+  mesh.rings(bulb.x, y + .24, 2.35, 1.95, 6,
+    [[bulb.lift - 2.28, .72, 0xbc643e], [bulb.lift - 1.4, .92, 0xffb862], [bulb.lift + .54, 1, 0xffecaf],
+      [bulb.lift + 1.8, .88, 0xe99a5b]], 78, .03);
+  for (const side of [-1, 1]) {
+    mesh.beam([bulb.x + side * 1.34, y + 1.57, bulb.lift - 2.1],
+      [bulb.x + side * 1.73, y + 1.85, bulb.lift + 1.9], .28, .29, 4, iron);
+  }
+  shadows.cast([[x - 1.2, y, 0], [x + 1.2, y, 0], [x - arm * .65, y, height]], 1.45, .28);
+  shadows.cast([[x, y, height - 2], [bulb.x, y, height - 2], [bulb.x, y, bulb.lift - 1]], 1.65, .22);
+}
 
 /** A single depth-tested batch of soft light around the bulbs. The center
  * of each fan is just in front of its glass, so nearer players occlude it. */
-export function addWinterLanterns(group: Group, trim: WinterMesh, end: number, back: number, near: number) {
+export function addWinterLanterns(group: Group, mesh: WinterMesh, shadows: SnowPrints) {
   const positions: number[] = [], colors: number[] = [];
   const amber = new Color(0xff9141);
   function glow(x: number, y: number, height: number, width: number, radius: number, intensity: number) {
@@ -28,24 +54,10 @@ export function addWinterLanterns(group: Group, trim: WinterMesh, end: number, b
   glow(cabin.x + 4, front + 3.5, 34, 10, 10, .56);
   glow(cabin.x + 29, cabin.y + 13, 71, 11, 11, .42);
 
-  for (const sign of [-1, 1]) {
-    glow(sign * (end + 3.35), back + 4, 22.5, 13, 11, .67);
-    glow(sign * (end + 3.35), near + 5, 17.5, 11, 10, .65);
-  }
-  // Droop the strand between the existing rear fence posts. Even the
-  // lowest bulb is up against the trees, above the far boundary.
-  for (let panel = 0; panel < 14; panel++) {
-    const left = end * (panel / 7 - 1);
-    const height = (i: number) => 11 - .62 * i * (5 - i);
-    const x = (i: number) => left + end * i / 35;
-    for (let i = 0; i < 5; i++) {
-      trim.quad([x(i), back + 2, height(i)], [x(i + 1), back + 2, height(i + 1)],
-        [x(i + 1), back + 2, height(i + 1) - .68], [x(i), back + 2, height(i) - .68], 0x503d54);
-      if (i !== 1 && i !== 4) continue;
-      const h = height(i) - 2.6;
-      trim.block(x(i), back + 2.4, h, 1.85, 1.1, 2.2, 0xffab4f, 0xffed9f, .32);
-      glow(x(i), back + 3.2, h + 1.4, 5, 4.25, .59);
-    }
+  for (const lamp of TRAIL_LAMPS) {
+    const bulb = trailBulb(lamp);
+    trailPost(mesh, shadows, lamp);
+    glow(bulb.x, bulb.y + .6, bulb.lift, 10, 9, .66);
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));

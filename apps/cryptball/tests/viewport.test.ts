@@ -3,6 +3,8 @@ import { cryptballViewport, followCryptballOrigin } from "../src/viewport";
 import { projectCourt, unprojectCourt } from "../src/projection";
 import { createCryptballSession, SPORT_IDS } from "../src/session";
 import type { CommandFrame } from "../src/contract";
+import { SNOW_BODY_RADIUS, SNOW_CLEARING, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
+import { FIXED } from "../sim/rules";
 
 describe("match viewport", () => {
   it("shows every sport's full tactical frame in overview", () => {
@@ -37,6 +39,32 @@ describe("match viewport", () => {
     expect(cryptballViewport(390, 844, "snowball-teams", true).mode).toBe("follow");
     expect(cryptballViewport(390, 844, "snowball-teams", false).mode).toBe("overview");
     expect(cryptballViewport(640, 320, "snowball-teams", true).mode).toBe("overview");
+  });
+
+  it("keeps the clearing in the overview and lets portrait follow reach either flank", () => {
+    for (const sport of ["snowball", "snowball-teams"] as const)
+      for (const enabled of [false, true])
+        for (const [width, height] of [[1280, 800], [390, 844], [844, 390]]) {
+          const layout = cryptballViewport(width, height, sport, enabled);
+          const follow = enabled && width < height;
+          expect(layout.mode).toBe(follow ? "follow" : "overview");
+          for (const vertex of SNOW_CLEARING) {
+            const foot = projectCourt(vertex.x, vertex.y, sport);
+            const origin = follow ? followCryptballOrigin(layout, foot) : layout.overview;
+            const x = (foot.x - origin.x) * layout.scale;
+            const y = (foot.y - origin.y) * layout.scale;
+            expect(x).toBeGreaterThan(30 * layout.scale);
+            expect(x).toBeLessThan(width - 30 * layout.scale);
+            expect(y - 48 * layout.scale).toBeGreaterThan(50);
+            expect(y).toBeLessThan(height - 30 * layout.scale);
+          }
+          if (width === 844) {
+            const foot = projectCourt(0, SNOW_HALF_WIDTH - SNOW_BODY_RADIUS / FIXED, sport);
+            const pipsBottom = (foot.y + 11 - layout.overview.y) * layout.scale;
+            // Persistent touch buttons are 44 px high and 8 px above the bottom.
+            expect(pipsBottom).toBeLessThan(height - 44 - 8);
+          }
+        }
   });
 
   it("follows only outside the dead zone and clamps axes independently", () => {

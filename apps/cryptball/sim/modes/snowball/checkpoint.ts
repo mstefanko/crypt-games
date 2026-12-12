@@ -1,3 +1,4 @@
+import { snowballContains } from "./boundary";
 import { circleOverlapsRect } from "@onepage/game-simulation/circle-geometry";
 import {
   snowballComboOpen, validSnowballComboTell, validSnowballDiveTiming, validSnowballLaunch, validSnowballTraversal,
@@ -7,7 +8,7 @@ import type { State } from "../../contract";
 import { snowballChargeFromSpeed, snowballHeightAt, snowballSpeed } from "./flight";
 import { FIXED as F, RULES, length } from "../../rules";
 import {
-  SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH, SNOW_SHOT_RADIUS,
+  SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS,
   SNOWBALL_CHARGE_TICKS, SNOWBALL_CLOCK_TICKS, SNOWBALL_COMBO_CAP,
   SNOWBALL_DUCK_HEIGHT, SNOWBALL_GATHER_TICKS,
   SNOWBALL_HEALTH, SNOWBALL_IMMUNITY_TICKS, SNOWBALL_MAX_SHOTS, SNOWBALL_MAX_SHOTS_PER_OWNER,
@@ -64,8 +65,7 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       !integer(p.immunityTicks, 0, SNOWBALL_IMMUNITY_TICKS) ||
       (s.phase === "play" && a.health > 0 && p.immunityTicks !== Math.max(0, a.invulnerableUntil - s.tick)) ||
       p.action !== null || p.buffer !== null ||
-      Math.abs(p.x) > SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS ||
-      Math.abs(p.y) > SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS ||
+      !snowballContains(p, SNOW_BODY_RADIUS) ||
       (!p.traverse && SNOW_BLOCKERS.some(({ rect }) =>
         circleOverlapsRect({ ...p, radius: SNOW_BODY_RADIUS - 1 }, rect)))) fail();
     origin(a.origin);
@@ -100,8 +100,7 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
       !integer(charge, 0, SNOWBALL_CHARGE_TICKS) ||
       Math.abs(length(shot.vx, shot.vy) - snowballSpeed(charge) / RULES.hz) > 2 ||
       flight !== snowballFlightTicks(shot.z, charge) ||
-      !integer(shot.x, -SNOW_HALF_LENGTH * F + 1, SNOW_HALF_LENGTH * F - 1) ||
-      !integer(shot.y, -SNOW_HALF_WIDTH * F + 1, SNOW_HALF_WIDTH * F - 1) ||
+      !Number.isSafeInteger(shot.x) || !Number.isSafeInteger(shot.y) || !snowballContains(shot, 0, true) ||
       !validSnowballRelease(shot.z, charge) ||
       shot.vx ** 2 + shot.vy ** 2 < 895 ** 2 || shot.vx ** 2 + shot.vy ** 2 > 1495 ** 2 ||
       (last?.count ?? 0) >= SNOWBALL_MAX_SHOTS_PER_OWNER ||
@@ -112,8 +111,8 @@ export function validateSnowball(s: State, origin: (o: unknown) => void) {
     if (shot.spawnTick === s.tick) {
       if (!validSnowballLaunch(s.players.find(p => p.id === shot.ownerId)!, shot.z, charge) ||
         shot.launchX === undefined || shot.launchY === undefined ||
-        !integer(shot.launchX, -SNOW_HALF_LENGTH * F + SNOW_BODY_RADIUS, SNOW_HALF_LENGTH * F - SNOW_BODY_RADIUS) ||
-        !integer(shot.launchY, -SNOW_HALF_WIDTH * F + SNOW_BODY_RADIUS, SNOW_HALF_WIDTH * F - SNOW_BODY_RADIUS) ||
+        !Number.isSafeInteger(shot.launchX) || !Number.isSafeInteger(shot.launchY) ||
+        !snowballContains({ x: shot.launchX, y: shot.launchY }, SNOW_BODY_RADIUS) ||
         (shot.x - shot.launchX) ** 2 + (shot.y - shot.launchY) ** 2 > (11 * F + 1) ** 2) fail();
     } else if (shot.launchX !== undefined || shot.launchY !== undefined) fail();
     previous.set(shot.ownerId, { sequence: shot.sequence, spawnTick: shot.spawnTick, count: (last?.count ?? 0) + 1 });

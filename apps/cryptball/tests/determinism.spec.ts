@@ -5,23 +5,25 @@ import { test, expect } from "@playwright/test";
 import { runDeterminism, runReplayProfile } from "./determinism/run.ts";
 import { SPORT_IDS, sportHasSpecials } from "../sim/session";
 import {
+  runSnowballBanks,
   runSnowballCombos,
   runSnowballCrossings,
   runSnowballHeights,
   runSportsDeterminism,
   runSportsReplayProfile,
 } from "./determinism/sports";
-// Baseline from 729ba2a. Update only after reviewing an intentional rules
+// Checkpoint 28. Update only after reviewing an intentional rules
 // change. Browser-to-Node parity alone misses regressions shared by both.
 const fixtureDigests = {
-  runDeterminism: "b0743f32a05c40060d55a3c206d839437ce3524e8e43d793400973b493a0a15d",
-  runSnowballCombos: "0d30969d950630450306cae011915806a2d99d2f748f9ae71221ca8400beb770",
-  runSnowballCrossings: "31b84aa3a90cc05165ae3ac2661626ca79939f913b457fcd22ad7feca009c32d",
-  runSnowballHeights: "dd2c36ff2b84ffbe0e5a945cd602e728e2f3c4774a25decc6139c431a2e14fc8",
-  plainDodge: "3e331feb1165012856e2c7251390b337cdc08dc893dd3c4e1e61e9d0c4112377",
-  // The two mixed Snowball matches first differ at step 85, when a held
-  // crouch pauses charge accumulation. All other preexisting rows match.
-  runSportsDeterminism: "36dc38a2f772f486ab35019517423cd4706bf3f9ab65dd1b8a02c554da247b4b",
+  runSnowballBanks: "27986f05d3ad3c8a0adf32254ef307bbc51f26ff8f66e2c121f64dfce9c1df1f",
+  runDeterminism: "406222c9da874fb94cda152a59345bf5da17f7e0cf59d778c08f47081f70e488",
+  runSnowballCombos: "fd522d635ffa5c25ebacbe9aa93d9413fd50a77c8881ce5d54d199c2cf657a65",
+  runSnowballCrossings: "8c526759075cee57d57d5c7fab5eff27f7091a29e0636b2903326fea60fec5c9",
+  runSnowballHeights: "b6cae9dafc3c54a90e95aad7b67e7b5b56f1c68e2576869562c66925c705f13c",
+  plainDodge: "0f441e21a76e72ebfd93f7c744fb78e00b880b36be3cfbc4500b67ac531075e2",
+  // Compared with 6bc8ba1 using the previous checkpoint version, only
+  // Snowball rows change. Indoor Dodge is also pinned independently.
+  runSportsDeterminism: "979eb6b16297f9a1d88fb441c6a192842770b67791794d559dd487e27659981a",
 };
 function checkFixture(name: keyof typeof fixtureDigests, result: unknown) {
   expect(createHash("sha256").update(JSON.stringify(result)).digest("hex"), name)
@@ -103,6 +105,13 @@ test("full match checkpoint hashes agree with Node at every tick", async ({
     contentType: "application/json",
   });
   expect(browserReplayP95Ms).toBeLessThan(16.67);
+});
+
+test("Snowball diagonal contact and held poses agree through restores", async ({ page }) => {
+  const expected = runSnowballBanks();
+  checkFixture("runSnowballBanks", expected);
+  await page.goto("/games/cryptball/tests/determinism/");
+  expect(await page.evaluate(() => (window as any).runSnowballBanks())).toEqual(expected);
 });
 
 test("Snowball combos agree with Node through every moving throw tick", async ({ page }) => {

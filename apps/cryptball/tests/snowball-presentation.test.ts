@@ -142,7 +142,7 @@ it("keeps the delayed crossing pose until the confirmed elimination reaches the 
   expect(buffer.draw(151)?.state.players[0].traverse).toBeUndefined();
 });
 
-it("treats the woodshed as a wooden impact surface", () => {
+it("treats the platform as a wooden impact surface", () => {
   expect(snowballSplatMaterial({ type: "snowball-splat", tick: 2, coverId: "yard-shed" })).toBe("wood");
 });
 
@@ -240,13 +240,36 @@ it("uses a low travel silhouette and rising recovery for every winter identity a
     }
 });
 
-it("matches native-size yard bases to the projected front edge of each solid footprint", () => {
+it("matches painted and native-size yard bases to the projected front edge of each solid footprint", () => {
   const loader = new AtlasLoader();
   loader.manifest = atlas;
   const actors = new Container();
   new WinterArena(loader, actors);
   for (const prop of SNOW_COVER) {
     const id = `winter.${prop.kind}`;
+    const frontY = prop.y + prop.depth / 2;
+    const contact = projectCourt(prop.x, frontY, "snowball");
+    const sprite = actors.getChildByLabel(prop.id)!;
+    expect(sprite.x, id).toBeCloseTo(contact.x);
+    expect(sprite.y, id).toBeCloseTo(contact.y);
+    expect(sprite.zIndex, id).toBeCloseTo(contact.y);
+    expect(sprite.scale.x, id).toBe(1);
+    expect(sprite.scale.y, id).toBe(1);
+    const left = projectCourt(prop.x - prop.width / 2, frontY, "snowball");
+    const right = projectCourt(prop.x + prop.width / 2, frontY, "snowball");
+    if (prop.kind === "yard-mound" || prop.kind === "yard-crib" || prop.kind === "yard-shed") {
+      // The ramp reaches full width at its crest. The hurdle and platform
+      // reach full width at their post caps and snowy deck edges respectively.
+      const span = prop.kind === "yard-mound" ? 0 : prop.kind === "yard-crib" ? 5 : 7.5;
+      const minX = projectCourt(prop.x - prop.width / 2, prop.y - span, "snowball").x;
+      const maxX = projectCourt(prop.x + prop.width / 2, prop.y + span, "snowball").x;
+      const bounds = sprite.getLocalBounds();
+      expect(Math.abs(contact.x + bounds.minX - minX), id).toBeLessThanOrEqual(1);
+      expect(Math.abs(contact.x + bounds.maxX - maxX), id).toBeLessThanOrEqual(1);
+      expect(bounds.minY, id).toBeLessThanOrEqual(-prop.height);
+      expect(bounds.maxY, id).toBeLessThanOrEqual(0);
+      continue;
+    }
     const frame = atlas.frames[id];
     expect(frame, id).toBeDefined();
     const x = frame.pivot.x - (frame.trim?.x ?? 0);
@@ -256,17 +279,7 @@ it("matches native-size yard bases to the projected front edge of each solid foo
     expect(y, id).toBeGreaterThan(frame.height / 2);
     expect(y, id).toBeLessThanOrEqual(frame.height);
 
-    const frontY = prop.y + prop.depth / 2;
-    const contact = projectCourt(prop.x, frontY, "snowball");
-    const sprite = actors.getChildByLabel(prop.id)!;
-    expect(sprite.x, id).toBeCloseTo(contact.x);
-    expect(sprite.y, id).toBeCloseTo(contact.y);
-    expect(sprite.zIndex, id).toBeCloseTo(contact.y);
-    expect(sprite.scale.x, id).toBe(1);
-    expect(sprite.scale.y, id).toBe(1);
     const { coverLeft, coverRight } = frame.anchors;
-    const left = projectCourt(prop.x - prop.width / 2, frontY, "snowball");
-    const right = projectCourt(prop.x + prop.width / 2, frontY, "snowball");
     expect(Math.abs(coverRight.x - coverLeft.x - (right.x - left.x)), id).toBeLessThanOrEqual(1);
     expect(Math.abs(contact.x + coverLeft.x - frame.pivot.x - left.x), id).toBeLessThanOrEqual(1);
     expect(Math.abs(contact.x + coverRight.x - frame.pivot.x - right.x), id).toBeLessThanOrEqual(1);
@@ -285,17 +298,12 @@ it("scales the cabin door and snowman to standing athletes and keeps spawn silho
   expect(snowman.height / standing).toBeGreaterThanOrEqual(1.35);
   expect(snowman.height / standing).toBeLessThanOrEqual(1.5);
 
+  const loader = new AtlasLoader();
+  loader.manifest = atlas;
+  const arena = new WinterArena(loader, new Container());
   for (const spawn of [...snowballSpawnMarks(7), ...snowballSpawnMarks(8)]) {
     const foot = projectCourt(spawn.x, spawn.y, "snowball");
-    for (const prop of SNOW_COVER) {
-      const frame = atlas.frames[`winter.${prop.kind}`];
-      const front = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball");
-      const left = front.x - frame.pivot.x + frame.trim.x;
-      const top = front.y - frame.pivot.y + frame.trim.y;
-      const overlaps = foot.y < front.y && foot.y > top &&
-        foot.x + 10 > left && foot.x - 10 < left + frame.width;
-      expect(overlaps, `${spawn.x},${spawn.y} vs ${prop.id}`).toBe(false);
-    }
+    expect(arena.isCovered(foot), `${spawn.x},${spawn.y}`).toBe(false);
   }
 });
 
@@ -311,7 +319,18 @@ it("fades cover across the local athlete and reports occluded remote feet", () =
 
   expect(arena.isCovered(rear)).toBe(true);
   expect(arena.isCovered(front)).toBe(false);
-  for (const kind of ["yard-spruce", "yard-mound"]) {
+  for (const kind of ["yard-mound", "yard-crib", "yard-shed"]) {
+    const prop = SNOW_COVER.find(candidate => candidate.kind === kind)!;
+    const base = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball");
+    // The ramp reaches full width at its crest, the timber frames at their front.
+    const edgeY = kind === "yard-mound" ? prop.y : prop.y + prop.depth / 2;
+    const right = projectCourt(prop.x + prop.width / 2, edgeY, "snowball").x;
+    expect(arena.isCovered({ x: right + 8, y: base.y - 1 }), kind).toBe(true);
+    expect(arena.isCovered({ x: right + 11, y: base.y - 1 }), kind).toBe(false);
+    expect(arena.isCovered({ x: base.x, y: base.y - 1 }, kind), kind).toBe(false);
+  }
+  {
+    const kind = "yard-spruce";
     const prop = SNOW_COVER.find(candidate => candidate.kind === kind)!;
     const base = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball");
     const frame = atlas.frames[`winter.${kind}`];
