@@ -16,3 +16,5 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run check:engine
+      - run: npm run typecheck
+      - run: npm run test:cryptball
