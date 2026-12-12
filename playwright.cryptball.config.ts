@@ -4,7 +4,7 @@ import { defineConfig } from "@playwright/test";
 const angle = process.env.CRYPTBALL_ANGLE ?? (process.platform === "darwin" ? "metal" : "swiftshader");
 export default defineConfig({
   testDir: "apps/cryptball/tests",
-  testMatch: ["smoke.spec.ts", "sports-smoke.spec.ts", "special-input.spec.ts", "controls.spec.ts", "menu-layout.spec.ts", "new-modes.spec.ts"],
+  testMatch: ["runtime-recovery.spec.ts", "smoke.spec.ts", "sports-smoke.spec.ts", "special-input.spec.ts", "controls.spec.ts", "menu-layout.spec.ts", "new-modes.spec.ts"],
   outputDir: ".local-game-tests/cryptball-browser",
   workers: 1,
   timeout: 60000,
