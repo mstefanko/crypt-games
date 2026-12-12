@@ -3,7 +3,7 @@ import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-for (const project of ["tsconfig.engine.json", "tsconfig.engine-headless.json"]) {
+for (const project of ["tsconfig.engine.json", "tsconfig.engine-headless.json", "tsconfig.engine-tests.json"]) {
   const files = execFileSync("tsc", ["--project", project, "--listFiles", "--pretty", "false"], {
     cwd: root,
     encoding: "utf8",

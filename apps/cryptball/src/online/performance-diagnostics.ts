@@ -1,5 +1,5 @@
-import { createDiagnosticRecorder, type DiagnosticEvent, type DiagnosticFields } from "../../../../packages/game-runtime/src/diagnostics";
-export type { DiagnosticEvent, DiagnosticFields } from "../../../../packages/game-runtime/src/diagnostics";
+import { createDiagnosticRecorder, type DiagnosticEvent, type DiagnosticFields } from "@onepage/game-runtime/diagnostics";
+export type { DiagnosticEvent, DiagnosticFields } from "@onepage/game-runtime/diagnostics";
 
 /** Opt-in, bounded event recorder. Render submission is not display/photon latency. */
 export interface PerformanceMetadata { [key: string]: string | number | boolean | null }

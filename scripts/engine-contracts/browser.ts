@@ -7,3 +7,5 @@ export * as effects from "@onepage/game-runtime/presentation/effects";
 export * as eventQueue from "@onepage/game-runtime/presentation/event-queue";
 export * as presentationLifecycle from "@onepage/game-runtime/session/presentation-lifecycle";
 export * as pixi from "@onepage/game-runtime/pixi";
+export * as sampleLoop from "@onepage/game-runtime/audio/sample-loop";
+export * as diagnostics from "@onepage/game-runtime/diagnostics";

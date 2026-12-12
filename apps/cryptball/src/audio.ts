@@ -10,7 +10,7 @@ import { SnowballClosePass } from "./snowball-close-pass";
 import { snowballAudioEvent } from "./snowball-audio-events";
 import { aimHeading } from "../sim/rules";
 import { isSnowballSport } from "../sim/sports-spec";
-import { createSampleLoop } from "../../../packages/game-runtime/src/sample-loop";
+import { createSampleLoop } from "@onepage/game-runtime/audio/sample-loop";
 import garageMittensUrl from "./assets/garage-mittens.wav?url";
 
 /** The app owns its eight effect voices, the Garage Mittens loop and music gain automation. The synth

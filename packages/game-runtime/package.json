@@ -26,6 +26,8 @@
     "./presentation/character": "./src/presentation/character.ts",
     "./presentation/exploration-settings": "./src/presentation/exploration-settings.ts",
     "./presentation/exploration-audio": "./src/presentation/exploration-audio.ts",
+    "./audio/sample-loop": "./src/sample-loop.ts",
+    "./diagnostics": "./src/diagnostics.ts",
     "./audio": "./src/m2-audio.ts",
     "./input": "./src/input.ts",
     "./input/action-map": "./src/action-map.ts",
