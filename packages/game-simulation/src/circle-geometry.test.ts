@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   CIRCLE_LIMITS, circleOverlapsCircle, circleOverlapsRect, circleSegment,
-  circleSweepCircle, circleSweepRect, queryCircleGeometry,
+  circleSweepCircle, circleSweepRect, prepareCircleGeometry, queryCircleGeometry,
 } from "./circle-geometry";
 import type { CircleGeometryShape, GeometryCircle } from "./circle-geometry";
-import type { GeometryRect, GeometryVector } from "./geometry";
+import { compareGeometryTime, type GeometryFilter, type GeometryRect, type GeometryVector } from "./geometry";
 const unit: GeometryCircle = { x: 0, y: 0, radius: 1 };
 function shape(id: string, patch: Partial<CircleGeometryShape> = {}): CircleGeometryShape {
   return { bodyId: id, shapeId: "body", owner: "static-world", category: "world", region: "body", sensor: false, priority: 0, kind: "circle", circle: { x: 10, y: 0, radius: 1 }, ...patch } as CircleGeometryShape;
@@ -128,5 +128,129 @@ describe("P1 bounded circle queries", () => {
     expect(() => queryCircleGeometry([{ ...shape("moving"), velocity: { x: 1, y: 0 } } as unknown as CircleGeometryShape], { kind: "overlap", circle: unit }, { categories: [] })).toThrow(/static target/);
     expect(() => queryCircleGeometry([], { kind: "overlap", circle: unit }, { regions: ["invalid" as never] })).toThrow();
     expect(() => circleSegment({ x: 262144, y: 0 }, { x: 1, y: 0 }, unit)).toThrow();
+  });
+});
+
+describe("prepared circle sweep contacts", () => {
+  const box = (id: string, rect: GeometryRect) => shape(id, { kind: "rect", rect });
+  const sweep = (circle: GeometryCircle, delta: GeometryVector) => ({ kind: "sweep" as const, circle, delta });
+  const zero = { x: 0, y: 0 };
+
+  it("compares real circle times with exact box fractions and keeps the bounds", () => {
+    const [hit] = queryCircleGeometry([shape("tangent", { circle: { x: 4, y: 2, radius: 1 } })],
+      sweep(unit, { x: 8, y: 0 })).contacts;
+    expect(hit.time).toEqual({ n: 32768, d: 65536 });
+    expect(compareGeometryTime(hit.time, { n: 1, d: 2 })).toBe(0);
+    expect(compareGeometryTime(hit.time, { n: 4095, d: 8192 })).toBe(1);
+    expect(compareGeometryTime({ n: -1048576, d: 65536 }, { n: 1048576, d: 65536 })).toBe(-1);
+    expect(compareGeometryTime({ n: 1048576, d: 65536 }, { n: 1048575, d: 65536 })).toBe(1);
+    expect(() => compareGeometryTime(hit.time, { n: 1, d: 65537 })).toThrow();
+    expect(() => compareGeometryTime(hit.time, { n: 1048577, d: 65536 })).toThrow();
+  });
+
+  it("preserves contact details for tangencies, separation, overlap, and long sweeps", () => {
+    const statics = [
+      box("near", { x: 10, y: 10, width: 10, height: 10 }),
+      box("edge", { x: 262143, y: 250000, width: 1, height: 1 }),
+      shape("tangent", { circle: { x: 4, y: 2, radius: 1 } }),
+      shape("center", { circle: unit }),
+      shape("huge", { circle: { x: 244096, y: 244097, radius: 4096 } }),
+    ];
+    const prepared = prepareCircleGeometry(statics);
+    for (const [circle, delta] of [
+      [unit, zero],
+      [unit, { x: 8, y: 0 }],
+      [{ ...unit, x: -2 }, { x: -1, y: 0 }],
+      [{ x: 15, y: 15, radius: 5 }, zero],
+      [{ x: 0, y: 6, radius: 5 }, { x: 7, y: 0 }],
+      [{ x: 249856, y: 250000, radius: 4096 }, { x: 8192, y: 0 }],
+      [{ x: 240000, y: 240000, radius: 1 }, { x: 8192, y: 0 }],
+    ] as const) {
+      expect(prepared.sweepContacts(circle, delta))
+        .toEqual(queryCircleGeometry(statics, sweep(circle, delta)).contacts);
+    }
+  });
+
+  it("matches ordered contacts across seeded mixed snapshots, filters, and input permutations", () => {
+    let seed = 0x51a7;
+    const random = (max: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed >>> 12) % max;
+    };
+    const filters: (GeometryFilter | undefined)[] = [
+      undefined, { sensors: "include", regions: ["body", "hurt"] },
+      { sensors: "only", categories: ["world"] },
+      { categories: ["projectile"], excludeBodyIds: ["target-8"] },
+      { categories: [] },
+    ];
+    for (let iteration = 0; iteration < 200; iteration++) {
+      const shapes = Array.from({ length: 12 }, (_, i) => {
+        const id = "target-" + i, x = random(64) - 32, y = random(64) - 32;
+        const target = random(2) ? box(id, { x, y, width: 8, height: 10 })
+          : shape(id, { circle: { x, y, radius: 1 + random(20) } });
+        return { ...target, priority: random(3) - 1, sensor: random(4) === 0,
+          region: random(5) === 0 ? "hurt" as const : "body" as const,
+          category: i < 8 ? "world" as const : "projectile" as const };
+      });
+      // Distinct shapes on one owner test stable ties across the static/dynamic split.
+      shapes.push({ ...shapes[0], shapeId: "alternate" });
+      const statics = shapes.slice(0, 8);
+      const dynamic = shapes.slice(8);
+      const prepared = prepareCircleGeometry(statics);
+      const backwards = prepareCircleGeometry([...statics].reverse());
+      const circle = { x: random(20) - 10, y: random(20) - 10, radius: 1 + random(10) };
+      const delta = { x: random(96) - 48, y: random(96) - 48 };
+      for (const filter of filters) {
+        const reference = queryCircleGeometry(shapes, sweep(circle, delta), filter).contacts;
+        expect(prepared.sweepContacts(circle, delta, dynamic, filter)).toEqual(reference);
+        expect(backwards.sweepContacts(circle, delta, [...dynamic].reverse(), filter)).toEqual(reference);
+      }
+    }
+  });
+
+  it("detaches static snapshots, revalidates dynamic targets, and reports broadphase work", () => {
+    const target = { x: 4, y: 0, radius: 1 };
+    const dynamicCircle = { x: 4, y: 0, radius: 1 };
+    const dynamic = [shape("dynamic", { circle: dynamicCircle })];
+    const statics = [shape("static", { circle: target }), shape("filtered", { sensor: true }),
+      box("far", { x: 500, y: 500, width: 1, height: 1 })];
+    const prepared = prepareCircleGeometry(statics);
+    target.x = 900;
+    statics.length = 0;
+    const counters = { scanned: 0, filtered: 0, tested: 0, contacts: 0 };
+    const delta = { x: 8, y: 0 };
+    const hits = prepared.sweepContacts(unit, delta, dynamic, undefined, counters);
+    expect(hits.map(hit => hit.bodyId)).toEqual(["dynamic", "static"]);
+    expect(counters).toEqual({ scanned: 4, filtered: 1, tested: 2, contacts: 2 });
+    dynamicCircle.x = 800;
+    expect(prepared.sweepContacts(unit, delta, dynamic, undefined, counters).map(hit => hit.bodyId)).toEqual(["static"]);
+    expect(counters).toEqual({ scanned: 4, filtered: 1, tested: 1, contacts: 1 });
+    dynamicCircle.radius = 0;
+    expect(() => prepared.sweepContacts(unit, delta, dynamic, { categories: [] })).toThrow(/bounds/);
+  });
+
+  it("validates caps, identities, ownership, filters, and endpoints before culling", () => {
+    const a = shape("a");
+    const prepared = prepareCircleGeometry([a]);
+    const omitted: GeometryFilter = { excludeBodyIds: ["a", "b"] };
+    const full = Array.from({ length: CIRCLE_LIMITS.shapes }, (_, i) => shape("full-" + i));
+    expect(() => prepareCircleGeometry([...full, a])).toThrow(/cap/);
+    expect(() => prepareCircleGeometry(full).sweepContacts(unit, zero, [a])).toThrow(/cap/);
+    expect(() => prepareCircleGeometry([a, a])).toThrow(/Duplicate/);
+    expect(() => prepareCircleGeometry([shape("bad id")])).toThrow(/identity/);
+    expect(() => prepareCircleGeometry([box("bad", { x: 262144, y: 0, width: 1, height: 1 })])).toThrow(/bounds/);
+    expect(() => prepared.sweepContacts(unit, zero, [a], omitted)).toThrow(/Duplicate/);
+    expect(() => prepared.sweepContacts(unit, zero,
+      [{ ...a, shapeId: "other", owner: "other" }], omitted)).toThrow(/owners/);
+    const b = shape("b");
+    expect(() => prepared.sweepContacts(unit, zero, [b, b], omitted)).toThrow(/Duplicate/);
+    expect(() => prepared.sweepContacts(unit, zero,
+      [b, { ...b, shapeId: "other", owner: "other" }], omitted)).toThrow(/owners/);
+    expect(() => prepared.sweepContacts(unit, zero,
+      [{ ...b, velocity: zero } as CircleGeometryShape], omitted)).toThrow(/static target/);
+    expect(() => prepared.sweepContacts(unit, zero, [], { excludeBodyIds: ["bad id"] })).toThrow(/identity/);
+    expect(() => prepared.sweepContacts(unit, { x: 8192, y: 1 }, [], omitted)).toThrow(/cap/);
+    expect(() => prepared.sweepContacts({ x: 262143, y: 0, radius: 1 }, { x: 1, y: 0 }, [], omitted)).toThrow(/bounds/);
+    expect(prepareCircleGeometry([]).sweepContacts(unit, zero)).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@ import type { State } from "./contract";
 import { LEGACY_BALL_PHYSICS, type GroundBallPhysics } from "./sports-spec";
 import { touchBall } from "./ball";
 import { length } from "./rules";
-import { queryCircleGeometry } from "@onepage/game-simulation/circle-geometry";
+import { prepareCircleGeometry } from "@onepage/game-simulation/circle-geometry";
 import type { Player, Ball, CryptballEvent } from "./contract";
 import { PLAYER_GEOMETRY, clampActor } from "./court";
 import { RULES, normalized } from "./rules";
@@ -23,6 +23,35 @@ export interface Trajectory {
   dy: number;
   segments?: PathSegment[];
 }
+const playerGeometry = prepareCircleGeometry(PLAYER_GEOMETRY);
+
+function actorSweep(
+  p: Player,
+  dx: number,
+  dy: number,
+  ball: Ball | undefined,
+  physics: GroundBallPhysics,
+) {
+  const orb = ball
+    ? [{
+        bodyId: "orb",
+        shapeId: "body",
+        owner: "orb",
+        category: "projectile" as const,
+        region: "body" as const,
+        sensor: false,
+        priority: 1,
+        kind: "circle" as const,
+        circle: { x: ball.x, y: ball.y, radius: physics.radius },
+      }]
+    : undefined;
+  return playerGeometry.sweepContacts(
+    { x: p.x, y: p.y, radius: RULES.playerRadius },
+    { x: dx, y: dy },
+    orb,
+  ).find((h) => h.normal.x * dx + h.normal.y * dy < 0);
+}
+
 function correctActor(
   p: Player,
   dx: number,
@@ -30,27 +59,7 @@ function correctActor(
   ball?: Ball,
   physics: GroundBallPhysics = LEGACY_BALL_PHYSICS,
 ) {
-  const shapes = ball
-    ? [
-        ...PLAYER_GEOMETRY,
-        {
-          bodyId: "orb",
-          shapeId: "body",
-          owner: "orb",
-          category: "projectile" as const,
-          region: "body" as const,
-          sensor: false,
-          priority: 1,
-          kind: "circle" as const,
-          circle: { x: ball.x, y: ball.y, radius: physics.radius },
-        },
-      ]
-    : PLAYER_GEOMETRY;
-  const hit = queryCircleGeometry(shapes, {
-    kind: "sweep",
-    circle: { x: p.x, y: p.y, radius: RULES.playerRadius },
-    delta: { x: dx, y: dy },
-  }).contacts.find((h) => h.normal.x * dx + h.normal.y * dy < 0);
+  const hit = actorSweep(p, dx, dy, ball, physics);
   const t = hit ? hit.time.n / hit.time.d : 1;
   p.x += Math.trunc(dx * t);
   p.y += Math.trunc(dy * t);
@@ -85,27 +94,7 @@ export function movePlayers(
     }
     let elapsed = 0;
     for (let i = 0; i < 2 && (dx || dy); i++) {
-      const geometry = ball
-        ? [
-            ...PLAYER_GEOMETRY,
-            {
-              bodyId: "orb",
-              shapeId: "body",
-              owner: "orb",
-              category: "projectile" as const,
-              region: "body" as const,
-              sensor: false,
-              priority: 1,
-              kind: "circle" as const,
-              circle: { x: ball.x, y: ball.y, radius: physics.radius },
-            },
-          ]
-        : PLAYER_GEOMETRY;
-      const hit = queryCircleGeometry(geometry, {
-        kind: "sweep",
-        circle: { x: p.x, y: p.y, radius: RULES.playerRadius },
-        delta: { x: dx, y: dy },
-      }).contacts.find((h) => dx * h.normal.x + dy * h.normal.y < 0);
+      const hit = actorSweep(p, dx, dy, ball, physics);
       const t = hit ? hit.time.n / hit.time.d : 1,
         n = hit ? normalized(hit.normal.x, hit.normal.y) : { x: 0, y: 0 };
       const mx = Math.round(dx * t),
@@ -195,11 +184,10 @@ export function movePlayers(
           x: Math.round(-n.x * (overlap + 2)),
           y: Math.round(-n.y * (overlap + 2)),
         };
-      const blocked = queryCircleGeometry(PLAYER_GEOMETRY, {
-        kind: "sweep",
-        circle: { x: ball.x, y: ball.y, radius: physics.radius },
-        delta: push,
-      }).contacts.some((h) => push.x * h.normal.x + push.y * h.normal.y < 0);
+      const blocked = playerGeometry.sweepContacts(
+        { x: ball.x, y: ball.y, radius: physics.radius },
+        push,
+      ).some((h) => push.x * h.normal.x + push.y * h.normal.y < 0);
       if (blocked || overlap > 1) {
         p.x += Math.round(n.x * (overlap + 2));
         p.y += Math.round(n.y * (overlap + 2));

@@ -122,15 +122,15 @@ function motion(origin: GeometryVector, delta: GeometryVector): void {
 function cross(a: GeometryFraction, b: GeometryFraction): number {
   return a.n * b.d - b.n * a.d;
 }
-/** Bounded rational comparison; no rounding or epsilon. Each product <= 2^33;
- * their difference <= 2^34, safely below the exact-integer limit 2^53. */
+/** Exact comparison of box and quantized circle times. Each product is at
+ * most 2^20 * 2^16 = 2^36, and the difference is at most 2^37. */
 export function compareGeometryTime(
   a: GeometryFraction,
   b: GeometryFraction,
 ): number {
   for (const f of [a, b]) {
     bounded(f.n, -1048576, 1048576);
-    bounded(f.d, 1, 8192);
+    bounded(f.d, 1, 65536);
   }
   return Math.sign(cross(a, b));
 }
