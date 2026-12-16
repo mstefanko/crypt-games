@@ -125,12 +125,27 @@ describe("alpine diorama", () => {
     const { scene, draw, frame } = yard();
     const prints = scene.getObjectByName("snowball boot prints and skids") as InstancedMesh;
     const steam = scene.getObjectByName("chimney steam") as InstancedMesh;
+    const player = frame(10).state.players.find(p => p.id === "player-0")!;
+    player.vx = 50 * 256;
+    player.distance = 22 * 256;
     draw(frame(10, [actor(280, 244, { clip: "run", phase: .4 })]));
     expect(prints.count).toBe(0);
+    player.distance += 3 * 256;
     draw(frame(11, [actor(283, 244, { clip: "run", phase: .6 })]));
     expect(prints.count).toBe(1);
-    draw(frame(12, [actor(287, 244, { clip: "run", phase: .3, lift: 9 })]));
+    // Coiling keeps the distance clock even though the upper-body phase is zero.
+    player.distance += 9 * 256;
+    draw(frame(14, [actor(292, 244, { clip: "throw-coil" })]));
     expect(prints.count).toBe(1);
+    player.distance = 48 * 256 - 32;
+    draw(frame(18, [actor(305.875, 244, { clip: "throw-coil" })]));
+    expect(prints.count).toBe(1);
+    // A final eighth of a pixel crosses the half-stride boundary.
+    player.distance += 32;
+    draw(frame(19, [actor(306, 244, { clip: "throw-coil" })]));
+    expect(prints.count).toBe(2);
+    draw(frame(20, [actor(310, 244, { clip: "run", phase: .3, lift: 9 })]));
+    expect(prints.count).toBe(2);
     draw(frame(5));
     expect(prints.count).toBe(0);
     expect(steam.visible).toBe(true);

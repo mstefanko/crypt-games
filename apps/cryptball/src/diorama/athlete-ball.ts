@@ -60,6 +60,7 @@ export function ballCentre(ball: CourtBall, sport: SportId, out = new Vector3())
 
 type Track = { at: number; flight: string; points: Vector3[]; current: Vector3; spin: number };
 const identity = new Matrix4();
+export const HELD_SNOWBALL_SCALE = .8;
 const viewPitch = Math.acos(1 / LIFT_SCALE);
 const ico = (1 + Math.sqrt(5)) / 2;
 const footballPanels = [
@@ -110,7 +111,7 @@ export class DioramaBalls {
         this.tracks.delete(id);
         continue;
       }
-      const r = ball.radius * (socket && winter ? .8 : 1);
+      const r = ball.radius * (socket && winter ? HELD_SNOWBALL_SCALE : 1);
       const position = socket ? this.ball.copy(socket) : ballCentre(ball, sport, this.ball);
       this.batch.alpha = alpha;
       this.batch.flash = false;

@@ -34,7 +34,7 @@ vault.png • 2026-12-12
 Wide panoramic landscape 3:2. Original sophisticated hand painted 2D fantasy sports arena backdrop inside a gothic underground castle cathedral. Perfect symmetrical straight-on frontal elevation, FIVE soaring tall blue glowing vaulted arched windows revealing a sunset dusty peach sky and cool mountains, carved blue stone pillars, deep midnight indigo vaults, soaring buttresses, cyan magical lamps, golden flaming braziers and banks of tiny warm candlelight at sides. Architectural features entirely within top 44 percent of frame in a single wide horizontal panoramic strip! Lower 56 percent of entire picture must be a completely EMPTY dark muted blue slate floor with very faint horizontal flagstone seams gradually fading into midnight blue shadow at bottom. No court, no lines, no ornaments or anything on floor. Richly painted adventure game environment concept painting, cinematic pools of light, atmospheric depth, confident chunky gouache brushstrokes, stylized dramatic graphic shapes, subtle painterly texture, elegant, crisp legibility. Absolutely no people, words, numbers, flags, UI. Full bleed.
 
 portraits.png • 2026-12-12
-A premium painterly character select sprite sheet for an original sports game. Precisely 2:1 wide canvas 2048 x 1024. Exactly four equal square columns by two equal rows. Each square has one separate centered individual character bust facing three-quarter right. No visible grid lines. Transparent negative space around each bust. All hats and heads fully in frame and distinct. A unified appealing graphic animation portrait style with bold silhouettes, expressive charming stylized adult faces, chunky oblique gouache marks, dark selective ink contours, golden light upper left, cool twilight blue shadows and pale frosty rim light. They all wear midnight navy scarves. Row 1 left to right exactly: a closed steel medieval helmet with narrow dark visor and flowing teal crest, a mysterious deep turquoise hood with a black void face and two glowing golden eyes, a burly grey bearded middle-aged groundskeeper in a flat brown tweed cap, and a cheerful grinning moustached cowboy in a tan wide brim cowboy hat. Row 2 left to right exactly: aviator woman with brown skin wearing a brown leather pilot cap with brass goggles on brow, elderly dashing gentleman with white moustache and black top hat and monocle, a red-haired woman with tall folded purple witch hat, and a bearded sea captain with black eyepatch and navy gold edged tricorn. Busts cropped at chest, no arms, no weapons, no text, no icons, no labels, no glow behind. All 8 busts at equal scale with plentiful transparent margin between each.
+Built-in OpenAI ImageGen, using an original full-body lineup made for this project as the design reference. Transparent four-by-two selection atlas in SNOWBALL_SKINS order. Inked angular faces, warm highlights, dark indigo shadows and neutral neck wraps. Top row features the winged silver knight, antlered pine hood, white-maned groundskeeper with ochre fur, and cowboy in an oxblood poncho. Bottom row features the red-haired pilot with brass goggles, platinum-haired gentleman, violet-hatted witch, and captain with gold-edged tricorn. The posed uniforms are rendered from the live rig by scripts/game-assets/export-uniforms.mjs.
 
 ice.png • 2026-12-12
 An empty frozen skating rink ice texture for a stylized fantasy game. Full bleed landscape 3:2 image. Orthographic from straight overhead. Top quality elegant gouache animation background. Entire canvas filled with luminous medium value cool steel blue ice, with gentle soft reflected aquamarine, cool indigo, and silvery brush sweeps. Delicate thin broken arcs of white skate scratches mostly along the edges. Scattered tiny frost sparkles and subtle chipped flecks. Slightly scuffed subtle hand-painted texture. Smooth quiet center. No rink lines, no stones, no horizon, no signs, no net, no words, no objects. No scene, no view into distance. Pure flat aerial ice surface, uniform scale.
@@ -47,3 +47,29 @@ Landscape full bleed 3:2 image. Flat overhead continuous wood grain texture map,
 
 turf.png • 2026-12-12
 Full bleed landscape 3:2 very quiet overhead turf surface texture painted for a stylized fantasy sports game. A single uninterrupted dense field of cool dark forest green velvet grass with scattered tiny jade and sage green grass strokes, hints of compressed and worn patches of greenish earth. Broad brushwork with small tapered gouache painted clumps of short clipped grass in little groups. Dark muted midtones and restrained contrast. Perfectly top-down, orthographic, constant scale, texture map only. No lines, no stripes, no patterns, no objects, no leaves, no rocks, no plants other than the grass, no shadows, no words, no flowers. Beautiful hand painted game texture.
+
+Alpine characters • 2026-12-12
+Original Blender 5.2 sources modeled from the Alpine lineup. Knight, Keeper,
+Groundskeeper, Cowboy, Pilot, Gentleman, Witch and Captain each pack their
+own 1024px painted color atlas, vertex occlusion and At ease action. The
+court shader uses the gold and team islands in the fourth column of rows
+one and two. The first island in row two holds neutral, blink and exertion.
+Runtime court poses retarget the arms and legs to gameplay contacts.
+
+Rebuild the editable sources and GLBs using the command at the top of
+scripts/game-assets/alpine/build.py. Append skin names for a partial build.
+Then run node scripts/game-assets/export-uniforms.mjs for the team previews.
+
+Snowball motion • 2026-12-16
+Quaternius Universal Animation Library and Universal Animation Library 2,
+CC0 1.0. Rebuild the sampled in-place curves from the repository root with
+node scripts/game-assets/bake-snowball-throw-gather.mjs
+node scripts/game-assets/bake-winter-jogs.mjs
+node scripts/game-assets/bake-snowball-travel.mjs
+node scripts/game-assets/bake-snowball-reactions.mjs
+
+Each accepts the directory containing the two [Source].zip archives as
+its optional argument. The default is ~/Documents/GameAssets/Quaternius.
+Source GLB hashes and frame ranges are recorded in the adjacent manifests
+and the jog data header. The game uses the curves with its own rig and
+simulation clock. No source mannequins or root motion ship with the game.

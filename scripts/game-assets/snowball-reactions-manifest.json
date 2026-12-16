@@ -1,0 +1,91 @@
+{
+  "generator": "scripts/game-assets/bake-snowball-reactions.mjs",
+  "curves": "apps/cryptball/src/diorama/snowball-reactions.generated.ts",
+  "transforms": [
+    "Sample the in-place Source clips at their 30 fps frame indices. Discard finger tracks and horizontal pelvis travel.",
+    "Scale positions by 25 rig units per bind pelvis height. Mirror X to map UAL right to Alpine right, preserving +Z forward.",
+    "Collapse the spine into bind-relative chest pitch, yaw and roll. Use pelvis-to-chest sagittal lean for the fall.",
+    "Express wrists and elbow midpoint offsets in the rest-aligned chest frame. Keep knockback ankles in footprint space relative to the bind ankle height.",
+    "Round to three decimals. Runtime adapts the hit to 12 ticks and retimes the backward fall to six ticks, then holds its endpoint.",
+    "Use the opening raise from Celebration. Hold one hand at the existing grip when the winner still carries a snowball."
+  ],
+  "sources": [
+    {
+      "creator": "Quaternius",
+      "pack": "Universal Animation Library",
+      "archive": "Universal Animation Library[Source].zip",
+      "glb": "Unreal-Godot/UAL1.glb",
+      "sha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+      "licenseFile": "License.txt",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "clip": "Hit_Chest",
+      "sourceFps": 30,
+      "sourceFrameRange": [
+        0,
+        10
+      ],
+      "sampledFrames": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10
+      ]
+    },
+    {
+      "creator": "Quaternius",
+      "pack": "Universal Animation Library 2",
+      "archive": "Universal Animation Library 2[Source].zip",
+      "glb": "Unreal-Godot/UAL2.glb",
+      "sha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+      "licenseFile": "License.txt",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "clip": "Hit_Knockback",
+      "sourceFps": 30,
+      "sourceFrameRange": [
+        0,
+        25
+      ],
+      "sampledFrames": [
+        2,
+        4,
+        6,
+        8,
+        12,
+        19,
+        25
+      ]
+    },
+    {
+      "creator": "Quaternius",
+      "pack": "Universal Animation Library",
+      "archive": "Universal Animation Library[Source].zip",
+      "glb": "Unreal-Godot/UAL1.glb",
+      "sha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+      "licenseFile": "License.txt",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "clip": "Celebration",
+      "sourceFps": 30,
+      "sourceFrameRange": [
+        0,
+        120
+      ],
+      "sampledFrames": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        12,
+        16,
+        24,
+        32,
+        40
+      ]
+    }
+  ]
+}

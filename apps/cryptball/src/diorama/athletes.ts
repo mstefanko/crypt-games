@@ -1,23 +1,29 @@
 import { Matrix4, Vector3, type Scene } from "three";
 import { isSnowballSport } from "../../sim/sports-spec";
+import { DODGE } from "../../sim/modes/crypt-dodge/spec";
+import type { Player } from "../contract";
 import { AthleteBatch } from "./athlete-batch";
 import { AthleteEffects, loadAthleteAtlas, type AthleteAtlas } from "./athlete-effects";
-import { DioramaBalls, fullChargeTicks, visibleSnowFlight, type VisibleFlight } from "./athlete-ball";
+import { DioramaBalls, HELD_SNOWBALL_SCALE, fullChargeTicks, visibleSnowFlight, type VisibleFlight } from "./athlete-ball";
 import { athleteHasFullCharge } from "./athlete-motion";
 import { PoseBounds } from "./pose-bounds";
 import { AthleteRig } from "./athlete-rig";
-import type { CourtFrame } from "./types";
+import type { AlpineRoster } from "./alpine-roster";
+import { SNOWBALL_VICTORY_LAST_FRAME, SNOWBALL_VICTORY_RAISE_FRAME } from "./snowball-reactions";
+import type { CourtActor, CourtBall, CourtFrame } from "./types";
 
 const identity = new Matrix4();
 
-export async function createAthletes(scene: Scene, signal?: AbortSignal, poses?: Map<string, PoseBounds>): Promise<(frame: CourtFrame) => number> {
+export async function createAthletes(
+  scene: Scene, signal?: AbortSignal, poses?: Map<string, PoseBounds>, roster?: AlpineRoster,
+): Promise<(frame: CourtFrame) => number> {
   const { atlas, texture } = await loadAthleteAtlas(signal);
   const batch = new AthleteBatch();
   const effects = new AthleteEffects(batch.root, atlas, texture);
-  const rig = new AthleteRig(batch);
+  const rig = new AthleteRig(batch, roster);
   const projectiles = new DioramaBalls(batch, effects);
   const sockets = new Map<string, Vector3>();
-  const held = new Set<string>();
+  const held = new Map<string, CourtBall>();
   const renderedHolders = new Set<string>();
   const flights = new Map<string, VisibleFlight>();
   const releases = new Map<string, VisibleFlight>();
@@ -42,11 +48,12 @@ export async function createAthletes(scene: Scene, signal?: AbortSignal, poses?:
     releases.clear();
     flights.clear();
     batch.reset();
+    roster?.reset();
     effects.begin();
     for (const ball of frame.balls) {
       if (ball.alpha <= 0) continue;
       if (ball.holderId) {
-        held.add(ball.holderId);
+        held.set(ball.holderId, ball);
       } else if (winter) {
         const flight = visibleSnowFlight(frame, ball.id);
         if (!flight) continue;
@@ -63,21 +70,19 @@ export async function createAthletes(scene: Scene, signal?: AbortSignal, poses?:
         sockets.delete(actor.id);
         continue;
       }
-      const holding = held.has(actor.id);
-      const won = s.snowball ? s.snowball.winnerId === actor.id
-        : s.guardian ? s.guardian.outcome === "victory" && s.guardian.athletes[actor.id]?.status === "active"
-          : !!player && (s.dodge?.subphase === "round-end" ? s.dodge.roundWinner === player.team
-            : s.phase === "results" && s.winner === player.team);
+      const ball = held.get(actor.id);
+      const holding = !!ball;
+      const result = winter ? snowballResultPose(actor, s, player) : undefined;
+      const won = result?.won ?? (s.guardian ? s.guardian.outcome === "victory" && s.guardian.athletes[actor.id]?.status === "active"
+        : !!player && (s.dodge?.subphase === "round-end" ? s.dodge.roundWinner === player.team
+          : s.phase === "results" && s.winner === player.team));
       if (poses) {
         let bounds = poses.get(actor.id);
         if (!bounds) poses.set(actor.id, bounds = new PoseBounds());
         batch.bounds = bounds.reset();
       }
-      rig.draw(actor, sportId, tick, reduced, holding, won, player);
-      if (holding && batch.bounds) {
-        const ball = frame.balls.find(b => b.holderId === actor.id);
-        if (ball) batch.bounds.held(rig.socket, ball.radius);
-      }
+      rig.draw(result?.actor ?? actor, sportId, tick, reduced, holding, won, player, ball && winter ? ball.radius * HELD_SNOWBALL_SCALE : 0);
+      if (ball) batch.bounds?.held(rig.socket, ball.radius);
       batch.bounds = undefined;
       if (holding) {
         renderedHolders.add(actor.id);
@@ -121,6 +126,28 @@ export async function createAthletes(scene: Scene, signal?: AbortSignal, poses?:
     projectiles.draw(frame, sockets, flights);
     return effects.finish() + batch.finish();
   };
+}
+
+export function snowballResultPose(actor: CourtActor, state: CourtFrame["state"], player?: Player) {
+  const results = state.phase === "results";
+  const roundEnd = state.phase === "goal" && state.dodge?.subphase === "round-end";
+  const roundAge = roundEnd ? Math.max(0, DODGE.roundPause - state.phaseTicks) : 0;
+  const alive = state.snowball?.athletes[actor.id]?.health ?? state.dodge?.athletes[actor.id]?.lives;
+  const won = !!alive && (state.snowball
+    ? results && state.snowball.winnerId === actor.id
+    : !!player && (results ? state.winner === player.team : roundEnd && state.dodge?.roundWinner === player.team));
+  if (won) {
+    // Results may redraw one frozen simulation tick indefinitely.
+    const frame = results ? SNOWBALL_VICTORY_RAISE_FRAME : roundAge;
+    const phase = Math.min(1, frame / SNOWBALL_VICTORY_LAST_FRAME);
+    return { actor: { ...actor, clip: "victory", phase, lift: 0 }, won };
+  }
+  if (actor.clip === "knockdown-fall" && (roundEnd || results)) {
+    const phase = Math.max(actor.phase, roundAge / 6);
+    if (results || phase >= 1) return { actor: { ...actor, clip: "knockdown", phase: 0, lift: 0 }, won };
+    return { actor: { ...actor, phase }, won };
+  }
+  return { actor, won };
 }
 
 function releaseDuration(atlas: AthleteAtlas) {

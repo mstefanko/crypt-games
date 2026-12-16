@@ -187,10 +187,11 @@ test("Snowball reaches the new foreground route and slides along the bank in ove
   await page.screenshot({ path: info.outputPath("near-bank.png") });
 });
 
-for (const [sport, asset] of [["snowball", "alpenglow"], ["snowball", "grove"], ["cryptcheck", "ice"]]) {
+for (const [sport, asset] of [["snowball", "alpenglow.webp"], ["snowball", "grove.webp"],
+  ["snowball", "gentleman.glb"], ["cryptcheck", "ice.webp"]]) {
   test(`missing ${asset} falls back to Classic and permits a fresh 3D load`, async ({ page }) => {
     let failed = false;
-    await page.route(`**/diorama/${asset}.webp*`, route => {
+    await page.route(`**/diorama/${asset}*`, route => {
       failed = true;
       return route.abort();
     }, { times: 1 });
@@ -206,7 +207,7 @@ for (const [sport, asset] of [["snowball", "alpenglow"], ["snowball", "grove"], 
   });
 }
 
-test("each full Snowball lineup fits at the shot limit with native and boosted backings", async ({ page }, info) => {
+test("Snowball lineups fit at opening and at the shot limit with native and boosted backings", async ({ page }, info) => {
   // Keep synthetic match data and captures outside the production client.
   const bundle = await build({
     entryPoints: ["apps/cryptball/tests/diorama-load.ts"],
@@ -220,7 +221,7 @@ test("each full Snowball lineup fits at the shot limit with native and boosted b
     const stress: typeof import("./diorama-load") = Reflect.get(window, "stress");
     return stress.run(document.querySelector("canvas")!);
   });
-  expect(results).toHaveLength(16);
+  expect(results).toHaveLength(20);
   for (const { skin, scale, calls, triangles, dropped } of results) {
     const label = `${skin} at ${scale}×`;
     expect(calls, label).toBeGreaterThan(1);

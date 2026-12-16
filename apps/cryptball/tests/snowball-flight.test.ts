@@ -173,6 +173,21 @@ it.each(["player-4", "player-5"])("gives low shelter priority over a simultaneou
 });
 
 describe.each(modes)("%s flight", sportId => {
+  it.each([-10.5, -9.5, 9.5, 10.5])("keeps a standing shot at a signed offset of %s consistent on replay", offset => {
+    // Clear lane, level aim. Only the simulation's 7 + 3 radii count.
+    const session = fixture(sportId, { "player-0": [-65, 68], "player-4": [-3, 68 + offset] });
+    const start = session.capture();
+    const play = () => {
+      launch(session, { "player-0": 0 }, 0);
+      advance(session, 20);
+      return lives(session.observe(), "player-4");
+    };
+    const result = play();
+    expect(result).toBe(Math.abs(offset) < 10 ? 2 : 3);
+    session.restore(start);
+    expect(play()).toBe(result);
+  });
+
   it("keeps peak hop lift at 16 in the regular and reduced-motion previews", () => {
     const session = fixture(sportId);
     session.stepParticipants({ "player-0": { jump: true } });

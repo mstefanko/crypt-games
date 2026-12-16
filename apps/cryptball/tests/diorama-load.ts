@@ -24,6 +24,10 @@ export async function run(canvas: HTMLCanvasElement) {
   const balls: CourtBall[] = actors.map(a => ({
     id: "held:" + a.id, x: a.x, y: a.y, lift: 18, radius: 4, alpha: 1, holderId: a.id,
   }));
+  const opening = actors.map((actor, i): CourtActor => ({
+    ...actor, skin: SNOWBALL_SKINS[i], clip: "carry", phase: 0, alpha: 1, flash: false, groundRing: "normal",
+  }));
+  const held = balls.slice();
   const { velocity } = snowballLaunch(0, SNOWBALL_CHARGE_TICKS, 60);
   for (let i = 0; i < SNOWBALL_MAX_SHOTS; i++) {
     const x = i * 12 - 148, y = -68 + i % 3;
@@ -36,13 +40,36 @@ export async function run(canvas: HTMLCanvasElement) {
   }
   const court = await createCourt(canvas, "snowball");
   const results = [];
+  const openingState = createCryptballSession({ sportId: "snowball" }).observe();
+  const view = { x: 0, y: 0, width: 640, height: 400 };
+  const frameTime = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
   try {
-    for (const scale of [1, 2]) for (const skin of SNOWBALL_SKINS) {
-      for (const actor of actors) actor.skin = skin;
-      court.draw({ state, tick: state.tick, actors, balls, reduced: false, events: [], weatherSeconds: 1.2 },
-        { x: 0, y: 0, width: 640, height: 400 }, 640 * scale, 400 * scale);
+    for (const scale of [1, 2]) for (const skin of ["opening", ...SNOWBALL_SKINS, "mixed"] as const) {
+      const ready = skin === "opening";
+      if (!ready) actors.forEach((actor, i) => { actor.skin = skin === "mixed" ? SNOWBALL_SKINS[i] : skin; });
+      const frame = {
+        state: ready ? openingState : state, tick: state.tick, actors: ready ? opening : actors,
+        balls: ready ? held : balls, reduced: false, events: [], weatherSeconds: 1.2,
+      };
+      const draw = () => court.draw(frame, view, 640 * scale, 400 * scale);
+      draw();
+      // Record cadence on the two mixed lineups. It depends on the display
+      // and GPU, so report it separately from the hard geometry budgets.
+      const intervals: number[] = [];
+      if (ready || skin === "mixed") {
+        let last = await frameTime();
+        for (let i = 0; i < 32; i++) {
+          frame.tick++;
+          draw();
+          const now = await frameTime();
+          if (i >= 2) intervals.push(now - last);
+          last = now;
+        }
+        intervals.sort((a, b) => a - b);
+      }
       const { calls, triangles, dropped } = canvas.dataset;
-      results.push({ skin, scale, calls: Number(calls), triangles: Number(triangles), dropped: Number(dropped) });
+      results.push({ skin, scale, calls: Number(calls), triangles: Number(triangles), dropped: Number(dropped),
+        medianMs: intervals[15], p95Ms: intervals[28] });
     }
     return results;
   } finally {

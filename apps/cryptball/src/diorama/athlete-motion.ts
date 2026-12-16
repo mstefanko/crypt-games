@@ -1,15 +1,25 @@
 import { Vector3 } from "three";
 import { DEPTH_SCALE } from "@onepage/game-runtime-three";
+import type { SnowballSkin } from "../../protocol";
 import type { Player, SportId } from "../contract";
+import { SNOWBALL_COIL_START } from "../animation";
 import { projectCourt, unprojectCourt } from "../projection";
 import { isSnowballSport } from "../../sim/sports-spec";
+import { SNOWBALL_THROW_TICKS, snowballDodgePhase } from "../../sim/modes/snowball/spec";
+import { sampleKneelingGather, sampleOverhand } from "./snowball-throw-gather";
+import { snowballFall, snowballRecoil, snowballVictory } from "./snowball-reactions";
+import { sampleSnowballTravel } from "./snowball-travel";
 import type { CourtActor } from "./types";
+import { sampleWinterJog, winterJogPhase } from "./winter-jog";
 
-/** Pose coordinates in the miniature's own rig space. The hands are solved
+/** Pose coordinates in the athlete's own rig space. The hands are solved
  * relative to the chest, and the independently aimed feet to the footprint. */
 type Limb = readonly [number, number, number];
-type Gesture = { hip: number; pitch: number; twist: number; left: Limb; right: Limb };
-const rest: Gesture = { hip: 22, pitch: .04, twist: 0, left: [-12, 2, 3], right: [12, 2, 3] };
+type Gesture = {
+  hip: number; pitch: number; twist: number; left: Limb; right: Limb;
+  roll?: number; leftElbow?: Limb; rightElbow?: Limb;
+};
+const rest: Gesture = { hip: 22, pitch: .095, twist: -.19, left: [-12, .5, 5], right: [13, -1, -1] };
 const cradle: Gesture = { hip: 22, pitch: .08, twist: .06, left: [-4, 10, 11], right: [5, 11, 12] };
 const coil: Gesture = { hip: 20, pitch: -.18, twist: .7, left: [-9, 12, 13], right: [13, 24, -7] };
 const loose: Gesture = { hip: 21, pitch: .24, twist: -.44, left: [-13, 6, 3], right: [4, 23, 21] };
@@ -24,9 +34,13 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const blendLimb = (a: Limb, b: Limb, t: number): Limb => [
   mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t),
 ];
+const elbowBase = { left: [-2.15, -1.8, -3.6] as Limb, right: [2.15, -1.8, -3.6] as Limb };
 const blend = (a: Gesture, b: Gesture, t: number): Gesture => ({
   hip: mix(a.hip, b.hip, t), pitch: mix(a.pitch, b.pitch, t), twist: mix(a.twist, b.twist, t),
   left: blendLimb(a.left, b.left, t), right: blendLimb(a.right, b.right, t),
+  roll: a.roll !== undefined || b.roll !== undefined ? mix(a.roll ?? 0, b.roll ?? 0, t) : undefined,
+  leftElbow: a.leftElbow || b.leftElbow ? blendLimb(a.leftElbow ?? elbowBase.left, b.leftElbow ?? elbowBase.left, t) : undefined,
+  rightElbow: a.rightElbow || b.rightElbow ? blendLimb(a.rightElbow ?? elbowBase.right, b.rightElbow ?? elbowBase.right, t) : undefined,
 });
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const smooth = (x: number) => { const t = clamp(x); return t * t * (3 - 2 * t); };
@@ -40,8 +54,15 @@ export interface AthleteMotion {
   twist: number;
   left: Vector3;
   right: Vector3;
+  /** Offset from the shoulder-to-wrist midpoint in procedural chest space. */
+  leftElbow?: Limb;
+  rightElbow?: Limb;
+  /** Alpine Chest Z rotation in radians. */
+  roll?: number;
   leftFoot: Vector3;
   rightFoot: Vector3;
+  leftKnee?: Limb;
+  rightKnee?: Limb;
   scarf: number;
   headTilt: number;
   blink: boolean;
@@ -58,8 +79,35 @@ export function createAthleteMotion(): AthleteMotion {
   };
 }
 
+// Resting silhouettes use the same joints as the action clips. Keep all
+// ball contacts, aim and special poses under the clip solver's control.
+// Lead boot advance, trailing boot setback and weight shift during the idle.
+const footwork: Record<SnowballSkin, readonly [number, number, number]> = {
+  knight: [8, 5, 1], keeper: [7.5, 1, -.5], groundskeeper: [3, 2, 0], cowboy: [2, 7, 1.3],
+  pilot: [7, 6, -.6], gentleman: [6, 4, 0], witch: [8, 3, 1.2], captain: [2, 6, -1.2],
+};
+
+const stances: Record<SnowballSkin, Gesture & { spread: number }> = {
+  knight:        { hip: 20, pitch: .10, twist: .24, spread: 8.4, left: [-12, 2, 7], right: [11, 4, -3] },
+  keeper:        { hip: 19, pitch: .19, twist: .11, spread: 7.3, left: [-12, 6, 7], right: [12, 1, 2] },
+  groundskeeper: { hip: 19, pitch: .16, twist: -.12, spread: 9, left: [-13, 0, 4], right: [9, 5, 7] },
+  cowboy:        { hip: 21, pitch: .04, twist: .38, spread: 8.2, left: [-12, 0, 4], right: [8, 5, 4] },
+  pilot:         { hip: 20, pitch: .18, twist: .26, spread: 7.9, left: [-11, 5, 9], right: [11, 0, -4] },
+  gentleman:     { hip: 22, pitch: .01, twist: .26, spread: 6.4, left: [-11, 0, 2], right: [3, 13, 9] },
+  witch:         { hip: 21, pitch: .04, twist: .31, spread: 7.1, left: [-11, 9, 9], right: [8, 3, 5] },
+  captain:       { hip: 21, pitch: .06, twist: -.34, spread: 8.4, left: [-8, 5, 4], right: [12, 0, 4] },
+};
+
 function action(actor: CourtActor, sport: SportId, phase: number, held: boolean, player?: Player): Gesture {
   const idle = held ? cradle : rest;
+  // The Classic crossing reuses gather, duck and run. Reaching both hands
+  // onto the obstacle would put a held ball down on the snow. Keep it tucked
+  // in the right arm while the left plants, then return to the carry socket.
+  if (held && player?.traverse && isSnowballSport(sport)) {
+    if (actor.clip === "gather") return cradle;
+    const tuck = smooth(Math.min(actor.lift / 12, player.slideTicks / 6));
+    return blend(singleHandCarry, { ...cradle, hip: 18, pitch: .18, right: [12, 14, 9] }, tuck);
+  }
   if (player?.traverse && actor.lift > 2) {
     if (player.traverse.id === "yard-shed") {
       const step = Math.sin(phase * Math.PI * 2);
@@ -123,6 +171,130 @@ function action(actor: CourtActor, sport: SportId, phase: number, held: boolean,
   }
 }
 
+// Match the cradle ball center while the right hand owns the socket.
+const singleHandCarry: Gesture = { ...cradle, right: [1.6, 10.7, 11.2] };
+
+// Carry owns the first three ticks. Start the load at that last carry sample
+// so the right-hand socket eases away from the cradle and reaches full coil at ten.
+function chargeLoad(ticks: number) {
+  const start = SNOWBALL_COIL_START - 1;
+  return smooth((ticks - start) / (10 - start));
+}
+
+function loadedThrow(frame: number): Gesture {
+  const source = sampleOverhand(frame);
+  return {
+    hip: coil.hip, pitch: mix(coil.pitch * .5, source.pitch, .65),
+    twist: source.twist * .55, roll: -.09 + source.roll * .65,
+    left: blendLimb(coil.left, source.left, .55),
+    right: [mix(coil.right[0], source.right[0], .5), source.right[1] + 2.2, coil.right[2]],
+    leftElbow: blendLimb(elbowBase.left, source.leftElbow, .8),
+    rightElbow: blendLimb(elbowBase.right, source.rightElbow, .85),
+  };
+}
+
+const gatherStandingHip = sampleKneelingGather(0).hip;
+const gatherKneelingHip = sampleKneelingGather(.3).hip;
+
+function overhandFollow(contact: Gesture, settle: Gesture, age: number, duration: number, travel: boolean): Gesture {
+  const progress = clamp(age / Math.max(1, duration - 1));
+  const falloff = smooth(progress);
+  const source = sampleOverhand(11 + 7 * progress);
+  const amount = (travel ? .32 : .58) * Math.sin(Math.PI * progress);
+  return blend({
+    ...contact,
+    pitch: contact.pitch + (source.pitch - contact.pitch) * amount * (travel ? .35 : .8),
+    twist: mix(contact.twist, source.twist * .42, amount * (travel ? .65 : 1)),
+    roll: mix(.23, source.roll * .22, amount),
+    left: blendLimb(contact.left, source.left, .38 + amount * .4),
+    right: blendLimb(contact.right, [source.right[0], source.right[1], 16 + source.right[2] * .28], amount),
+    leftElbow: blendLimb(elbowBase.left, source.leftElbow, .65),
+    rightElbow: blendLimb(elbowBase.right, source.rightElbow, .75),
+  }, settle, falloff);
+}
+
+function gatherGesture(progress: number, reduced: boolean): Gesture {
+  const source = sampleKneelingGather(progress);
+  const kneel = clamp((source.hip - gatherStandingHip) / (gatherKneelingHip - gatherStandingHip));
+  const reach = smooth(progress / .3);
+  const packing = smooth((progress - .3) / .16);
+  const rise = smooth((progress - 2 / 3) * 3);
+  const squeeze = reduced ? 0 : .6 * Math.sin((progress - .3) * Math.PI * 13) * packing * (1 - rise);
+  const hands = blend(rest, {
+    hip: 22 - 12 * kneel,
+    pitch: .11 + .52 * kneel + .15 * (source.pitch - .08),
+    twist: .05 - .12 * kneel, roll: .08 * kneel,
+    left: [-4.4 + packing * .8 + squeeze, 1 + packing * 6, 13],
+    right: [4.4 - packing * .8 - squeeze, 1 + packing * 6, 13],
+    leftElbow: blendLimb(elbowBase.left, source.leftElbow, .6),
+    rightElbow: blendLimb(elbowBase.right, source.rightElbow, .6),
+  }, reach);
+  return blend(hands, cradle, rise);
+}
+
+function winterGesture(actor: CourtActor, sport: SportId, pose: Gesture, reduced: boolean, held: boolean, player?: Player): Gesture {
+  const motion = actor.winterMotion;
+  if (!motion || !isSnowballSport(sport)) return pose;
+  const travel = !!player && !!snowballDodgePhase(player);
+  const poseFor = (clip: string, phase = 0) => action({ ...actor, clip }, sport, phase, held, player);
+  switch (motion.kind) {
+    case "gather": return gatherGesture(motion.progress, reduced);
+    case "charge": {
+      if (actor.clip === "carry") return pose;
+      const load = chargeLoad(motion.ticks);
+      return blend(singleHandCarry, loadedThrow(5 + 3 * load), load);
+    }
+    case "commit": {
+      const { elapsed, charge } = motion;
+      const lowThrow = actor.clip === "duck" && !travel;
+      const load = chargeLoad(charge);
+      const time = clamp(elapsed / SNOWBALL_THROW_TICKS);
+      const strike = smooth((elapsed - 2) / (SNOWBALL_THROW_TICKS - 2));
+      if (travel || lowThrow) {
+        const target = travel ? poseFor(player?.snowMove === "slide" ? "slide-release"
+          : player?.snowMove ? "jump-release" : "dive-release") : poseFor("low-release");
+        const source = sampleOverhand(8 + 2 * strike);
+        const ready = { ...pose, leftElbow: source.leftElbow, rightElbow: source.rightElbow };
+        return blend(ready, target, strike * (reduced ? .35 : .74));
+      }
+      const loaded = blend(singleHandCarry, loadedThrow(5 + 3 * Math.max(load, time)), Math.max(load, smooth(time * 2)));
+      // The ball leaves at the 11-unit launch point. Reaching all the way
+      // to the extended follow-through while still holding it makes the
+      // first flight frame jump back towards the thrower.
+      const delivery: Gesture = { ...loose, right: [4.6, 7.5, 8] };
+      if (reduced) return blend(loaded, delivery, strike);
+      const source = sampleOverhand(8 + 2 * strike);
+      const arc = blend(loaded, delivery, strike);
+      return {
+        ...arc,
+        left: blendLimb(arc.left, source.left, strike * .35),
+        right: [arc.right[0], mix(arc.right[1], source.right[1] + 4, strike * (1 - strike)), arc.right[2]],
+        rightElbow: blendLimb(arc.rightElbow ?? elbowBase.right, source.rightElbow, strike * .7),
+        roll: mix(loaded.roll ?? 0, source.roll * .6, strike),
+      };
+    }
+    case "release": {
+      const { age, duration } = motion;
+      const clip = actor.clip;
+      const lowThrow = clip.startsWith("low-");
+      const contact = travel || clip.endsWith("-release") ? pose : lowThrow ? poseFor("low-release") : loose;
+      const travelIdle = player?.snowMove === "slide" ? "slide-glide" : player?.snowMove ? "jump-coil" : "dive-extend";
+      const settle = travel ? poseFor(travelIdle) : lowThrow ? low : held ? cradle : rest;
+      if (reduced) return pose;
+      return overhandFollow(contact, settle, age, duration, travel);
+    }
+    case "fake": {
+      if (!held) return pose;
+      if (reduced) return loose;
+      const age = motion.age;
+      if (age >= 6) return cradle;
+      if (age < 3) return overhandFollow(loose, loose, age, 6, false);
+      const tell = overhandFollow(loose, loose, 2, 6, false);
+      return blend(tell, singleHandCarry, smooth((age - 2) / 3));
+    }
+  }
+}
+
 /** Use the local projection derivative: the trapezoid skews headings near both sidelines. */
 export function courtYaw(actor: CourtActor, sport: SportId, x: number, y: number) {
   const origin = unprojectCourt(actor.x, actor.y, sport);
@@ -135,48 +307,98 @@ const mobileUpperBody = new Set([
   "carry", "throw-coil", "throw-windup", "throw-release", "charged-release", "pass-release",
   "throw-follow", "charged-follow", "catch-ready", "catch-contact",
 ]);
+const winterRunning = new Set(["run", "carry-run", "sprint", "keeper-shuffle"]);
+export function usesWinterJog(actor: CourtActor, player?: Player) {
+  return actor.lift < .75 && !player?.traverse && !player?.slideTicks &&
+    (winterRunning.has(actor.clip) || !!player && mobileUpperBody.has(actor.clip)) &&
+    (!player || Math.hypot(player.vx, player.vy) > 256);
+}
 const groundedSlide = new Set(["slide", "slide-release", "slide-glide", "dive-extend", "dive-land", "dive-release", "knockdown"]);
+const up = new Vector3(0, 1, 0);
+const rightAxis = new Vector3(1, 0, 0);
+
 export function sampleAthleteMotion(
   out: AthleteMotion, actor: CourtActor, sport: SportId, tick: number, reduced: boolean,
-  held: boolean, player?: Player, won = false,
+  held: boolean, player?: Player, won = false, skin = actor.skin,
 ) {
   const clip = actor.clip;
   const phase = clamp(actor.phase);
+  const winter = isSnowballSport(sport);
   const moving = !!player && Math.hypot(player.vx, player.vy) > 256;
   const skating = sport === "cryptcheck";
   const separateFootwork = moving && mobileUpperBody.has(clip);
-  const activeMotion = separateFootwork || running.has(clip) && (clip !== "stickhandle" || moving);
-  const stride = player && (separateFootwork || skating && clip !== "burst") ? player.distance / (256 * (skating ? 37 : 48)) : phase;
+  const winterGround = isSnowballSport(sport) && actor.lift < .75 && !player?.traverse && !player?.slideTicks;
+  const winterRun = winterGround && winterRunning.has(clip);
+  const winterJog = isSnowballSport(sport) && usesWinterJog(actor, player);
+  const activeMotion = separateFootwork || running.has(clip) &&
+    (clip !== "stickhandle" || moving) && (!winterRun || winterJog);
+  const stride = winterJog && player ? winterJogPhase(player.distance)
+    : player && (separateFootwork || skating && clip !== "burst") ? player.distance / (256 * (skating ? 37 : 48)) : phase;
   const cycle = stride * Math.PI * 2;
   const rate = activeMotion ? (reduced ? .6 : separateFootwork ? .76 : 1) : 0;
   const direction = actor.heading * Math.PI / 128;
   out.yaw = courtYaw(actor, sport, Math.cos(direction), Math.sin(direction));
-  out.stepYaw = player && activeMotion && Math.abs(player.vx) + Math.abs(player.vy) > 120
-    ? courtYaw(actor, sport, player.vx / 256, player.vy / 256) - out.yaw : 0;
-  const pose = won && (clip === "idle" || clip === "carry")
+  out.stepYaw = winterJog
+    ? sampleWinterJog(out.leftFoot, out.rightFoot, actor, sport, out.yaw, stride,
+      player?.vx ?? Math.cos(direction), player?.vy ?? Math.sin(direction), reduced)
+    : player && activeMotion && Math.abs(player.vx) + Math.abs(player.vy) > 120
+      ? courtYaw(actor, sport, player.vx / 256, player.vy / 256) - out.yaw : 0;
+  const ready = clip === "idle" || clip === "carry";
+  const stance = ready && skin && !won && !activeMotion && !skating && !player?.traverse ? stances[skin] : undefined;
+  const basePose = !winter && won && ready
     ? blend(cheer, rest, reduced ? .08 : .12 + .12 * Math.sin(tick * .25))
-    : action(actor, sport, phase, held, player);
-  const sway = reduced ? 0 : Math.sin(tick * .09 + actor.x * .061);
-  const pump = Math.sin(cycle) * rate;
-  out.hip = pose.hip + (reduced ? 0 : rate * Math.abs(Math.sin(cycle)) * 1.3 + sway * .38);
+    : stance && !held && clip === "idle" ? stance : action(actor, sport, phase, held, player);
+  const recoil = winter && clip === "hit-recoil";
+  const reactionBase = held ? singleHandCarry : (skin ? stances[skin] : rest);
+  const fall = winter && (clip === "knockdown-fall" || clip === "knockdown")
+    ? snowballFall(snowballRecoil(reactionBase, 0, false, reduced), clip === "knockdown" ? 1 : phase, reduced)
+    : undefined;
+  const pose = fall?.pose
+    ?? (winter && won && clip === "victory" ? snowballVictory(reactionBase, phase, held, reduced)
+      : recoil ? snowballRecoil(reactionBase, phase, held, reduced)
+      : won && ready ? basePose : winterGesture(actor, sport, basePose, reduced, held, player));
+  out.leftElbow = pose.leftElbow;
+  out.rightElbow = pose.rightElbow;
+  out.roll = pose.roll;
+  out.leftKnee = out.rightKnee = undefined;
+  const sway = reduced || fall ? 0 : Math.sin(tick * .09 + actor.x * .061);
+  // The distance cycle drives the legs through carries and windups without
+  // adding a second movement to the hands or to the aiming torso.
+  const bodyRate = winterJog && (separateFootwork || held) ? 0 : rate;
+  const pump = -Math.cos(cycle) * bodyRate;
+  const bounce = bodyRate * Math.abs(Math.sin(cycle)) * (winterJog ? .38 : 1.3);
+  out.hip = pose.hip + 5 * smooth((pose.hip - 8) / 11) + (reduced ? 0 : bounce + sway * .38);
   out.twist = pose.twist + pump * .13;
-  out.pitch = pose.pitch + rate * .11;
+  out.pitch = pose.pitch + bodyRate * .11;
   out.scarf = (reduced ? 0 : sway * .16) + rate * .58;
-  out.headTilt = -.27 - pose.pitch * (Math.abs(pose.pitch) > 1 ? .24 : .59) + sway * .045;
+  out.headTilt = -.46 - pose.pitch * (Math.abs(pose.pitch) > 1 ? .24 : .59) + sway * .045;
   out.left.set(...pose.left);
   out.right.set(...pose.right);
-  if (activeMotion && !held && !skating) {
-    out.left.z += pump * 7;
-    out.right.z -= pump * 7;
+  if (activeMotion && !separateFootwork && !held && !skating) {
+    out.left.z += pump * 10;
+    out.right.z -= pump * 10;
     out.left.y += Math.max(0, pump) * 4;
     out.right.y += Math.max(0, -pump) * 4;
   }
   const lateral = skating ? 3 * rate * Math.abs(Math.sin(cycle)) : 0;
-  const extension = skating ? 5 : 7;
-  // During stance the planted boot moves back at a constant rate relative to
-  // the advancing body. Lift applies only during its return swing.
-  sampleFoot(out.leftFoot, stride, -4.6 - lateral, extension, rate, skating);
-  sampleFoot(out.rightFoot, stride + .5, 4.6 + lateral, extension, rate, skating);
+  const extension = skating ? 7 : 10;
+  if (!winterJog) {
+    // During stance the planted boot moves back at a constant rate relative
+    // to the advancing body. Lift applies only during its return swing.
+    const spread = (stance?.spread ?? 7.3) + lateral;
+    sampleFoot(out.leftFoot, stride, -spread, extension, rate, skating);
+    sampleFoot(out.rightFoot, stride + .5, spread, extension, rate, skating);
+    // Offset the support leg when stationary.
+    out.leftFoot.z += (1 - rate) * (stance ? 5 : 3.8);
+    out.rightFoot.z -= (1 - rate) * (stance ? 4 : 3.8);
+  }
+  if (stance && skin && isSnowballSport(sport) && clip === "idle" && !held) {
+    const [lead, trail, shift] = footwork[skin];
+    out.leftFoot.z += lead - 5;
+    out.rightFoot.z -= trail - 4;
+    out.leftFoot.x += shift;
+    out.rightFoot.x += shift;
+  }
   if (groundedSlide.has(clip)) {
     out.leftFoot.set(-5.8, 2.3, clip === "knockdown" ? 13 : -13);
     out.rightFoot.set(5.8, 2.7, clip.startsWith("slide") ? 13 : -16);
@@ -191,15 +413,70 @@ export function sampleAthleteMotion(
     out.leftFoot.set(-4.8, 4.5 + Math.max(0, step) * 5, 4 + step * 2);
     out.rightFoot.set(4.8, 4.5 + Math.max(0, -step) * 5, 4 - step * 2);
   }
+  if (winter && player && !won && !recoil && !fall) {
+    const travel = sampleSnowballTravel(player, reduced, held);
+    if (travel) applyTravel(out, actor, sport, player, travel, held, reduced);
+  }
   if (sport === "cryptkick" && (clip === "kick" || clip === "pass" || clip === "trap")) {
     const kick = clip === "trap" ? 7 * peak(phase, .3) : phase < .29 ? -8 * smooth(phase / .29) : 16 * peak((phase - .29) / .71, .18);
     out.rightFoot.z = kick;
     out.rightFoot.y += Math.abs(kick) * .31;
   }
-  out.blink = !reduced && (Math.floor(tick + actor.x * .43) % 153 + 153) % 153 < 5;
+  if (fall) {
+    out.leftFoot.set(...fall.leftFoot);
+    out.rightFoot.set(...fall.rightFoot);
+  }
+  out.blink = !reduced && !fall && (Math.floor(tick + actor.x * .43) % 153 + 153) % 153 < 5;
   out.exert = clip.includes("release") || clip.includes("recoil") || clip === "power" || clip === "kick" || won;
   out.hockeySweep = clip === "slap-hold" ? -1 : clip === "slap" || clip === "wrist" || clip === "pass"
     ? phase < .33 ? -1 + 3 * phase : (phase - .33) * 1.3 : clip === "poke" ? .25 : 0;
+}
+
+function applyTravel(
+  out: AthleteMotion, actor: CourtActor, sport: SportId, player: Player,
+  { pose, weight }: NonNullable<ReturnType<typeof sampleSnowballTravel>>, held: boolean, reduced: boolean,
+) {
+  const angle = player.slideHeading * Math.PI / 128;
+  const yawDelta = courtYaw(actor, sport, Math.cos(angle), Math.sin(angle)) - out.yaw;
+  const legYaw = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
+  out.stepYaw = mix(out.stepYaw, Math.max(-.62, Math.min(.62, legYaw)), weight);
+  const moveLeg = (foot: Vector3, { ankle, knee }: typeof pose.leftFoot): Limb => {
+    foot.set(mix(foot.x, ankle[0], weight), mix(foot.y, ankle[1], weight), mix(foot.z, ankle[2], weight));
+    return blendLimb([0, 0, 1], knee, weight * (reduced ? .48 : .82));
+  };
+  out.leftKnee = moveLeg(out.leftFoot, pose.leftFoot);
+  out.rightKnee = moveLeg(out.rightFoot, pose.rightFoot);
+
+  const motion = actor.winterMotion?.kind;
+  if (motion === "commit" || motion === "release" || motion === "fake" || actor.clip.endsWith("-release")) return;
+
+  const { pitch, twist, hip } = out;
+  const bodyWeight = weight * (held && player.slideTicks ? .75 : 1);
+  out.hip = mix(hip, pose.hip, bodyWeight);
+  out.pitch = mix(pitch, pose.pitch, bodyWeight);
+  out.twist = mix(twist, pose.twist, bodyWeight * (reduced ? .6 : 1));
+  out.roll = mix(out.roll ?? 0, pose.roll, bodyWeight * (reduced ? .45 : 1));
+  out.headTilt -= .59 * (out.pitch - pitch);
+
+  // A holder's ball stays at the original socket in root space, even as
+  // the torso drops or leans. Gather and carry share both wrists.
+  const bothHands = actor.clip === "gather" || actor.clip === "carry" || actor.clip === "carry-run";
+  const moveWrist = (wrist: Vector3, target: Limb, keepSocket: boolean) => {
+    if (!keepSocket) {
+      wrist.set(mix(wrist.x, target[0], weight), mix(wrist.y, target[1], weight), mix(wrist.z, target[2], weight));
+      return;
+    }
+    const x = bothHands ? 0 : -1.1;
+    const y = bothHands ? 2 : 1.8;
+    const z = bothHands ? 3.9 : 4.2;
+    wrist.set(wrist.x + x, wrist.y + y, wrist.z + z)
+      .applyAxisAngle(rightAxis, pitch).applyAxisAngle(up, twist);
+    wrist.y += hip - out.hip;
+    wrist.applyAxisAngle(up, -out.twist).applyAxisAngle(rightAxis, -out.pitch);
+    wrist.set(wrist.x - x, wrist.y - y, wrist.z - z);
+  };
+  moveWrist(out.left, pose.left, held && bothHands);
+  moveWrist(out.right, pose.right, held);
 }
 
 function sampleFoot(out: Vector3, phase: number, x: number, reach: number, rate: number, skating: boolean) {

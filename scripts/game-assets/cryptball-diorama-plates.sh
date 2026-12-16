@@ -24,13 +24,12 @@ pack grove 92 -exact -resize 768 512
 pack lodge 92 -exact -resize 576 384
 pack gallery 92 -exact -crop 0 144 2172 432 -resize 768 152
 
-# Source busts have irregular gutters. Isolate each before packing the
-# selection grid, so a neighbouring hat cannot leak into a portrait.
+# Pack the two rows in SNOWBALL_SKINS order, trimming the narrow gutters.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 i=0
-for rect in 404x434+8+2 400x400+466+36 412x403+887+31 432x432+1334+4 \
-            392x441+12+445 385x450+467+436 472x451+858+436 433x448+1336+438; do
+for rect in 441x440+0+0 440x440+445+0 440x440+889+0 440x440+1334+0 \
+            441x440+0+447 440x440+445+447 440x440+889+447 440x440+1334+447; do
   magick "$src/portraits.png" -crop "$rect" +repage -resize 241x242 -background none \
     -gravity center -extent 256x256 "$tmp/$i.png"
   i=$((i+1))

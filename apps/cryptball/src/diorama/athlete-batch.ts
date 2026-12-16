@@ -6,19 +6,19 @@ import {
 } from "three";
 import { SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS } from "../../sim/modes/snowball/spec";
 import { addPartCoverage, athleteMaterial } from "./athlete-material";
-import { foldedCrownGeometry, feltBrimGeometry, roundedGeometry, tailoredGeometry } from "./athlete-sculpt";
+import { pointGeometry, feltBrimGeometry, bevelGeometry, tailoredGeometry } from "./athlete-sculpt";
 import { SCULPT_COURT } from "./lighting";
 import type { PoseBounds } from "./pose-bounds";
 
-type Solid = "bevel" | "box" | "gem" | "round" | "disc" | "pentagon" | "cone" | "tailored" | "brim";
+type Solid = "bevel" | "box" | "gem" | "round" | "disc" | "pentagon" | "point" | "tailored" | "brim";
 const solidGeometry: Record<Solid, () => BufferGeometry> = {
-  bevel: roundedGeometry,
+  bevel: bevelGeometry,
   box: () => new BoxGeometry(),
   gem: () => new IcosahedronGeometry(.5, 0),
   round: () => new IcosahedronGeometry(.5, 1),
   disc: () => new CylinderGeometry(.5, .5, 1, 12, 1),
   pentagon: () => new CylinderGeometry(.5, .5, 1, 5, 1),
-  cone: foldedCrownGeometry,
+  point: pointGeometry,
   tailored: tailoredGeometry,
   brim: feltBrimGeometry,
 };
@@ -122,7 +122,7 @@ export class AthleteBatch {
       round: new PartInstances(this.root, solidGeometry.round(), projectile, 100),
       disc: new PartInstances(this.root, solidGeometry.disc(), projectile, 180),
       pentagon: new PartInstances(this.root, solidGeometry.pentagon(), projectile, 36),
-      cone: new PartInstances(this.root, solidGeometry.cone(), carved, 32, true),
+      point: new PartInstances(this.root, solidGeometry.point(), carved, SNOWBALL_SEATS * 40, true),
       tailored: new PartInstances(this.root, solidGeometry.tailored(), athleteMaterial(true, true), SNOWBALL_SEATS * 20, true, true),
       brim: new PartInstances(this.root, solidGeometry.brim(), carved, SNOWBALL_SEATS * 2, true),
     };

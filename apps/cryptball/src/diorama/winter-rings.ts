@@ -18,22 +18,30 @@ export function addWinterRings(group: Group) {
     group.add(mesh);
     return mesh;
   }
-  const border = band("ring border", 13, 2, 6, 0xf5faff);
-  const uniform = band("uniform ring", 13, 1, 6, 0xffffff);
+  // Ink the white edges in the same pass as the uniform. RingGeometry
+  // supplies circular UVs before the depth squash, even on the oblique court.
+  const uniform = band("uniform ring", 13, 2, 6, 0xffffff);
+  uniform.material.onBeforeCompile = shader => {
+    shader.vertexShader = "varying float bandRadius;\n" + shader.vertexShader.replace(
+      "#include <uv_vertex>", "#include <uv_vertex>\nbandRadius = length(uv - .5) * 30.;");
+    shader.fragmentShader = "varying float bandRadius;\n" + shader.fragmentShader.replace(
+      "#include <color_fragment>", `#include <color_fragment>
+        float edge = abs(bandRadius - 13.);
+        float aa = .5 * fwidth(bandRadius);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.913, .956, 1.), smoothstep(1. - aa, 1. + aa, edge));`);
+  };
   const immunity = band("immunity ring", 17, 1, 8, 0x26799a);
   uniform.setColorAt(0, color);
   return (frame: CourtFrame) => {
-    border.count = uniform.count = immunity.count = 0;
+    uniform.count = immunity.count = 0;
     for (const actor of frame.actors) {
       if (!actor.groundRing || uniform.count >= SNOWBALL_SEATS) continue;
-      artPoint(actor.x, actor.y, .14, point);
-      border.setMatrixAt(border.count++, matrix.makeTranslation(point));
       uniform.setColorAt(uniform.count, color.setHex(actor.color));
       artPoint(actor.x, actor.y, .19, point);
       uniform.setMatrixAt(uniform.count++, matrix.makeTranslation(point));
       if (actor.groundRing === "immune") immunity.setMatrixAt(immunity.count++, matrix);
     }
-    for (const mesh of [border, uniform, immunity]) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [uniform, immunity]) mesh.instanceMatrix.needsUpdate = true;
     uniform.instanceColor!.needsUpdate = true;
   };
 }

@@ -5,6 +5,7 @@ import { DioramaStage } from "@onepage/game-runtime-three";
 import { isSnowballSport } from "../../sim/sports-spec";
 import type { CreateCourt } from "./types";
 import { createAthletes } from "./athletes";
+import { loadRoster } from "./alpine-roster";
 import type { PoseBounds } from "./pose-bounds";
 import { createWinter } from "./winter";
 import { createArena } from "./arena";
@@ -12,7 +13,9 @@ import { createArena } from "./arena";
 export const createCourt: CreateCourt = async (canvas, sport, signal) => {
   const winter = isSnowballSport(sport);
   // Download first. A cancelled loading screen should never occupy a GL context.
-  const [vista, paint] = await Promise.all([loadVista(winter, signal), loadCourtPaint(sport, signal)]);
+  const [vista, paint, roster] = await Promise.all([
+    loadVista(winter, signal), loadCourtPaint(sport, signal), winter ? loadRoster(signal) : undefined,
+  ]);
   signal?.throwIfAborted();
   const stage = new DioramaStage(canvas, { antialias: true, alpha: false });
   const { scene, renderer } = stage;
@@ -32,7 +35,9 @@ export const createCourt: CreateCourt = async (canvas, sport, signal) => {
     addCourtLights(scene, winter);
     const poses = new Map<string, PoseBounds>();
     const scenery = "snow" in paint ? createWinter(scene, poses, paint) : createArena(scene, sport, paint);
-    const athletes = await createAthletes(scene, signal, winter ? poses : undefined);
+    const athletes = await createAthletes(scene, signal, winter ? poses : undefined, roster);
+    signal?.throwIfAborted();
+    await roster?.upload(renderer, signal);
     signal?.throwIfAborted();
     // Submit all program variants while the surface is still detached.
     // Disposing on cancellation also releases any pending compile checks.

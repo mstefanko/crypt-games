@@ -1,6 +1,6 @@
 import {
   Color, DynamicDrawUsage, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
-  MeshBasicMaterial, Object3D, type Group,
+  MeshBasicMaterial, Object3D, Vector3, type Group,
 } from "three";
 import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
 import type { Player } from "../../sim/contract";
@@ -11,6 +11,8 @@ import type { CourtActor, CourtFrame } from "./types";
 import { winterPoint, WinterMesh, type Point } from "./winter-mesh";
 import { addBootPowder } from "./winter-powder";
 import { windTravel } from "./winter-weather";
+import { courtYaw, usesWinterJog } from "./athlete-motion";
+import { sampleWinterJog, winterJogPhase, WINTER_RIG_SCALE } from "./winter-jog";
 import { winterMaterial } from "./winter-yard";
 
 function instances(mesh: InstancedMesh, count: number) {
@@ -69,14 +71,15 @@ function printGeometry() {
 }
 
 function plant(actor: CourtActor, tick: number, player: Player | undefined, previous?: Step) {
-  const running = actor.clip === "run" || actor.clip === "carry-run";
+  const running = usesWinterJog(actor, player);
   const skid = !!(player?.snowMove === "slide" && player.slideTicks) ||
     actor.clip === "slide-glide" || actor.clip === "slide-release" || actor.clip === "dive-land";
   // Crossing poses can reach zero lift before the far boot has cleared the
   // obstacle. Wait for the actual action to enter recovery.
   const airborne = actor.lift >= soleClearance ||
     !!(player?.slideTicks && (player.traverse || player.snowMove === "jump" || player.snowMove === "hop"));
-  const cycle = running ? Math.floor(actor.phase * 2) : -1;
+  const stride = player ? winterJogPhase(player.distance) : actor.phase;
+  const cycle = running ? Math.floor(stride * 2) : -1;
   const elapsed = tick - (previous?.tick ?? tick);
   const dx = actor.x - (previous?.x ?? actor.x), dy = actor.y - (previous?.y ?? actor.y);
   const distance = Math.hypot(dx, dy);
@@ -85,16 +88,18 @@ function plant(actor: CourtActor, tick: number, player: Player | undefined, prev
   if (!previous || elapsed <= 0 || elapsed > maximumSampleGap || distance > elapsed * 9 || airborne) return { step };
   const landing = previous.airborne;
   if (!landing) {
-    if ((!running && !skid) || distance < .25) return { step };
+    // A slow step can cross the contact boundary in less than a quarter
+    // pixel. Requiring skid travel for a jog would discard that whole print.
+    if ((!running && !skid) || distance === 0 || (skid && distance < .25)) return { step };
     step.traveled = (skid === previous.skid ? previous.traveled : 0) + distance;
     const planted = skid ? !previous.skid || step.traveled >= 5
-      : step.traveled >= 2.1 && (previous.plant !== cycle || step.traveled >= 8);
+      : previous.plant >= 0 && previous.plant !== cycle;
     if (!planted) return { step };
   }
 
   let direction = Math.atan2(dy, dx);
   // For an in-place touchdown, use the facing projected into art space.
-  if (distance < .25) {
+  if (landing && distance < .25) {
     const heading = actor.heading * Math.PI / 128;
     const origin = projectCourt(0, 0, "snowball");
     const facing = projectCourt(Math.cos(heading), Math.sin(heading), "snowball");
@@ -108,6 +113,17 @@ function plant(actor: CourtActor, tick: number, player: Player | undefined, prev
     y: actor.y + Math.cos(direction) * side,
     tick, angle: -Math.atan2(Math.sin(direction) * DEPTH_SCALE, Math.cos(direction)), skid: skid && !landing,
   };
+  if (running && !landing && !skid && player) {
+    // Match the planted boot even when a charging player strafes or backs up.
+    const heading = actor.heading * Math.PI / 128;
+    const yaw = courtYaw(actor, "snowball", Math.cos(heading), Math.sin(heading));
+    const left = new Vector3(), right = new Vector3();
+    const turn = yaw + sampleWinterJog(left, right, actor, "snowball", yaw, stride, player.vx, player.vy, false);
+    const foot = cycle ? right : left;
+    track.x = actor.x + (foot.x * Math.cos(turn) + foot.z * Math.sin(turn)) * WINTER_RIG_SCALE;
+    track.y = actor.y + (foot.z * Math.cos(turn) - foot.x * Math.sin(turn)) * WINTER_RIG_SCALE / DEPTH_SCALE;
+    track.angle = turn - Math.PI / 2;
+  }
   return { step, track, direction, kind: landing ? "landing" : skid ? "skid" : "step" } as const;
 }
 

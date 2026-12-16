@@ -1,11 +1,13 @@
 import type { Observation, CryptballEvent, SportId } from "../contract";
 import type { SnowballSkin } from "../../protocol";
+import type { WinterMotion } from "../animation";
 
 export interface CourtActor {
   id: string;
   x: number; y: number; lift: number; // projected feet in art pixels before viewport
   heading: number; // game heading, 0..255
   clip: string; phase: number;
+  winterMotion?: WinterMotion;
   color: number; skin?: SnowballSkin;
   alpha: number; flash: boolean;
   groundRing?: "normal" | "immune";

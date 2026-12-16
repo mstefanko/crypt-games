@@ -24,12 +24,17 @@ export function addPartCoverage(material: Material) {
 
 export function athleteMaterial(vertexColors: boolean, bent = false) {
   const material = new MeshBasicMaterial({ vertexColors });
+  if (vertexColors) material.defines = { ATHLETE_CONTOUR: 1 };
   material.customProgramCacheKey = () => bent ? "athlete-sweep" : "athlete-sculpt";
   material.onBeforeCompile = shader => {
     // MeshBasic only computes normals when it needs environment mapping or
     // skinning. Request the same instanced inverse scale and view transform.
     shader.vertexShader = `
       attribute float partCourt;
+      #ifdef ATHLETE_CONTOUR
+        attribute float contour;
+        varying float vInk;
+      #endif
       varying float vPartCourt;
       varying vec3 vSculptNormal;
       ${bent ? "attribute vec2 partBend;" : ""}
@@ -45,27 +50,40 @@ export function athleteMaterial(vertexColors: boolean, bent = false) {
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         ${bent ? "transformed.xz += partBend * (1.0 - 4.0 * position.y * position.y);" : ""}
       `);
+    // Extrude in view units, so wide plates and thin trim get the same line
+    // weight. Recess the ink to keep it off the faces of adjoining pieces.
+    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
+      #ifdef ATHLETE_CONTOUR
+        vInk = contour;
+        mvPosition.xyz += contour * (vSculptNormal - vec3(0., 0., 1.35));
+        gl_Position = projectionMatrix * mvPosition;
+      #endif
+    `);
     shader.fragmentShader = `
+      #ifdef ATHLETE_CONTOUR
+        varying float vInk;
+      #endif
       varying float vPartCourt;
       varying vec3 vSculptNormal;
 
       vec3 paintSculpt(vec3 color, vec3 n) {
-        float upper = dot(n, normalize(vec3(-0.48, 0.72, 0.50)));
-        float light = smoothstep(-0.45, 0.28, upper);
-        float gleam = smoothstep(0.46, 0.94, upper);
-        float edge = 1.0 - smoothstep(0.07, 0.38, n.z);
-        float darkHall = step(0.5, vPartCourt) * (1.0 - step(1.5, vPartCourt));
+        float key = dot(n, normalize(vec3(-0.48, 0.72, 0.50)));
+        float hall = step(0.5, vPartCourt) - step(1.5, vPartCourt);
         float ice = step(1.5, vPartCourt);
-        vec3 blue = mix(vec3(0.51, 0.60, 0.82), vec3(0.59, 0.67, 0.94), darkHall);
-        blue = mix(blue, vec3(0.46, 0.63, 0.88), ice);
-        vec3 shade = color * mix(blue, vec3(1.09, 0.98, 0.86), light);
-        shade += gleam * vec3(0.075, 0.044, 0.022);
-        vec3 rim = mix(shade * vec3(0.60, 0.66, 0.80),
-          shade + vec3(0.018, 0.027, 0.047), darkHall);
-        return mix(shade, rim, edge * 0.76);
+        vec3 shadow = mix(vec3(.24, .22, .45), vec3(.24, .34, .58), ice);
+        float light = smoothstep(.02, .15, key);
+        float high = smoothstep(.73, .82, key);
+        vec3 paint = color * mix(shadow, vec3(1.04, .94, .91), light);
+        paint += high * (color * vec3(.38, .26, .16) + vec3(.034, .019, .014));
+        float edge = 1.0 - smoothstep(.06, .29, n.z);
+        vec3 rim = mix(vec3(.009, .006, .024), vec3(.43, .60, .88), hall);
+        return mix(paint, rim, edge * .81);
       }
     ` + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
-      diffuseColor.rgb = paintSculpt(diffuseColor.rgb, normalize(vSculptNormal));`);
+      diffuseColor.rgb = paintSculpt(diffuseColor.rgb, normalize(vSculptNormal));
+      #ifdef ATHLETE_CONTOUR
+        if (vInk > 0.) diffuseColor.rgb = vec3(.009, .006, .023);
+      #endif`);
   };
   addPartCoverage(material);
   return material;

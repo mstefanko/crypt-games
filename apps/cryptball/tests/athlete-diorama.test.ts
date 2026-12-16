@@ -35,6 +35,39 @@ const triangles = (mesh: InstancedMesh) =>
   ((mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position").count) / 3) * mesh.count;
 
 describe("diorama rig and motion atlas", () => {
+  it("gives each skin a different ready pose while keeping the carry and release sockets consistent", () => {
+    const batch = new AthleteBatch();
+    const rig = new AthleteRig(batch);
+    const poses = new Set<string>();
+    const carry = new Vector3(), release = new Vector3();
+    for (const [index, skin] of SNOWBALL_SKINS.entries()) {
+      const motion = createAthleteMotion();
+      sampleAthleteMotion(motion, { ...actor, skin }, "snowball", 0, true, false);
+      expect(motion.leftFoot.z).toBeGreaterThan(motion.rightFoot.z);
+      poses.add([...motion.left.toArray(), ...motion.right.toArray()].join(","));
+
+      batch.reset();
+      rig.draw({ ...actor, skin, clip: "carry" }, "snowball", 0, true, true, false);
+      if (!index) carry.copy(rig.socket);
+      expect(rig.socket, skin).toEqual(carry);
+      batch.reset();
+      rig.draw({ ...actor, skin, clip: "throw-release" }, "snowball", 0, true, false, false);
+      if (!index) release.copy(rig.socket);
+      expect(rig.socket, skin).toEqual(release);
+    }
+    expect(poses.size).toBe(SNOWBALL_SKINS.length);
+    expect(release.distanceTo(carry)).toBeGreaterThan(5);
+  });
+
+  it("swings the opposite arm forward at each footfall", () => {
+    const motion = createAthleteMotion();
+    for (const phase of [0, .5]) {
+      sampleAthleteMotion(motion, { ...actor, clip: "run", phase }, "snowball", 0, false, false);
+      const stride = motion.leftFoot.z - motion.rightFoot.z;
+      expect(stride * (motion.left.z - motion.right.z)).toBeLessThan(0);
+    }
+  });
+
   it("renders a distinct silhouette with a live hand socket for every winter outfit", () => {
     const batch = new AthleteBatch();
     const rig = new AthleteRig(batch);
@@ -162,7 +195,8 @@ describe("diorama rig and motion atlas", () => {
     player.chargeTicks = SNOWBALL_CHARGE_TICKS;
     const movement = createAthleteMotion();
     sampleAthleteMotion(movement, { ...actor, clip: "throw-coil" }, "snowball", 64, true, true, player);
-    expect(Math.abs(movement.stepYaw)).toBeGreaterThan(.9);
+    expect(Math.abs(movement.stepYaw)).toBeGreaterThan(.1);
+    expect(Math.abs(movement.stepYaw)).toBeLessThanOrEqual(.22);
     expect(Math.min(movement.leftFoot.y, movement.rightFoot.y)).toBeCloseTo(2.3);
     expect(movement.right.z).toBeLessThan(0);
     expect(athleteHasFullCharge("snowball", player, SNOWBALL_CHARGE_TICKS)).toBe(true);

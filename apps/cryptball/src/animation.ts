@@ -12,10 +12,27 @@ import { snowballSoleLift } from "../sim/modes/snowball/body-height";
 import {
   SNOW_BODY_RADIUS, SNOW_COVER,
   SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_DIVE_RECOVERY_TICKS,
-  SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_JUMP_HEIGHT, SNOWBALL_RECOVERY_TICKS, SNOWBALL_THROW_TICKS,
+  SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_JUMP_HEIGHT,
+  SNOWBALL_RECOVERY_TICKS, SNOWBALL_THROW_TICKS,
   snowballDodgePhase,
 } from "../sim/modes/snowball/spec";
 const headings = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"];
+
+/** Simulation-timed 3D motion. Classic still samples the clip and phase. */
+export type WinterMotion =
+  | { kind: "gather"; progress: number }
+  | { kind: "charge"; ticks: number }
+  | { kind: "commit"; elapsed: number; charge: number }
+  | { kind: "release"; age: number; duration: number }
+  | { kind: "fake"; age: number };
+
+interface AnimationPose {
+  clip: string;
+  phase: number;
+  instance: string;
+  lift?: number;
+  winterMotion?: WinterMotion;
+}
 /** Source camera directions are selected from screen facing, never raw world axes. */
 export function spriteHeading(heading: number, sport?: SportId): string {
   const a = (heading * Math.PI) / 128,
@@ -62,7 +79,7 @@ export function athleteAnimation(
   s: Observation,
   contact?: CryptballEvent,
   reducedMotion = false,
-): { clip: string; phase: number; instance: string; lift?: number } {
+): AnimationPose {
   switch (s.sportId) {
     case "snowball-teams":
     case "snowball": return snowballAnimation(p, s, contact, reducedMotion);
@@ -272,15 +289,23 @@ function dodgeAnimation(p: Player, s: Observation, contact?: CryptballEvent) {
 }
 
 export const SNOWBALL_RUN_CYCLE_DISTANCE = 256 * 48;
+export const SNOWBALL_COIL_START = 4;
 const SNOWBALL_CHARGED_POSE_TICKS = SNOWBALL_CHARGE_TICKS / 2;
 
-function winterPose(clip: string, phase = 0, start = 0) {
-  return { clip, phase, instance: `snowball:${clip}:${start}` };
+function winterPose(clip: string, phase = 0, start = 0, winterMotion?: WinterMotion): AnimationPose {
+  const pose = { clip, phase, instance: `snowball:${clip}:${start}` };
+  return winterMotion ? { ...pose, winterMotion } : pose;
 }
 
 export function snowballFakePose(age: number, tick: number, reducedMotion: boolean) {
   if (reducedMotion || age < 3) return winterPose("throw-release", 0, tick);
   return age < 6 ? winterPose("throw-windup", 0, tick) : winterPose("carry", 0, tick);
+}
+
+/** Use the admitted cue's visible age, including the first tell of a delayed receipt. */
+export function snowballFakeDioramaPose(age: number, tick: number, reducedMotion: boolean): AnimationPose {
+  const visibleTick = Math.floor(age);
+  return { ...snowballFakePose(visibleTick, tick, reducedMotion), winterMotion: { kind: "fake", age: visibleTick } };
 }
 
 function contactAge(tick: number, contact: CryptballEvent) {
@@ -325,16 +350,24 @@ function snowballReleasePose(contact: CryptballEvent, age: number, teams: boolea
   const charged = charge >= SNOWBALL_CHARGED_POSE_TICKS;
   const releaseTicks = low ? 3 : charged ? 4 : 2;
   const followTicks = low ? 4 : charged ? 8 : 5;
+  const duration = releaseTicks + followTicks;
+  const motion = { kind: "release", age, duration } as const;
   if (age < releaseTicks)
-    return winterPose(low ? "low-release" : charged ? "charged-release" : "throw-release", 0, contact.tick);
-  if (age < releaseTicks + followTicks)
+    return winterPose(low ? "low-release" : charged ? "charged-release" : "throw-release", 0, contact.tick, motion);
+  if (age < duration)
     return winterPose(low ? "low-follow" : charged ? "charged-follow" : "throw-follow",
-      (age - releaseTicks) / followTicks, contact.tick);
+      (age - releaseTicks) / followTicks, contact.tick, motion);
 }
 
 function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | undefined, reducedMotion: boolean) {
   const a = s.snowball?.athletes[p.id];
   const d = s.dodge?.athletes[p.id];
+  const pending = d?.pendingThrow;
+  const actionEnd = pending?.releaseTick ?? (a?.phase === "throw" ? a.actionEnd : undefined);
+  const charge = pending?.charge ?? a?.charge ?? 0;
+  const commitment: WinterMotion | undefined = actionEnd === undefined ? undefined : {
+    kind: "commit", elapsed: Math.max(0, Math.min(SNOWBALL_THROW_TICKS, SNOWBALL_THROW_TICKS - (actionEnd - s.tick))), charge,
+  };
   if (!a && !d) return winterPose("idle");
   const teams = s.sportId === "snowball-teams";
   const ownContact = contact && (!contact.playerId || contact.playerId === p.id) ? contact : undefined;
@@ -353,17 +386,21 @@ function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | 
     return winterPose("hit-recoil", age / SNOWBALL_RECOVERY_TICKS, s.tick - age);
   }
   if (snowballDodgePhase(p)) {
-    return snowballMovePose(p, !!d?.pendingThrow || a?.phase === "throw",
-      movingSnowballRelease(p, s, ownContact));
+    const release = movingSnowballRelease(p, s, ownContact);
+    const pose = snowballMovePose(p, !!commitment, release);
+    const winterMotion = release ? { kind: "release", age: contactAge(s.tick, release), duration: 4 } as const : commitment;
+    return winterMotion ? { ...pose, winterMotion } : pose;
   }
   const packUntil = d?.packUntil ?? 0;
-  if (packUntil > 0) return winterPose("gather", teamPackProgress(packUntil, s.tick), packUntil);
+  if (packUntil > 0) {
+    const progress = teamPackProgress(packUntil, s.tick);
+    return winterPose("gather", progress, packUntil, { kind: "gather", progress });
+  }
   if (a?.phase === "gather") {
-    const progress = (s.tick - a.actionStart) / Math.max(1, a.actionEnd - a.actionStart);
-    return winterPose("gather", Math.min(1, Math.max(0, progress)), a.actionStart);
+    const progress = Math.min(1, Math.max(0, (s.tick - a.actionStart) / Math.max(1, a.actionEnd - a.actionStart)));
+    return winterPose("gather", progress, a.actionStart, { kind: "gather", progress });
   }
 
-  const pending = d?.pendingThrow;
   const held = teams
     ? s.dodge?.balls.some(ball => !ball.retired && ball.mode.holderId === p.id)
     : a?.phase === "ready" || a?.phase === "charge" || a?.phase === "throw";
@@ -376,14 +413,14 @@ function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | 
   }
   if (pending || a?.phase === "throw") {
     const low = (pending?.height ?? a?.releaseHeight) === SNOWBALL_DUCK_HEIGHT;
-    const charge = pending?.charge ?? a?.charge ?? 0;
     const start = pending?.releaseTick ?? a?.actionStart;
     return winterPose(low ? "duck" : charge >= SNOWBALL_CHARGED_POSE_TICKS ? "throw-coil" : "throw-windup",
-      low ? 1 : 0, start);
+      low ? 1 : 0, start, commitment);
   }
   if (a?.ducking || d?.ducking) return winterPose("duck", 1);
   if (p.charging || a?.phase === "charge")
-    return winterPose(p.chargeTicks < 4 ? "carry" : "throw-coil", 0, a?.actionStart ?? s.tick - p.chargeTicks);
+    return winterPose(p.chargeTicks < SNOWBALL_COIL_START ? "carry" : "throw-coil", 0, a?.actionStart ?? s.tick - p.chargeTicks,
+      { kind: "charge", ticks: p.chargeTicks });
   const moving = p.dashTicks || Math.hypot(p.vx, p.vy) > 256;
   return winterPose(moving ? held ? "carry-run" : "run" : held ? "carry" : "idle",
     moving ? (p.distance % SNOWBALL_RUN_CYCLE_DISTANCE) / SNOWBALL_RUN_CYCLE_DISTANCE : 0);

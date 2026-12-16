@@ -1,0 +1,71 @@
+{
+  "generator": "scripts/game-assets/bake-snowball-throw-gather.mjs",
+  "curves": "apps/cryptball/src/diorama/snowball-throw-gather.generated.ts",
+  "transforms": [
+    "Sample local glTF transforms at 30 fps, slerping rotations, then compose up the skeleton hierarchy.",
+    "Discard root travel and finger tracks. Scale by 25 rig units per bind-pose pelvis height.",
+    "Collapse the spine chain into bind-relative chest yaw and roll plus the sagittal lean of the pelvis-to-chest axis.",
+    "Mirror X to map UAL right (-X) to Alpine (+X), preserving +Z forward as verified by the bind-pose toe. Mirror rotations in the same basis.",
+    "Rebase wrists and elbow midpoint offsets into the rest-aligned chest frame. Round to three decimals.",
+    "Runtime retimes the sampled arcs against commit, contact, fake and pack ticks. Hand targets at release and the two-hand pack are authored in the existing rig space."
+  ],
+  "sources": [
+    {
+      "creator": "Quaternius",
+      "pack": "Universal Animation Library 2",
+      "archive": "Universal Animation Library 2[Source].zip",
+      "glb": "Unreal-Godot/UAL2.glb",
+      "sha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+      "licenseFile": "License.txt",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "clip": "OverhandThrow",
+      "sourceFps": 30,
+      "sourceFrames": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ]
+    },
+    {
+      "creator": "Quaternius",
+      "pack": "Universal Animation Library",
+      "archive": "Universal Animation Library[Source].zip",
+      "glb": "Unreal-Godot/UAL1.glb",
+      "sha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+      "licenseFile": "License.txt",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "clip": "PickUp_Kneeling",
+      "sourceFps": 30,
+      "sourceFrames": [
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        23,
+        27,
+        32,
+        38,
+        44,
+        50,
+        54,
+        58
+      ]
+    }
+  ]
+}

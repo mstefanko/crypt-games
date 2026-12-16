@@ -22,7 +22,7 @@ import { snowballHeightAt, teamSnowballFlight, type SnowballFlight } from "../si
 import { snowballPoseId } from "./online/poses";
 import type { ViewportInsets, ViewportPoint, ViewportRect } from "./viewport";
 import { athleteClipId } from "./sport-presentation";
-import { athleteAnimation, athleteHeading, snowballFakePose, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "./animation";
+import { athleteAnimation, athleteHeading, snowballFakeDioramaPose, snowballFakePose, SNOWBALL_RUN_CYCLE_DISTANCE, spriteHeading } from "./animation";
 import { specialPose, renderSpecialEffects } from "./special-presentation";
 import { CryptballEffects } from "./effects";
 import { COURT } from "../sim/spec";
@@ -1122,6 +1122,7 @@ export class CryptballPresenter {
       const visible = this.view.x <= foot.x && foot.x <= this.view.x + this.view.width &&
         this.view.y <= foot.y && foot.y - 40 <= this.view.y + this.view.height;
       const fake = winter ? this.winterFakes.sample(s, p, renderTime, visible) : undefined;
+      const dioramaFake = actors && fake ? snowballFakeDioramaPose(fake.age, fake.tick, reducedMotion) : undefined;
       if (fake) {
         activeFakes.push(p.id);
         ({ clip, phase, instance } = snowballFakePose(fake.age, fake.tick, reducedMotion));
@@ -1243,7 +1244,9 @@ export class CryptballPresenter {
       cp.sprite.alpha = winterAthlete?.health === 0 || s.dodge?.athletes[p.id]?.lives === 0 || s.guardian?.athletes[p.id]?.status !== undefined && s.guardian.athletes[p.id].status !== "active" ? .3 : 1;
       actors?.push({
         id: p.id, ...foot, lift: lift + cheerLift, heading: finalHeading,
-        clip, phase, color: accent, skin, alpha: cp.sprite.alpha, flash: cp.sprite.tint !== 0xffffff,
+        clip: dioramaFake?.clip ?? clip, phase: dioramaFake?.phase ?? phase,
+        winterMotion: dioramaFake?.winterMotion ?? winterPoses[i]?.winterMotion,
+        color: accent, skin, alpha: cp.sprite.alpha, flash: cp.sprite.tint !== 0xffffff,
         groundRing: groundRing && uncoveredFeet[i] ? (p.immunityTicks > 0 ? "immune" : "normal") : undefined,
       });
       if (this.debug && s.sportId === "cryptcheck") {
