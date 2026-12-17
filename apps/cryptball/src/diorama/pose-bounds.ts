@@ -1,15 +1,16 @@
-import { DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { axisDot, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import type { Matrix4, Vector3 } from "three";
 
-// Project each submitted part's unit box to art space. This includes the
-// actual lean and reach of a dive without a vertex walk or GPU readback.
+// Project each submitted part's unit box without a vertex walk or readback.
 export class PoseBounds {
   left = Infinity;
   right = -Infinity;
   top = Infinity;
   bottom = -Infinity;
+  private basis = STANDARD_CAMERA;
 
-  reset() {
+  reset(basis = STANDARD_CAMERA) {
+    this.basis = basis;
     this.left = this.top = Infinity;
     this.right = this.bottom = -Infinity;
     return this;
@@ -17,21 +18,26 @@ export class PoseBounds {
 
   part(matrix: Matrix4) {
     const m = matrix.elements;
-    const rx = (Math.abs(m[0]) + Math.abs(m[4]) + Math.abs(m[8])) * .5;
-    const ry = (Math.abs(m[2] / DEPTH_SCALE - m[1] / LIFT_SCALE) +
-      Math.abs(m[6] / DEPTH_SCALE - m[5] / LIFT_SCALE) +
-      Math.abs(m[10] / DEPTH_SCALE - m[9] / LIFT_SCALE)) * .5;
-    this.expand(m[12], m[14] / DEPTH_SCALE - m[13] / LIFT_SCALE, rx, ry);
+    this.projectBox(m[12], m[13], m[14], extent(this.basis.right, m), extent(this.basis.up, m));
   }
 
   held(center: Vector3, radius: number) {
-    this.expand(center.x, center.z / DEPTH_SCALE - center.y / LIFT_SCALE, radius, radius);
+    this.projectBox(center.x, center.y, center.z, radius, radius);
   }
 
-  private expand(x: number, y: number, rx: number, ry: number) {
+  private projectBox(wx: number, wy: number, wz: number, rx: number, ry: number) {
+    const { right, up, offsetX, offsetY } = this.basis;
+    const x = offsetX + axisDot(right, wx, wy, wz);
+    const y = offsetY - axisDot(up, wx, wy, wz);
     this.left = Math.min(this.left, x - rx);
     this.right = Math.max(this.right, x + rx);
     this.top = Math.min(this.top, y - ry);
     this.bottom = Math.max(this.bottom, y + ry);
   }
+}
+
+function extent(axis: CameraBasis["right"], m: Matrix4["elements"]) {
+  return (Math.abs(axisDot(axis, m[0], m[1], m[2])) +
+    Math.abs(axisDot(axis, m[4], m[5], m[6])) +
+    Math.abs(axisDot(axis, m[8], m[9], m[10]))) * .5;
 }

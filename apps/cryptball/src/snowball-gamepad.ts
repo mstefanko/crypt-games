@@ -5,6 +5,7 @@ import {
 } from "@onepage/game-runtime/input/gamepad";
 
 const PRIMARY = 0;
+const START = 9;
 const LEFT_TRIGGER = 6;
 const RIGHT_TRIGGER = 7;
 
@@ -31,12 +32,28 @@ export class SnowballGamepad {
     this.reader.suspend();
   }
 
+  private poll() {
+    const result = this.reader.poll();
+    if (result.failure) this.failures++;
+    return result;
+  }
+
+  sampleMenu() {
+    const { frames: [frame] } = this.poll();
+    if (!frame) return;
+    return {
+      back: gamepadButtonAction(frame, 1, START).pressed,
+      select: gamepadButtonAction(frame, PRIMARY).pressed,
+      previous: gamepadButtonAction(frame, 12, 14).pressed,
+      next: gamepadButtonAction(frame, 13, 15).pressed,
+    };
+  }
+
   sample() {
-    const { frames: [frame], lost: [loss], failure } = this.reader.poll();
-    if (failure) this.failures++;
+    const { frames: [frame], lost: [loss] } = this.poll();
     if (loss) return {
       move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, lost: true,
-      cancel: loss.held.has(PRIMARY) || loss.held.has(RIGHT_TRIGGER),
+      cancel: loss.held.has(PRIMARY) || loss.held.has(RIGHT_TRIGGER), pause: false,
       strikeHeld: false, strikePressed: false, strikeReleased: false,
       pack: false, duckHeld: false, slide: false, skid: false, jump: false, fake: false,
     };
@@ -44,7 +61,7 @@ export class SnowballGamepad {
     const strike = gamepadButtonAction(frame, PRIMARY, RIGHT_TRIGGER);
     const [moveX = 0, moveY = 0, aimX = 0, aimY = 0] = frame.axes;
     return {
-      lost: false, cancel: false,
+      lost: false, cancel: false, pause: gamepadButtonAction(frame, START).pressed,
       move: { x: moveX, y: moveY }, aim: { x: aimX, y: aimY },
       strikeHeld: strike.held, strikePressed: strike.pressed, strikeReleased: strike.released,
       pack: gamepadButtonAction(frame, 2).pressed,

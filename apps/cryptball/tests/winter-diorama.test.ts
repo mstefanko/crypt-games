@@ -7,6 +7,7 @@ import { createCryptballSession } from "../sim/session";
 import type { CourtActor, CourtBall, CourtFrame } from "../src/diorama/types";
 import { PoseBounds } from "../src/diorama/pose-bounds";
 import { createWinter } from "../src/diorama/winter";
+import { snowballBases } from "../src/snowball-camera";
 import { projectCourt } from "../src/projection";
 
 function yard(sportId: "snowball" | "snowball-teams" = "snowball", painted = false) {
@@ -83,6 +84,20 @@ describe("alpine diorama", () => {
     expect(shader.uniforms.masks!.value[0].z).toBeCloseTo(24);
     expect(shader.uniforms.masks!.value[1].y).toBeCloseTo(behind.y - 41);
     expect(shader.uniforms.maskDepth!.value[0]).toBeCloseTo((behind.y + .35) * DEPTH_SCALE);
+
+    // A tall roof must not reveal a player or ball already in front of it.
+    for (const basis of [snowballBases.Tactical, snowballBases.Cinematic, snowballBases.Isometric]) {
+      const view = { x: 0, y: 0, width: 640, height: 400, basis };
+      front.reset(basis).held(artPoint(ahead.x, ahead.y, 40), 12);
+      draw(frame(100, [actor(ahead.x, ahead.y, { id: "front" })], [aheadBall]), view);
+      expect(shader.uniforms.maskAxis!.value.y).toBe(0);
+      if (!basis.turn) expect(shader.uniforms.maskCount!.value).toBe(0);
+      pose.reset(basis).held(artPoint(behind.x, behind.y, 16), 14);
+      draw(frame(100, [actor(behind.x, behind.y, { lift: 6 })], [liveBall]), view);
+      expect(shader.uniforms.maskCount!.value).toBeGreaterThan(0);
+      expect(shader.uniforms.maskDepth!.value[0]).toBeCloseTo(
+        -basis.right[2] * behind.x + basis.right[0] * behind.y * DEPTH_SCALE + .35 * DEPTH_SCALE);
+    }
 
     draw(frame(101, [actor(behind.x, behind.y, { alpha: 0 })], [heldBall]));
     expect(shader.uniforms.maskCount!.value).toBe(0);

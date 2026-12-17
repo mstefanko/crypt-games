@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { build } from "esbuild";
 import { sportPlayerCount } from "../sim/sports-spec";
-import { aimHeading, projectCourt } from "../src/projection";
+import { aimHeading } from "../src/projection";
+import { projectSnowballCourt, SNOWBALL_CAMERAS, snowballBases, type SnowballCamera } from "../src/snowball-camera";
 
 const hud = "canvas:not([data-diorama])";
 const world = "canvas[data-diorama]";
@@ -80,14 +81,14 @@ async function clearComposite(page: Page) {
   }
 }
 
-async function aimAcrossCourt(page: Page) {
+async function aimAcrossCourt(page: Page, preset: SnowballCamera = "Standard", teams = false) {
   const game = page.locator("#game");
   const player = await game.evaluate(el => ({
     x: Number(el.dataset.playerX) / 256,
     y: Number(el.dataset.playerY) / 256,
   }));
   const dx = player.x < 0 ? 64 : -64;
-  const point = projectCourt(player.x + dx, player.y, "snowball");
+  const point = projectSnowballCourt(snowballBases[preset], player.x + dx, player.y, teams ? "snowball-teams" : "snowball");
   const target = await page.locator(hud).evaluate((canvas, point) => {
     const rect = canvas.getBoundingClientRect();
     const scale = Number(canvas.dataset.cameraScale);
@@ -108,6 +109,7 @@ test("Classic skips 3D downloads and keeps Snowball playable", async ({ page }) 
   page.on("request", req => {
     if (/\/(?:court-[^/]+\.js|diorama\/(?!portraits\.webp)[^/]+)/.test(req.url())) requests.push(req.url());
   });
+  await page.addInitScript(() => localStorage.setItem("cryptball-preferences", JSON.stringify({ snowballCamera: "Isometric" })));
   await page.goto("/games/cryptball/?sport=snowball&renderer=classic");
   await begin(page);
   await expect(page.locator(hud)).toHaveAttribute("data-court-renderer", "classic");
@@ -116,6 +118,10 @@ test("Classic skips 3D downloads and keeps Snowball playable", async ({ page }) 
   await page.keyboard.down("c");
   await expect(page.locator("#game")).toHaveAttribute("data-controlled-action", "duck");
   await page.keyboard.up("c");
+  await page.keyboard.press("v");
+  await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Standard");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#snowball-camera")).toBeHidden();
   expect(requests).toEqual([]);
 });
 
@@ -160,6 +166,142 @@ for (const teams of [false, true]) {
     await expect(page.locator(world)).toHaveCount(1);
     expect(errors).toEqual([]);
   });
+}
+
+for (const teams of [false, true]) {
+  test(`Snowball camera presets cut, aim and recover in ${teams ? "Teams" : "Royale"}`, async ({ page }, info) => {
+    test.setTimeout(90_000);
+    await page.clock.setFixedTime(new Date("2026-12-10T15:00:00Z"));
+    await page.addInitScript(follow => {
+      if (!localStorage.getItem("cryptball-preferences"))
+        localStorage.setItem("cryptball-preferences", JSON.stringify({ snowballTeamFollow: follow }));
+    }, teams);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto("/games/cryptball/?sport=snowball&renderer=three");
+    await begin(page, teams);
+    const canvas = page.locator(hud);
+    const game = page.locator("#game");
+    const worldHandle = await page.locator(world).elementHandle();
+    await expect(canvas).toHaveAttribute("data-camera-mode", "overview");
+    await canvas.dispatchEvent("keydown", { code: "KeyV", shiftKey: true, bubbles: true });
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Standard");
+    for (const [i, preset] of SNOWBALL_CAMERAS.entries()) {
+      if (i === 1) {
+        await page.keyboard.press("Escape");
+        const camera = button(page, "Camera: Standard");
+        await camera.focus();
+        await page.keyboard.press("Enter");
+        await expect(button(page, "Camera: Tactical")).toBeFocused();
+        await expect(canvas).toHaveAttribute("data-camera-preset", "Tactical");
+        await button(page, "Resume").click();
+      } else if (i) await page.keyboard.press("v");
+      await expect(canvas).toHaveAttribute("data-camera-preset", preset);
+      await aimAcrossCourt(page, preset, teams);
+      expect(await page.locator(world).evaluate((el, first) => el === first, worldHandle)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`${preset}-overview.png`) });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(canvas).toHaveAttribute("data-camera-mode", "follow");
+      await aimAcrossCourt(page, preset, teams);
+      await page.screenshot({ path: info.outputPath(`${preset}-follow.png`) });
+      if (preset !== "Isometric") {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await expect(canvas).toHaveAttribute("data-camera-mode", "overview");
+      }
+    }
+    await registered(page);
+    const release = await game.evaluate(el => ({
+      id: el.dataset.controlledId,
+      x: Number(el.dataset.playerX),
+      y: Number(el.dataset.playerY),
+    }));
+    const held = await canvas.evaluate((el, id) => JSON.parse(el.dataset.ballPositions ?? "[]")
+      .find((ball: { holder: string | null }) => ball.holder === id)?.id, release.id);
+    expect(held).toBeDefined();
+    await page.keyboard.down("j");
+    await expect(game).toHaveAttribute("data-charging", "true");
+    await page.keyboard.press("v");
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Isometric");
+    await page.keyboard.up("j");
+    const flight = await page.waitForFunction(({ hud, teams, held, release }) => {
+      const canvas = document.querySelector<HTMLCanvasElement>(hud)!;
+      const balls: { id: string; holder: string | null; x: number; y: number }[] =
+        JSON.parse(canvas.dataset.ballPositions ?? "[]");
+      return balls.find(ball => !ball.holder && (teams ? ball.id === held : ball.id.startsWith(release.id + ":")) &&
+        Math.abs(ball.x - release.x) > 9 * 256);
+    }, { hud, teams, held, release });
+    const shot = await flight.jsonValue();
+    if (!shot) throw new Error("The released snowball was never visible");
+    expect(Math.sign(shot.x - release.x)).toBe(release.x < 0 ? 1 : -1);
+    expect(Math.abs(shot.y - release.y)).toBeLessThan(3 * 256);
+    await expect(game).toHaveAttribute("data-charging", "false");
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Standard");
+    await page.keyboard.down("ArrowDown");
+    await page.keyboard.press("v");
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Tactical");
+    await page.keyboard.press("Space");
+    await page.keyboard.up("ArrowDown");
+    await expect(game).toHaveAttribute("data-controlled-action", /^(?:dodge|vault|climb)/);
+
+    await page.locator(world).evaluate((el: HTMLCanvasElement) =>
+      el.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Standard");
+    await expect(page.locator(world)).toHaveCount(0);
+    await page.keyboard.press("v");
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Standard");
+    await button(page, "Retry 3D").click();
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Tactical");
+    await registered(page);
+
+    await page.reload();
+    await begin(page, teams);
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Tactical");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("v");
+    await expect(button(page, "Camera: Cinematic")).toBeVisible();
+    await expect(canvas).toHaveAttribute("data-camera-preset", "Cinematic");
+    expect(errors).toEqual([]);
+  });
+}
+
+test("Snowball gamepad navigates the pause camera control without throwing on resume", async ({ page }) => {
+  await page.addInitScript(() => {
+    const pad = {
+      id: "Camera test controller", connected: true, mapping: "standard", index: 0,
+      axes: [0, 0, 0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
+    };
+    Object.defineProperty(navigator, "getGamepads", { value: () => [pad] });
+  });
+  const setButton = (index: number, pressed: boolean) => page.evaluate(([index, pressed]) => {
+    const button = navigator.getGamepads()[0]!.buttons[index] as { pressed: boolean; value: number };
+    button.pressed = pressed;
+    button.value = Number(pressed);
+  }, [index, pressed] as const);
+  await page.goto("/games/cryptball/?sport=snowball&renderer=three");
+  await button(page, "Practice").click();
+  await button(page, "Begin").click();
+  await playing(page);
+  await setButton(9, true);
+  await expect(button(page, "Resume")).toBeFocused();
+  await setButton(9, false);
+  await playingNeutralFrame(page);
+  await setButton(12, true);
+  await expect(button(page, "Camera: Standard")).toBeFocused();
+  await setButton(12, false);
+  await setButton(0, true);
+  await expect(button(page, "Camera: Tactical")).toBeFocused();
+  await setButton(0, false);
+  await setButton(1, true);
+  await expect(button(page, "Resume")).toBeHidden();
+  await setButton(1, false);
+  await playing(page);
+  await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Tactical");
+  await expect(page.locator("#game")).toHaveAttribute("data-controlled-action", "ready");
+});
+
+function playingNeutralFrame(page: Page) {
+  return page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
 test("Snowball reaches the new foreground route and slides along the bank in overview", async ({ page }, info) => {
@@ -237,6 +379,7 @@ test.describe("Retina 3D court", () => {
 
   test("lowers the world backing before warmup falls back to Classic", async ({ page }) => {
     await page.addInitScript(([hud, world]) => {
+      localStorage.setItem("cryptball-preferences", JSON.stringify({ snowballCamera: "Isometric" }));
       const backings: string[] = [];
       Object.defineProperty(window, "courtBackings", { value: backings });
       const request = window.requestAnimationFrame.bind(window);
@@ -262,8 +405,14 @@ test.describe("Retina 3D court", () => {
     await expect(page.locator("#court-renderer-notice")).toContainText("3D was running slowly", { timeout: 25000 });
     await expect(page.locator(world)).toHaveCount(0);
     await clearColor(page, [20, 37, 45, 255]);
-    expect(await page.evaluate(() => Reflect.get(window, "courtBackings")))
-      .toEqual(["640×400/1280×800", "640×400/640×400"]);
+    const backings: string[] = await page.evaluate(() => Reflect.get(window, "courtBackings"));
+    expect(backings).toHaveLength(2);
+    const [hudSize, boostedSize] = backings[0].split("/");
+    expect(boostedSize).not.toBe(hudSize);
+    expect(backings[1]).toBe(`${hudSize}/${hudSize}`);
+    await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Standard");
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cryptball-preferences")!).snowballCamera))
+      .toBe("Isometric");
     await playing(page);
   });
 
@@ -301,6 +450,8 @@ test.describe("Retina 3D court", () => {
 for (const sport of ["cryptball", "cryptkick", "rift-volley", "cryptcheck", "crypt-dodge", "crypt-guardian"] as const) {
   test(`3D ${sport} plays in the crypt`, async ({ page }, info) => {
     const errors: string[] = [];
+    if (sport === "cryptball") await page.addInitScript(() =>
+      localStorage.setItem("cryptball-preferences", JSON.stringify({ snowballCamera: "Cinematic" })));
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", entry => { if (entry.type() === "error") errors.push(entry.text()); });
     await page.goto(`/games/cryptball/?sport=${sport}&renderer=three`);
@@ -308,6 +459,9 @@ for (const sport of ["cryptball", "cryptkick", "rift-volley", "cryptcheck", "cry
     await playing(page);
     await registered(page);
     await expect(page.locator(hud)).toHaveAttribute("data-sport-id", sport);
+    await page.keyboard.press("v");
+    await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Standard");
+    await expect(page.locator("#snowball-camera")).toHaveCount(0);
     await page.keyboard.down("d");
     await playing(page, await ticks(page) + 12);
     await page.keyboard.up("d");

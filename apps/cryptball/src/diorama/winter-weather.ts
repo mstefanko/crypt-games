@@ -1,8 +1,9 @@
+import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import {
   Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, MeshBasicMaterial, Object3D,
   PlaneGeometry, type Group,
 } from "three";
-import { artPoint, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { artPoint } from "@onepage/game-runtime-three";
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
 import { projectCourt, VIEW } from "../projection";
 import { TRAIL_LAMPS, trailBulb } from "../winter-clearing";
@@ -10,7 +11,6 @@ import type { CourtFrame, CourtView } from "./types";
 import { randomSequence } from "./winter-mesh";
 
 const fullCourt: CourtView = { x: 0, y: 0, width: VIEW.width, height: VIEW.height };
-const tilt = Math.acos(1 / LIFT_SCALE);
 export const moteProfile = { flake: 0, glint: 1, drift: 2, scuff: 3, chip: 4, spray: 5 } as const;
 type MoteProfile = (typeof moteProfile)[keyof typeof moteProfile];
 
@@ -74,11 +74,13 @@ export function addSnowMotes(group: Group, name: string, limit: number) {
   group.add(mesh);
 
   const pose = new Object3D();
+  let basis = STANDARD_CAMERA;
   return {
+    setBasis(next: CameraBasis) { basis = next; },
     set(index: number, x: number, ground: number, lift: number, width: number, height: number,
         angle: number, opacity: number, color: Color, profile: MoteProfile) {
       artPoint(x, ground, lift, pose.position);
-      pose.rotation.set(-tilt, 0, angle);
+      pose.rotation.set(-basis.pitch, basis.turn, angle, basis.standard ? "XYZ" : "YXZ");
       pose.scale.set(width, height, 1);
       pose.updateMatrix();
       mesh.setMatrixAt(index, pose.matrix);
@@ -122,7 +124,9 @@ export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) =
   const motes = addSnowMotes(yard, "alpine snowfall and drifting powder", flakes.length + powder.length);
   const cold = new Color(0xb8d7ff), warm = new Color(0xffdbad), ground = new Color(0xe2ebff);
   const color = new Color();
+  let left = 0, top = 0, width = 0, height = 0;
   let lastTime = NaN;
+  let lastBasis = STANDARD_CAMERA;
   let lastX: number, lastY: number, lastWidth: number, lastHeight: number;
 
   return (frame, view = fullCourt) => {
@@ -132,16 +136,31 @@ export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) =
       return;
     }
     const time = frame.weatherSeconds ?? 0;
-    if (time === lastTime && view.x === lastX && view.y === lastY && view.width === lastWidth && view.height === lastHeight) return;
+    const basis = view.basis ?? STANDARD_CAMERA;
+    const moved = basis !== lastBasis || view.x !== lastX || view.y !== lastY ||
+      view.width !== lastWidth || view.height !== lastHeight;
+    if (!moved && time === lastTime) return;
     lastTime = time;
-    ({ x: lastX, y: lastY, width: lastWidth, height: lastHeight } = view);
-
-    // Snap the repeating field's span to broad bands so camera pans keep the
-    // flakes in world space. The extra border keeps wraps beyond the crop.
-    const margin = 12;
-    const left = view.x - margin, top = view.y - margin;
-    const width = Math.ceil((Math.max(VIEW.width, view.width) + 2 * margin) / 80) * 80;
-    const height = Math.ceil((Math.max(VIEW.height, view.height) + 2 * margin) / 80) * 80;
+    if (moved) {
+      lastBasis = basis;
+      motes.setBasis(basis);
+      ({ x: lastX, y: lastY, width: lastWidth, height: lastHeight } = view);
+      // Snap the repeating field's span to broad bands so camera pans keep the
+      // flakes in world space. The extra border keeps wraps beyond the crop.
+      const margin = 12;
+      const corners = basis.standard ? undefined : [
+        basis.ground(view.x, view.y), basis.ground(view.x + view.width, view.y),
+        basis.ground(view.x, view.y + view.height + 100), basis.ground(view.x + view.width, view.y + view.height + 100),
+      ];
+      const xmin = corners ? Math.min(...corners.map(p => p.x)) : view.x;
+      const ymin = corners ? Math.min(...corners.map(p => p.y)) : view.y;
+      const spanX = corners ? Math.max(...corners.map(p => p.x)) - xmin : view.width;
+      const spanY = corners ? Math.max(...corners.map(p => p.y)) - ymin : view.height;
+      left = xmin - margin;
+      top = ymin - margin;
+      width = Math.ceil((Math.max(VIEW.width, spanX) + 2 * margin) / 80) * 80;
+      height = Math.ceil((Math.max(VIEW.height, spanY) + 2 * margin) / 80) * 80;
+    }
     const drift = windTravel(time);
     const gust = (drift - windTravel(time - .2)) / .2;
 

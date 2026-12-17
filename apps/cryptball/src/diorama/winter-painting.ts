@@ -1,3 +1,5 @@
+import { Vector3 } from "three";
+import { LIFT_SCALE, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { projectCourt, unprojectCourt } from "../projection";
 import type { SNOW_COVER } from "../../sim/modes/snowball/spec";
 import type { Point, UV, WinterMesh } from "./winter-mesh";
@@ -35,7 +37,7 @@ export function paintedFir(mesh: WinterMesh, x: number, y: number, width: number
     for (let row = 1; row < rows.length; row++) {
       const low = rows[row - 1], high = rows[row];
       mesh.paintedQuad(point(a, low), point(b, low), point(b, high), point(a, high),
-        [atlasUV(a, low), atlasUV(b, low), atlasUV(b, high), atlasUV(a, high)], color);
+        [atlasUV(a, low), atlasUV(b, low), atlasUV(b, high), atlasUV(a, high)], color, [x, y, 0]);
     }
   }
 }
@@ -68,7 +70,37 @@ export function paintedLodge(mesh: WinterMesh, p: Cabin) {
     for (const [a, b] of [[lodge.left - 4, lodge.chimney], [lodge.chimney, lodge.right + 4]]) {
       mesh.paintedQuad(lodgePoint(p, a, lower), lodgePoint(p, b, lower),
         lodgePoint(p, b, upper), lodgePoint(p, a, upper),
-        [atlasUV(a, lower), atlasUV(b, lower), atlasUV(b, upper), atlasUV(a, upper)], 0xf4edfa);
+        [atlasUV(a, lower), atlasUV(b, lower), atlasUV(b, upper), atlasUV(a, upper)],
+        0xf4edfa, [p.x, p.y + p.depth / 2, 0]);
     }
   }
+}
+
+/** Let the upper card turn partway with the camera while its snow line stays fixed. */
+export function paintingAdjustment(basis: CameraBasis, out: Vector3) {
+  const turn = basis.turn * .58;
+  return out.set(Math.cos(turn), Math.sin(turn), .55 * (1 / basis.liftScale - 1));
+}
+
+export const paintingVertex = `
+  attribute vec2 paintAnchor;
+  uniform vec3 paintAdjustment;
+  vec3 adjustedPainting(vec3 vertex) {
+    float weight = clamp(vertex.y / ${16 * LIFT_SCALE}, 0., 1.);
+    vec2 q = vertex.xz - paintAnchor;
+    vec2 turned = vec2(paintAdjustment.x * q.x + paintAdjustment.y * q.y,
+      -paintAdjustment.y * q.x + paintAdjustment.x * q.y);
+    vertex.xz += (turned - q) * weight;
+    vertex.y *= 1. + paintAdjustment.z * weight;
+    return vertex;
+  }
+`;
+
+export function adjustPainting(point: Vector3, x: number, z: number, adjustment: Vector3) {
+  const weight = Math.min(1, Math.max(0, point.y / (16 * LIFT_SCALE)));
+  const dx = point.x - x, dz = point.z - z;
+  point.x += ((adjustment.x - 1) * dx + adjustment.y * dz) * weight;
+  point.z += (-adjustment.y * dx + (adjustment.x - 1) * dz) * weight;
+  point.y *= 1 + adjustment.z * weight;
+  return point;
 }

@@ -1,3 +1,4 @@
+import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
 import { Color, type Group } from "three";
 import { addSnowMotes, moteProfile } from "./winter-weather";
 
@@ -28,7 +29,8 @@ export function addBootPowder(group: Group) {
       if (queue.length === styles[kind].limit) queue.shift();
       queue.push(burst);
     },
-    draw(tick: number) {
+    draw(tick: number, basis = STANDARD_CAMERA) {
+      powder.setBasis(basis);
       let index = 0;
       for (const kind of contacts) {
         const { life, grains, tail, spread, rise, wake } = styles[kind];

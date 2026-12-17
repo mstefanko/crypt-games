@@ -1,3 +1,4 @@
+import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { Matrix4, Vector3, type Scene } from "three";
 import { isSnowballSport } from "../../sim/sports-spec";
 import { DODGE } from "../../sim/modes/crypt-dodge/spec";
@@ -16,7 +17,7 @@ const identity = new Matrix4();
 
 export async function createAthletes(
   scene: Scene, signal?: AbortSignal, poses?: Map<string, PoseBounds>, roster?: AlpineRoster,
-): Promise<(frame: CourtFrame) => number> {
+): Promise<(frame: CourtFrame, basis?: CameraBasis) => number> {
   const { atlas, texture } = await loadAthleteAtlas(signal);
   const batch = new AthleteBatch();
   const effects = new AthleteEffects(batch.root, atlas, texture);
@@ -32,7 +33,7 @@ export async function createAthletes(
   let generation = "";
   scene.add(batch.root);
 
-  return frame => {
+  return (frame, basis = STANDARD_CAMERA) => {
     const { state: s, reduced, tick } = frame;
     const { sportId } = s;
     const winter = isSnowballSport(sportId);
@@ -49,7 +50,7 @@ export async function createAthletes(
     flights.clear();
     batch.reset();
     roster?.reset();
-    effects.begin();
+    effects.begin(basis);
     for (const ball of frame.balls) {
       if (ball.alpha <= 0) continue;
       if (ball.holderId) {
@@ -79,7 +80,7 @@ export async function createAthletes(
       if (poses) {
         let bounds = poses.get(actor.id);
         if (!bounds) poses.set(actor.id, bounds = new PoseBounds());
-        batch.bounds = bounds.reset();
+        batch.bounds = bounds.reset(basis);
       }
       rig.draw(result?.actor ?? actor, sportId, tick, reduced, holding, won, player, ball && winter ? ball.radius * HELD_SNOWBALL_SCALE : 0);
       if (ball) batch.bounds?.held(rig.socket, ball.radius);
@@ -123,7 +124,7 @@ export async function createAthletes(
       }
     }
     for (const id of sockets.keys()) if (!renderedHolders.has(id)) sockets.delete(id);
-    projectiles.draw(frame, sockets, flights);
+    projectiles.draw(frame, sockets, flights, basis);
     return effects.finish() + batch.finish();
   };
 }

@@ -55,7 +55,7 @@ export const createCourt: CreateCourt = async (canvas, sport, signal) => {
           throw Error("Court surface is no longer available");
         }
         placeVista(view);
-        const dropped = athletes(frame);
+        const dropped = athletes(frame, view.basis);
         scenery(frame, view);
         stage.render(view, width, height);
         const { calls, triangles } = renderer.info.render;

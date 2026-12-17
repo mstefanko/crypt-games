@@ -115,6 +115,8 @@ export class SnowballInput {
     this.clearPack();
   }
 
+  get primaryInProgress() { return this.held.size > 0 || this.pressed || this.released; }
+
   clearPack() { this.pendingPack = undefined; }
 
   pointer(point: Point) {
@@ -126,13 +128,14 @@ export class SnowballInput {
     if (this.aimSource !== "pointer") this.aimSource = "key";
   }
 
-  updatePadAim(point: Point, sport: Observation["sportId"]) {
+  updatePadAim(point: Point, sport: Observation["sportId"],
+    worldDirection = (x: number, y: number) => screenVectorToWorld(x, y, sport)) {
     this.previousPadAim = point;
     if (!point.x && !point.y) {
       this.intentionalPadAim = undefined;
       return false;
     }
-    const direction = screenVectorToWorld(point.x, point.y, sport);
+    const direction = worldDirection(point.x, point.y);
     this.padHeading = aimHeading(direction.x, direction.y);
     const previous = this.intentionalPadAim;
     const intentional = !previous || Math.hypot(point.x - previous.x, point.y - previous.y) >= .08;

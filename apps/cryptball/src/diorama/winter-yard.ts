@@ -1,9 +1,13 @@
+import { snowballVistaRear } from "../snowball-camera";
+import { Vector3 } from "three";
+import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
+import { paintingAdjustment, paintingVertex } from "./winter-painting";
 import { DEPTH_SCALE } from "@onepage/game-runtime-three";
 import {
   DoubleSide, Float32BufferAttribute, MeshBasicMaterial, type Group, type Texture,
 } from "three";
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
-import { projectCourt, unprojectCourt } from "../projection";
+import { projectCourt } from "../projection";
 import { clearingBanks, TRAIL_LAMPS, trailBulb } from "../winter-clearing";
 import { addWinterLanterns } from "./winter-lanterns";
 import type { WinterPaint } from "./court-paint";
@@ -49,16 +53,18 @@ function snowAt(x: number, y: number) {
 
 function surface(paint?: Texture) {
   const terrain = new WinterMesh();
-  const groundPoint = (x: number, y: number): Point => {
-    const point = unprojectCourt(x, y, "snowball");
-    return [point.x, point.y, 0];
-  };
-  for (let row = 1; row < bands.length; row++) {
-    const a = bands[row - 1]!, b = bands[row]!;
+  // Snow bands are already in art space. Bypass the tapered court mapping,
+  // whose inverse becomes singular far beyond the playable rear edge.
+  const snowPlane = ([x, y]: Point): Point => [x, 0, y * DEPTH_SCALE];
+  // Fill beyond the original rear edge when the view turns across the yard.
+  // The extra bands use the same plane, snow tint and texture as the clearing.
+  const fieldBands = [-300, -155, -30, 60, 95, ...bands];
+  for (let row = 1; row < fieldBands.length; row++) {
+    const a = fieldBands[row - 1]!, b = fieldBands[row]!;
     for (let i = 1; i < columns.length; i++) {
       const left = columns[i - 1]!, right = columns[i]!;
-      terrain.shadedQuad(groundPoint(left, a), groundPoint(right, a), groundPoint(right, b), groundPoint(left, b),
-        [snowColor(left, a), snowColor(right, a), snowColor(right, b), snowColor(left, b)]);
+      terrain.shadedQuad([left, a, 0], [right, a, 0], [right, b, 0], [left, b, 0],
+        [snowColor(left, a), snowColor(right, a), snowColor(right, b), snowColor(left, b)], snowPlane);
     }
   }
   sculptBanks(terrain);
@@ -67,12 +73,23 @@ function surface(paint?: Texture) {
   material.map = paint ?? null;
   // The first seven art units of snow overlap the distant treeline in haze.
   material.transparent = material.forceSinglePass = true;
+  const standardSnow = { value: true };
+  const screenUp = { value: new Vector3() };
+  const snowSeam = { value: 0 };
   material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { standardSnow, screenUp, snowSeam });
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying float snowDepth;")
-      .replace("#include <begin_vertex>", `#include <begin_vertex>\nsnowDepth = position.z / ${DEPTH_SCALE};`);
+      .replace("#include <common>", `#include <common>
+        uniform bool standardSnow;
+        uniform vec3 screenUp;
+        uniform float snowSeam;
+        varying float snowDepth;
+        varying vec2 snowPoint;`)
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        snowPoint = vec2(position.x, position.z / ${DEPTH_SCALE});
+        snowDepth = standardSnow ? snowPoint.y - 119. : snowSeam - dot(screenUp, position);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float snowDepth;")
+      .replace("#include <common>", "#include <common>\nuniform bool standardSnow;\nvarying float snowDepth;\nvarying vec2 snowPoint;")
       .replace("#include <map_fragment>", `
         #ifdef USE_MAP
           vec3 snow = texture2D(map, vMapUv).rgb;
@@ -80,7 +97,14 @@ function surface(paint?: Texture) {
           float blend = smoothstep(-0.06, 0.055, min(edge.x, edge.y));
           diffuseColor.rgb *= mix(vec3(1.0), 0.35 + snow * vec3(1.16, 1.17, 0.85), blend);
         #endif`)
-      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= smoothstep(119., 129., snowDepth);");
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        if (snowDepth <= 0.) discard;
+        diffuseColor.a *= smoothstep(0., 10., snowDepth);
+        if (!standardSnow) {
+          float apron = 1. - smoothstep(25., 119., snowPoint.y);
+          float wind = sin(snowPoint.x * .023 + snowPoint.y * .038) * cos(snowPoint.y * .066 - snowPoint.x * .012);
+          diffuseColor.rgb *= 1. + apron * wind * .1;
+        }`);
   };
   const field = terrain.mesh(material, "alpine snowfield");
   const positions = field.geometry.getAttribute("position");
@@ -90,7 +114,14 @@ function surface(paint?: Texture) {
   }
   field.geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2));
   field.renderOrder = -3;
-  return field;
+  return {
+    field,
+    align(basis: CameraBasis) {
+      standardSnow.value = basis.standard;
+      screenUp.value.fromArray(basis.up);
+      snowSeam.value = basis.offsetY - snowballVistaRear(basis) + 1;
+    },
+  };
 }
 
 function sculptBanks(mesh: WinterMesh) {
@@ -327,9 +358,24 @@ export function buildWinterYard(group: Group, paint?: WinterPaint) {
   firMaterial.map = paint?.grove ?? null;
   firMaterial.alphaTest = .38;
   firMaterial.alphaToCoverage = true;
+  const adjustment = { value: paintingAdjustment(STANDARD_CAMERA, new Vector3()) };
+  firMaterial.onBeforeCompile = shader => {
+    shader.uniforms.paintAdjustment = adjustment;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\n" + paintingVertex)
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed = adjustedPainting(transformed);");
+  };
   const treesBatch = grove.mesh(firMaterial, "alpine painted grove");
   treesBatch.visible = Boolean(paint);
-  group.add(surface(paint?.snow), mesh.mesh(winterMaterial(), "alpine trails and sideline woods"), treesBatch,
+  const { field, align } = surface(paint?.snow);
+  group.add(field, mesh.mesh(winterMaterial(), "alpine trails and sideline woods"), treesBatch,
     shadows.mesh(winterMaterial(), "alpine cast shadows", -2),
     lamps.mesh(winterMaterial(), "amber reflections on snow", -1));
+  let previousBasis: CameraBasis | undefined;
+  return (basis: CameraBasis) => {
+    if (basis === previousBasis) return;
+    previousBasis = basis;
+    align(basis);
+    paintingAdjustment(basis, adjustment.value);
+  };
 }

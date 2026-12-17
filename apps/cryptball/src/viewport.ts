@@ -1,3 +1,5 @@
+import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
+import { snowballFrame } from "./snowball-camera";
 import { boundedBackingScale, followCameraAxis } from "@onepage/game-runtime/presentation/camera-math";
 import { VIEW } from "./projection";
 import type { PixiStage } from "@onepage/game-runtime/pixi";
@@ -36,7 +38,7 @@ const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
 export function cryptballViewport(
   width: number, height: number, sport: SportId,
-  follow: boolean, insets: ViewportInsets = ZERO_INSETS,
+  follow: boolean, insets: ViewportInsets = ZERO_INSETS, basis: CameraBasis = STANDARD_CAMERA,
 ) {
   width = Number.isFinite(width) ? Math.max(1, width) : 1;
   height = Number.isFinite(height) ? Math.max(1, height) : 1;
@@ -44,12 +46,13 @@ export function cryptballViewport(
   const safeTop = Math.min(insets.top, height - 1);
   const safeWidth = Math.max(1, width - safeLeft - insets.right);
   const safeHeight = Math.max(1, height - safeTop - insets.bottom);
+  const winter = sport === "snowball" || sport === "snowball-teams";
   const top = SPORT_FRAME_TOP[sport];
-  const arena = { x: 0, y: top, width: VIEW.width, height: SPORT_FRAME_HEIGHT[sport] - top };
+  const arena = winter && !basis.standard ? snowballFrame(basis) :
+    { x: 0, y: top, width: VIEW.width, height: SPORT_FRAME_HEIGHT[sport] - top };
   const fit = Math.min(safeWidth / arena.width, safeHeight / arena.height);
   // Reserve foreground below the clearing for touch controls in overview.
   // A crop of that extra snow alone does not require camera follow.
-  const winter = sport === "snowball" || sport === "snowball-teams";
   const followHeight = arena.height - (winter ? SNOWBALL_FOREGROUND : 0);
   const croppedAtReadableScale = arena.width - safeWidth / SNOWBALL_READABLE_SCALE > MIN_CROP_FOR_FOLLOW ||
     followHeight - safeHeight / SNOWBALL_READABLE_SCALE > MIN_CROP_FOR_FOLLOW;
@@ -79,7 +82,7 @@ export function cryptballViewport(
       : { min: center, max: center };
   }
   return {
-    css: { width, height }, sport, size, scale, backingScale, arena, focus, overview,
+    css: { width, height }, sport, basis, size, scale, backingScale, arena, focus, overview,
     mode,
     limits: {
       x: limits(arena.x, arena.width, focus.x, focus.width, overview.x),

@@ -1,5 +1,6 @@
+import { axisDot, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { Euler, Matrix4, Vector3 } from "three";
-import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { artPoint } from "@onepage/game-runtime-three";
 import { isSnowballSport } from "../../sim/sports-spec";
 import { SNOWBALL_CHARGE_TICKS } from "../../sim/modes/snowball/spec";
 import { snowballChargeFromSpeed, snowballHeightAt, teamSnowballFlight, type SnowballFlight } from "../../sim/modes/snowball/flight";
@@ -61,7 +62,7 @@ export function ballCentre(ball: CourtBall, sport: SportId, out = new Vector3())
 type Track = { at: number; flight: string; points: Vector3[]; current: Vector3; spin: number };
 const identity = new Matrix4();
 export const HELD_SNOWBALL_SCALE = .8;
-const viewPitch = Math.acos(1 / LIFT_SCALE);
+
 const ico = (1 + Math.sqrt(5)) / 2;
 const footballPanels = [
   [0, 1, ico], [0, -1, ico], [0, 1, -ico], [0, -1, -ico],
@@ -80,6 +81,7 @@ export class DioramaBalls {
   private readonly previousTrace = new Vector3();
   private readonly stroke = new Matrix4();
   private readonly strokeRoll = new Matrix4();
+  private readonly billboard = new Matrix4();
   private readonly cue = new Vector3();
   private readonly delta = new Vector3();
   private readonly matrix = new Matrix4();
@@ -97,7 +99,8 @@ export class DioramaBalls {
     this.contacts.clear();
   }
 
-  draw(frame: CourtFrame, sockets: ReadonlyMap<string, Vector3>, flights: ReadonlyMap<string, VisibleFlight>) {
+  draw(frame: CourtFrame, sockets: ReadonlyMap<string, Vector3>, flights: ReadonlyMap<string, VisibleFlight>, basis = STANDARD_CAMERA) {
+    this.billboard.makeRotationFromEuler(this.euler.set(-basis.pitch, basis.turn, 0, "YXZ"));
     this.seen.clear();
     const sport = frame.state.sportId;
     const winter = isSnowballSport(sport);
@@ -131,7 +134,7 @@ export class DioramaBalls {
       const onFire = sport === "crypt-dodge" && !!(dodge?.mode.state === "hostile-flight" && dodge.mode.fireReturn ||
         holderId && (frame.state.dodge?.athletes[holderId]?.fireReturnUntil ?? 0) > frame.state.tick);
       const flight = flights.get(id);
-      if (flight && !socket) this.snowTrail(ball, flight, sport, frame.reduced);
+      if (flight && !socket) this.snowTrail(ball, flight, sport, frame.reduced, basis);
       const projectile = dodge?.physical ?? guardian?.ball ?? frame.state.ball;
       const active = frame.state.phase === "play" && (
         sport === "crypt-dodge" ? dodge?.mode.state === "hostile-flight" || dodge?.mode.state === "friendly-pass" :
@@ -159,10 +162,10 @@ export class DioramaBalls {
         // A view-facing rim stays legible over snow and on high volleys over the crowd.
         // Share the model's depth, fade and squash without spinning the rim with its panels.
         const diameter = 2 * r + (socket ? .9 : 1.7);
-        this.squash.setPosition(position);
+        this.squash.multiply(this.stroke.makeRotationY(basis.turn)).setPosition(position);
         const rim = winter ? (socket ? 0x496279 : 0x355172) : 0x2a334f;
         this.batch.part(this.squash, "disc", rim,
-          0, 0, 0, diameter, .1, diameter, Math.PI / 2 - viewPitch);
+          0, 0, 0, diameter, .1, diameter, Math.PI / 2 - basis.pitch);
       }
       this.model(sport, r, powered, onFire);
       if (onFire) {
@@ -192,7 +195,7 @@ export class DioramaBalls {
     }
   }
 
-  private snowTrail(ball: CourtBall, flight: VisibleFlight, sport: SportId, reduced: boolean) {
+  private snowTrail(ball: CourtBall, flight: VisibleFlight, sport: SportId, reduced: boolean, basis: CameraBasis) {
     if (flight.age <= .35 || reduced && !flight.charged) return;
     const span = Math.min(flight.age, reduced ? 1.45 : flight.charged ? 4.7 : 3.6);
     const count = reduced ? 2 : flight.charged ? 8 : 5;
@@ -205,16 +208,17 @@ export class DioramaBalls {
       // A white core against a deeper blue tail survives the pale snow and
       // keeps the flight direction visible on the native-resolution backing.
       const color = flight.charged ? i < 3 ? 0xe4fcff : 0x378fc8 : i < 3 ? 0xf0fcff : 0x568abd;
-      this.drawStroke(this.trace, this.previousTrace, width, color, ball.alpha * (.93 - t * .58));
+      this.drawStroke(this.trace, this.previousTrace, width, color, ball.alpha * (.93 - t * .58), basis);
       this.previousTrace.copy(this.trace);
     }
   }
 
-  private drawStroke(point: Vector3, ahead: Vector3, width: number, color: number, alpha: number) {
-    const dx = ahead.x - point.x;
-    const dy = (ahead.y - point.y) / LIFT_SCALE - (ahead.z - point.z) / DEPTH_SCALE;
+  private drawStroke(point: Vector3, ahead: Vector3, width: number, color: number, alpha: number, basis = STANDARD_CAMERA) {
+    const { x, y, z } = this.delta.subVectors(ahead, point);
+    const dx = axisDot(basis.right, x, y, z);
+    const dy = axisDot(basis.up, x, y, z);
     const elongation = Math.max(1.1, Math.min(4, Math.hypot(dx, dy) * 1.22 / width));
-    this.stroke.makeRotationX(-viewPitch)
+    this.stroke.copy(this.billboard)
       .multiply(this.strokeRoll.makeRotationZ(Math.atan2(-dx, dy))).setPosition(point);
     this.batch.glow(this.stroke, color, 0, 0, 0, width, alpha, elongation);
   }

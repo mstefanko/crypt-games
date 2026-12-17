@@ -1,3 +1,4 @@
+import { cameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BoxGeometry, Group, InstancedMesh, Mesh, MeshBasicMaterial, Scene, ShaderMaterial, Texture, Uniform, Vector3,
@@ -91,6 +92,25 @@ describe("DioramaStage", () => {
     check({ x: -37.75, y: 85.5, width: 368.5, height: 480 }, 737, 960);
     check({ x: 52.125, y: -16.75, width: 712.5, height: 580.25 }, 960, 782);
     check({ x: 0, y: 0, width: 640, height: 400 }, 640, 400);
+  });
+
+  it("projects elevated and clipped points onto a panned, rotated camera", () => {
+    const { stage } = createStage();
+    for (const [elevation, yaw] of [[68, 0], [38, 0], [45, 35], [52, 0]]) {
+      const basis = cameraBasis(elevation, yaw, 320, 221);
+      const view = { x: 104.5, y: 15, width: 390, height: 440, basis };
+      stage.render(view, 780, 880);
+      stage.camera.updateMatrixWorld();
+      for (const [x, y, lift] of [[31, 316, 0], [609, 316, 0], [112, 126, 0],
+        [528, 126, 0], [320, 221, 32], [310, 200, 18], [850, 450, 64]]) {
+        const screen = basis.project(x, y, lift);
+        const ndc = artPoint(x, y, lift).project(stage.camera);
+        expect(ndc.x).toBeCloseTo(2 * (screen.x - view.x) / view.width - 1, 10);
+        expect(ndc.y).toBeCloseTo(1 - 2 * (screen.y - view.y) / view.height, 10);
+        expect(Math.abs(ndc.z)).toBeLessThan(1);
+      }
+      expect(Math.abs(artPoint(850, 450, 64).project(stage.camera).x)).toBeGreaterThan(1);
+    }
   });
 
   it("uses a single draw per request and leaves CSS and scheduling to the host", () => {

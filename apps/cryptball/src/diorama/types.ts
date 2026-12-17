@@ -1,3 +1,4 @@
+import type { DioramaView } from "@onepage/game-runtime-three";
 import type { Observation, CryptballEvent, SportId } from "../contract";
 import type { SnowballSkin } from "../../protocol";
 import type { WinterMotion } from "../animation";
@@ -27,7 +28,7 @@ export interface CourtFrame {
   actors: readonly CourtActor[];
   balls: readonly CourtBall[];
 }
-export interface CourtView { x: number; y: number; width: number; height: number }
+export type CourtView = DioramaView;
 export interface CourtSurface {
   draw(frame: CourtFrame, view: CourtView, width: number, height: number): void;
   dispose(): void;

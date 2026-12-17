@@ -1,3 +1,4 @@
+import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
 import { Container, Graphics, Sprite, Texture, type AtlasFrame, type AtlasLoader } from "@onepage/game-runtime/pixi";
 import { SNOW_TEAM_BALL_LIMIT } from "../sim/modes/crypt-dodge/spec";
 import { SNOW_COVER, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
@@ -474,7 +475,7 @@ export class WinterArena {
     if (this.impacts.length > this.snowSplats.length) this.impacts.shift();
   }
 
-  render(tick: number, reducedMotion: boolean, weatherDelta: number, weatherActive: boolean) {
+  render(tick: number, reducedMotion: boolean, weatherDelta: number, weatherActive: boolean, basis = STANDARD_CAMERA) {
     this.weather.visible = this.backdrop.visible && !reducedMotion;
     const active = this.weather.visible && weatherActive;
     if (active && this.snowfallActive && weatherDelta > 0) {
@@ -499,8 +500,9 @@ export class WinterArena {
       sprite.scale.set(impact.kind === "out" ? 1.52 : impact.kind === "hit" ? 1.1 : impact.kind === "deflection" ? .78 : 1);
       sprite.tint = impact.kind === "deflection" ? 0x52d6ff : impact.kind === "out" ? 0xffdf9a : 0xffffff;
       this.frame(sprite, id);
-      sprite.position.set(impact.x, impact.y - impact.lift);
-      sprite.zIndex = impact.depth;
+      const point = basis.project(impact.x, impact.y, impact.lift);
+      sprite.position.set(point.x, point.y);
+      sprite.zIndex = basis.standard ? impact.depth : basis.viewDepth(impact.x, impact.y, impact.lift);
       sprite.alpha = reducedMotion ? .84 : Math.min(1, (18 - age) / 10);
     }
   }

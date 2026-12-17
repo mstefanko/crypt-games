@@ -1,4 +1,5 @@
-import { Group, Vector4, type Scene } from "three";
+import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
+import { Group, Vector3, Vector4, type Scene } from "three";
 import { DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
 import { SNOW_TEAM_BALL_LIMIT } from "../../sim/modes/crypt-dodge/spec";
 import {
@@ -9,8 +10,9 @@ import type { PoseBounds } from "./pose-bounds";
 import type { WinterPaint } from "./court-paint";
 import type { CourtFrame, CourtView } from "./types";
 import { buildCover } from "./winter-cover";
-import { cabinChimney } from "./winter-painting";
-import { WinterMesh } from "./winter-mesh";
+import { adjustPainting, cabinChimney, paintingAdjustment, paintingVertex } from "./winter-painting";
+import { winterPoint, WinterMesh } from "./winter-mesh";
+import { ballCentre } from "./athlete-ball";
 import { addWinterRings } from "./winter-rings";
 import { addSteam, addTracks } from "./winter-motion";
 import { buildWinterYard, winterMaterial } from "./winter-yard";
@@ -32,27 +34,44 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
   const masks = Array.from({ length: maskLimit }, () => new Vector4());
   const depths = new Float32Array(maskLimit);
   const count = { value: 0 };
+  const projectRight = { value: new Vector3() };
+  const projectUp = { value: new Vector3() };
+  const maskAxis = { value: new Vector3() };
+  const offset = { value: new Vector3() };
+  const recessRay = { value: new Vector3() };
+  const adjustment = { value: new Vector3() };
+  const standard = { value: true };
+
   material.onBeforeCompile = (shader, renderer) => {
     shader.uniforms.maskCount = count;
     shader.uniforms.masks = { value: masks };
     shader.uniforms.maskDepth = { value: depths };
     shader.uniforms.coverMultisampled = { value: renderer.getContext?.().getContextAttributes()?.antialias ?? false };
+    Object.assign(shader.uniforms, {
+      projectRight, projectUp, maskAxis, offset, recessRay, standard, paintAdjustment: adjustment,
+    });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>
         varying vec3 yardPixel;
-        ${painted ? "varying float paintedSurface;" : ""}`)
+        uniform vec3 projectRight, projectUp, maskAxis, offset, recessRay;
+        uniform bool standard;
+        ${painted ? paintingVertex + "varying float paintedSurface;" : ""}`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
-        // Classify vertices before interpolation. Multisampled edge pixels
-        // can extrapolate a UV just outside the texture at the roof edge.
-        ${painted ? "paintedSurface = step(0.0, uv.x);" : ""}
-        yardPixel = vec3(position.x, position.z * ${groundDepth} - position.y * ${lift}, position.z);
         ${painted ? `
-          // A throw from directly against the wall can reach into the
-          // painting. Recess the upper card along the orthographic view ray.
-          // The ground contact, projection and reveal coordinates stay fixed.
-          float recess = paintedSurface * clamp(position.y * ${lift} - 7.0, 0.0, 16.0);
-          transformed.yz -= recess * vec2(${LIFT_SCALE}, ${DEPTH_SCALE});
-        ` : ""}`);
+          paintedSurface = step(0.0, uv.x);
+          if (paintedSurface > .5) {
+            if (!standard) transformed = adjustedPainting(transformed);
+          }
+        ` : ""}
+        yardPixel = standard
+          ? vec3(position.x, position.z * ${groundDepth} - position.y * ${lift}, position.z)
+          : vec3(offset.x + dot(projectRight, transformed), offset.y - dot(projectUp, transformed),
+            dot(maskAxis, transformed));
+        ${painted ? `
+          // Recess along the camera ray only after measuring the painted footprint.
+          if (paintedSurface > .5) transformed -= clamp(position.y * ${lift} - 7.0, 0.0, 16.0) * recessRay;
+        ` : ""}
+      `);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
         varying vec3 yardPixel;
@@ -100,13 +119,37 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
   group.add(mesh);
 
   const positions = mesh.geometry.getAttribute("position");
-  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, closest = -Infinity;
-  for (let i = 0; i < positions.count; i++) {
-    const x = positions.getX(i), z = positions.getZ(i);
-    const y = z * groundDepth - positions.getY(i) * lift;
-    left = Math.min(left, x); right = Math.max(right, x);
-    top = Math.min(top, y); bottom = Math.max(bottom, y);
-    closest = Math.max(closest, z);
+  const uv = mesh.geometry.getAttribute("uv");
+  const anchors = mesh.geometry.getAttribute("paintAnchor");
+  const point = new Vector3();
+  let previousBasis: CameraBasis | undefined;
+  let left: number, top: number, right: number, bottom: number, closest: number;
+
+  function updateBasis(basis: CameraBasis) {
+    previousBasis = basis;
+    projectRight.value.fromArray(basis.right);
+    projectUp.value.fromArray(basis.up);
+    // Compare ground positions along the horizontal viewing direction. A tall
+    // roof behind an athlete must not open a window around their head.
+    maskAxis.value.set(-basis.right[2], 0, basis.right[0]);
+    offset.value.set(basis.offsetX, basis.offsetY, 0);
+    standard.value = basis.standard;
+    if (basis.standard) recessRay.value.set(0, LIFT_SCALE, DEPTH_SCALE);
+    else recessRay.value.fromArray(basis.depth).multiplyScalar(Math.hypot(LIFT_SCALE, DEPTH_SCALE));
+    paintingAdjustment(basis, adjustment.value);
+    left = top = Infinity;
+    right = bottom = closest = -Infinity;
+    for (let i = 0; i < positions.count; i++) {
+      point.fromBufferAttribute(positions, i);
+      if (painted && !basis.standard && uv.getX(i) >= 0) {
+        adjustPainting(point, anchors.getX(i), anchors.getY(i), adjustment.value);
+      }
+      const p = basis.projectWorld(point.x, point.y, point.z);
+      const depth = point.dot(maskAxis.value);
+      left = Math.min(left, p.x); right = Math.max(right, p.x);
+      top = Math.min(top, p.y); bottom = Math.max(bottom, p.y);
+      closest = Math.max(closest, depth);
+    }
   }
 
   function mask(x: number, y: number, width: number, height: number, depth: number) {
@@ -116,7 +159,8 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
     depths[count.value++] = depth;
   }
 
-  return (frame: CourtFrame) => {
+  return (frame: CourtFrame, basis: CameraBasis) => {
+    if (previousBasis !== basis) updateBasis(basis);
     count.value = 0;
     for (const actor of frame.actors) {
       // A player standing on or clearing the prop already wins the depth
@@ -126,12 +170,18 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
       if (!bounds || !(bounds.left < bounds.right && bounds.top < bounds.bottom)) continue;
       const { left, right, top, bottom } = bounds;
       mask((left + right) / 2, (top + bottom) / 2, (right - left) / 2 + 3, (bottom - top) / 2 + 3,
-        (actor.y + .35) * DEPTH_SCALE);
+        actor.x * maskAxis.value.x + actor.y * DEPTH_SCALE * maskAxis.value.z + .35 * DEPTH_SCALE);
     }
     for (const ball of frame.balls) {
       if (ball.holderId !== null || ball.alpha <= .08) continue;
       const radius = ball.radius + 3;
-      mask(ball.x, ball.y - ball.lift, radius, radius, (ball.y + .45) * DEPTH_SCALE);
+      if (basis.standard) {
+        mask(ball.x, ball.y - ball.lift, radius, radius, (ball.y + .45) * DEPTH_SCALE);
+      } else {
+        ballCentre(ball, frame.state.sportId, point);
+        const projected = basis.projectWorld(point.x, point.y, point.z);
+        mask(projected.x, projected.y, radius, radius, point.dot(maskAxis.value) + .45 * DEPTH_SCALE);
+      }
     }
   };
 }
@@ -142,17 +192,21 @@ export function createWinter(scene: Scene, poses: ReadonlyMap<string, PoseBounds
   const yard = new Group();
   yard.name = "alpine snowball yard";
   scene.add(yard);
-  buildWinterYard(yard, paint);
+  const placeYard = buildWinterYard(yard, paint);
   const reveals = SNOW_COVER.map(prop => addCover(yard, prop, poses, paint));
   const rings = addWinterRings(yard);
   const tracks = addTracks(yard);
-  const steam = addSteam(yard, cabinChimney(SNOW_COVER.find(prop => prop.kind === "yard-cabin")!));
+  const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
+  const anchor = winterPoint(cabin.x, cabin.y + cabin.depth / 2);
+  const steam = addSteam(yard, cabinChimney(cabin), anchor);
   const weather = addWeather(yard);
   return (frame, view) => {
+    const basis = view?.basis ?? STANDARD_CAMERA;
+    placeYard(basis);
     weather(frame, view);
-    for (const reveal of reveals) reveal(frame);
+    for (const reveal of reveals) reveal(frame, basis);
     rings(frame);
-    tracks(frame);
-    steam(frame);
+    tracks(frame, basis);
+    steam(frame, basis);
   };
 }

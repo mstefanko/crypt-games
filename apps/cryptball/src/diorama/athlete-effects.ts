@@ -1,5 +1,6 @@
+import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
 import {
-  ClampToEdgeWrapping, Color, DynamicDrawUsage, Group, InstancedBufferAttribute, Matrix4,
+  ClampToEdgeWrapping, Color, DynamicDrawUsage, Euler, Group, InstancedBufferAttribute, Matrix4,
   LinearFilter, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, Texture, Vector3,
 } from "three";
 import { artPoint } from "@onepage/game-runtime-three";
@@ -91,7 +92,8 @@ export class AthleteEffects {
   private readonly local = new Matrix4();
   private readonly point = new Vector3();
   private readonly color = new Color();
-  private readonly viewPitch = -52 * Math.PI / 180;
+  private readonly billboard = new Matrix4();
+  private readonly viewRotation = new Euler();
   private readonly shadePitch = -Math.PI / 2;
 
   constructor(root: Group, private readonly atlas: AthleteAtlas, texture: Texture) {
@@ -125,7 +127,8 @@ export class AthleteEffects {
     this.sprites.mesh.renderOrder = 2;
   }
 
-  begin() {
+  begin(basis = STANDARD_CAMERA) {
+    this.billboard.makeRotationFromEuler(this.viewRotation.set(-basis.pitch, basis.turn, 0, "YXZ"));
     this.shade.reset();
     this.sprites.reset();
   }
@@ -150,7 +153,7 @@ export class AthleteEffects {
     const clip = this.atlas.clips[kind];
     const frame = motionFrame(clip, age, loop, reduced);
     if (frame < 0 || alpha <= 0) return;
-    this.matrix.makeRotationX(this.viewPitch);
+    this.matrix.copy(this.billboard);
     this.local.makeRotationZ(rotation);
     this.matrix.multiply(this.local).setPosition(point);
     const size = clip.size;

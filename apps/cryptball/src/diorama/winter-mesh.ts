@@ -33,11 +33,12 @@ export class WinterMesh {
   private readonly positions: number[] = [];
   private readonly colors: number[] = [];
   private readonly uvs: number[] = [];
+  private readonly paintAnchors: number[] = [];
 
   constructor(private readonly project: Project = courtSpace) {}
 
-  triangle(a: Point, b: Point, c: Point, rgb: number, rgbB = rgb, rgbC = rgb) {
-    this.positions.push(...this.project(a), ...this.project(b), ...this.project(c));
+  triangle(a: Point, b: Point, c: Point, rgb: number, rgbB = rgb, rgbC = rgb, project = this.project) {
+    this.positions.push(...project(a), ...project(b), ...project(c));
     for (const hex of [rgb, rgbB, rgbC]) {
       color.setHex(hex);
       this.colors.push(color.r, color.g, color.b);
@@ -49,16 +50,20 @@ export class WinterMesh {
     this.triangle(a, c, d, rgb, far, far);
   }
 
-  shadedQuad(a: Point, b: Point, c: Point, d: Point, colors: readonly [number, number, number, number]) {
-    this.triangle(a, b, c, colors[0], colors[1], colors[2]);
-    this.triangle(a, c, d, colors[0], colors[2], colors[3]);
+  shadedQuad(a: Point, b: Point, c: Point, d: Point, colors: readonly [number, number, number, number],
+    project = this.project) {
+    this.triangle(a, b, c, colors[0], colors[1], colors[2], project);
+    this.triangle(a, c, d, colors[0], colors[2], colors[3], project);
   }
 
-  paintedQuad(a: Point, b: Point, c: Point, d: Point, uv: readonly [UV, UV, UV, UV], rgb: number) {
+  paintedQuad(a: Point, b: Point, c: Point, d: Point, uv: readonly [UV, UV, UV, UV], rgb: number, anchor: Point) {
     // Untouched UVs mark sculpted trim that shares a draw with the painting.
     const first = this.positions.length / 3;
     while (this.uvs.length < first * 2) this.uvs.push(-1, -1);
     this.quad(a, b, c, d, rgb);
+    while (this.paintAnchors.length < first * 2) this.paintAnchors.push(0, 0);
+    const [x, , z] = this.project(anchor);
+    for (let i = 0; i < 6; i++) this.paintAnchors.push(x, z);
     this.uvs.push(...uv[0], ...uv[1], ...uv[2], ...uv[0], ...uv[2], ...uv[3]);
   }
 
@@ -130,6 +135,8 @@ export class WinterMesh {
     if (this.uvs.length) {
       while (this.uvs.length < this.positions.length / 3 * 2) this.uvs.push(-1, -1);
       geometry.setAttribute("uv", new Float32BufferAttribute(this.uvs, 2));
+      while (this.paintAnchors.length < this.positions.length / 3 * 2) this.paintAnchors.push(0, 0);
+      geometry.setAttribute("paintAnchor", new Float32BufferAttribute(this.paintAnchors, 2));
     }
     const mesh = new Mesh(geometry, material);
     mesh.name = name;

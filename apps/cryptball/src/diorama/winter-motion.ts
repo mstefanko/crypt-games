@@ -1,3 +1,5 @@
+import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
+import { adjustPainting, paintingAdjustment } from "./winter-painting";
 import {
   Color, DynamicDrawUsage, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
   MeshBasicMaterial, Object3D, Vector3, type Group,
@@ -141,7 +143,8 @@ export function addTracks(group: Group) {
   let lastTick = -1;
   let lastRound = "";
   let lastClock: number | undefined;
-  return (frame: CourtFrame) => {
+  let lastBasis = STANDARD_CAMERA;
+  return (frame: CourtFrame, basis = STANDARD_CAMERA) => {
     const tick = Math.floor(frame.tick);
     const { dodge, snowball, phase, sportId, players } = frame.state;
     const round = `${sportId}:${dodge?.round}:${dodge?.drawnRounds}`;
@@ -157,7 +160,13 @@ export function addTracks(group: Group) {
       lastTick = -1;
       lastRound = round;
     }
-    if (!playing || tick === lastTick) return;
+    if (!playing) return;
+    if (tick === lastTick) {
+      if (basis !== lastBasis) powder.draw(tick, basis);
+      lastBasis = basis;
+      return;
+    }
+    lastBasis = basis;
     lastTick = tick;
 
     const time = frame.weatherSeconds ?? 0;
@@ -186,11 +195,11 @@ export function addTracks(group: Group) {
     });
     mesh.instanceMatrix.needsUpdate = opacity.needsUpdate = true;
 
-    powder.draw(tick);
+    powder.draw(tick, basis);
   };
 }
 
-export function addSteam(group: Group, chimney: Point) {
+export function addSteam(group: Group, chimney: Point, anchor?: Vector3) {
   const cloudCount = 6, lobes = 3;
   const mesh = new InstancedMesh(new IcosahedronGeometry(1, 0),
     new MeshBasicMaterial({ toneMapped: false }), cloudCount * lobes);
@@ -198,16 +207,22 @@ export function addSteam(group: Group, chimney: Point) {
   mesh.name = "chimney steam";
   mesh.renderOrder = 2;
   group.add(mesh);
-  const center = winterPoint(...chimney);
+  const source = winterPoint(...chimney);
+  const center = new Vector3();
+  const adjustment = new Vector3();
   const transform = new Object3D();
   const amber = new Color(0xffc9ae), frost = new Color(0xb8d5ff), color = new Color();
   mesh.setColorAt(0, amber);
   mesh.instanceColor!.setUsage(DynamicDrawUsage);
   let lastTime = NaN;
-  return ({ weatherSeconds = 0, reduced }: CourtFrame) => {
+  let lastBasis = STANDARD_CAMERA;
+  return ({ weatherSeconds = 0, reduced }: CourtFrame, basis = STANDARD_CAMERA) => {
     mesh.visible = !reduced;
-    if (reduced || weatherSeconds === lastTime) return;
+    if (reduced || weatherSeconds === lastTime && basis === lastBasis) return;
     lastTime = weatherSeconds;
+    lastBasis = basis;
+    center.copy(source);
+    if (!basis.standard) adjustPainting(center, anchor?.x ?? source.x, anchor?.z ?? source.z, paintingAdjustment(basis, adjustment));
     const lifetime = 4.25;
     const drift = windTravel(weatherSeconds);
     for (let i = 0; i < cloudCount; i++) {

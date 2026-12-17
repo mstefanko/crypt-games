@@ -390,6 +390,10 @@ test("Snowball friends keep their appearance and get independent player and spec
   const host = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });
   const guest = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await viewer.addInitScript(() => {
+    if (!localStorage.getItem("cryptball-preferences"))
+      localStorage.setItem("cryptball-preferences", JSON.stringify({ renderer: "three", snowballCamera: "Cinematic" }));
+  });
   const editor = (page: Page) => page.getByRole("group", { name: "Character selection" });
   const snowball = (page: Page) => page.locator("#overlay .friends-sport").filter({
     has: page.getByRole("heading", { name: "Snowball Fight", exact: true }),
@@ -452,6 +456,17 @@ test("Snowball friends keep their appearance and get independent player and spec
     await expect(viewer.locator("#touch-cues")).toBeHidden();
     await expect(host.locator("#move-hud")).toBeVisible();
     await expect(viewer.locator("#move-hud")).toBeHidden();
+    const viewerCourt = viewer.locator("canvas:not([data-diorama])");
+    await expect(viewerCourt).toHaveAttribute("data-camera-preset", "Cinematic");
+    await viewer.getByRole("button", { name: "Pause game" }).click();
+    await expect(viewer.getByRole("heading", { name: "Watching paused" })).toBeVisible();
+    await viewer.getByRole("button", { name: "Camera: Cinematic", exact: true }).click();
+    await expect(viewerCourt).toHaveAttribute("data-camera-preset", "Isometric");
+    await expect(viewerCourt).toHaveAttribute("data-camera-mode", "overview");
+    await expect(host.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-preset", "Standard");
+    await viewer.getByRole("button", { name: "Return to play", exact: true }).click();
+    await expect(viewerCourt).toHaveAttribute("data-camera-preset", "Isometric");
+
     await guest.getByRole("button", { name: "Pause game" }).click();
     await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
     await guest.getByRole("button", { name: "Return to play", exact: true }).click();
