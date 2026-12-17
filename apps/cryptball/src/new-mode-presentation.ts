@@ -1,3 +1,4 @@
+import { observedSnowballMap } from "./snowball-map-view";
 import type { ControlDevice } from "./opening-guide";
 import { isSnowballSport } from "../sim/sports-spec";
 import { TEAMS } from "../sim/team-identities";
@@ -88,7 +89,7 @@ export function snowballLocalStatus(state: Observation, recovering = false) {
   if (recovering || player.actionReady > state.tick) return "Recovering";
   const height = action.ducking ? SNOWBALL_DUCK_HEIGHT : SNOWBALL_STANDING_HEIGHT;
   const { muzzle } = snowballLaunch(player.heading, player.chargeTicks, 1);
-  if (coverContact(player, muzzle, height)) return "Blocked";
+  if (coverContact(player, muzzle, height, undefined, height, observedSnowballMap(state))) return "Blocked";
   return action.ducking ? "Low shot" : action.charging ? "Release" : "Ready";
 }
 
@@ -97,7 +98,7 @@ function snowballPossessionStatus(s: Observation, recovering: boolean, controls:
   if (!action.live || !action.player) return "";
   if (action.player.slideTicks) {
     const { traverse, snowMove } = action.player;
-    if (traverse) return `${snowballTraversalAction(traverse.id).toUpperCase()}ING`;
+    if (traverse) return `${snowballTraversalAction(traverse.id, observedSnowballMap(s)).toUpperCase()}ING`;
     return snowMove === "slide" ? "SLIDING" : snowMove ? "JUMPING" : "DIVING";
   }
   if (action.interrupted || recovering || action.player.actionReady > s.tick) return "RECOVERING";

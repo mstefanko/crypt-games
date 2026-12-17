@@ -1,11 +1,14 @@
-import { CIRCLE_LIMITS, circleSweepRect, verticalCircleClearsRect } from "@onepage/game-simulation/circle-geometry";
+import { CIRCLE_LIMITS, circleSweepRect } from "@onepage/game-simulation/circle-geometry";
 import { FIXED as F, length } from "../../rules";
-import { clampSnowballPoint, SNOW_BODY_DIAGONAL, snowballContains } from "./boundary";
-import { SNOW_BLOCKERS, SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "./spec";
+import { clampSnowballPoint, snowballContains } from "./boundary";
+import { YARD_MAP, type CompiledSnowballMap, type SnowballBlocker } from "./maps";
+import { navigationSweepClear, snowballClearingLimits, traversalClear } from "./navigation-geometry";
+import { routeSnowballModular } from "./navigation";
+import { SNOWBALL_DUCK_HEIGHT, SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "./spec";
 
 export type Point = { x: number; y: number };
 
-type Blocker = typeof SNOW_BLOCKERS[number];
+type Blocker = SnowballBlocker;
 
 function nearSweep(start: Point, motion: Point, radius: number, rect: Blocker["rect"]) {
   const endX = start.x + motion.x, endY = start.y + motion.y;
@@ -33,10 +36,10 @@ function crossesPaddedBox(start: Point, motion: Point, padding: number, rect: Bl
   return enter <= leave;
 }
 
-export function coverContact(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS, endHeight = height) {
+export function coverContact(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS, endHeight = height, map = YARD_MAP) {
   const segments = Math.max(1, Math.ceil(length(motion.x, motion.y) / (CIRCLE_LIMITS.displacement - 2)));
   if (segments > 1) {
-    const blockers = SNOW_BLOCKERS.filter(({ height: top, rect }) =>
+    const blockers = map.blockers.filter(({ height: top, rect }) =>
       Math.min(height, endHeight) <= top && crossesPaddedBox(start, motion, radius + 1, rect));
     if (!blockers.length) return null;
     let previous = start;
@@ -53,10 +56,10 @@ export function coverContact(start: Point, motion: Point, height: number, radius
     }
     return null;
   }
-  return sweepCover(start, motion, height, endHeight, radius);
+  return sweepCover(start, motion, height, endHeight, radius, map.blockers);
 }
 
-function sweepCover(start: Point, motion: Point, height: number, endHeight: number, radius: number, blockers = SNOW_BLOCKERS) {
+function sweepCover(start: Point, motion: Point, height: number, endHeight: number, radius: number, blockers: readonly Blocker[]) {
   let first: { id: string; time: number } | null = null;
   for (const blocker of blockers) {
     const top = blocker.height;
@@ -82,7 +85,8 @@ export function snowballShelterContact(
   contact: Point,
   shotMotion: Point,
   traveledDistance: number,
-  queryCover: (start: Point, motion: Point, height: number) => { id: string; time: number } | null = coverContact,
+  queryCover?: (start: Point, motion: Point, height: number) => { id: string; time: number } | null,
+  map = YARD_MAP,
 ) {
   const speed = length(shotMotion.x, shotMotion.y);
   if (!speed || traveledDistance <= 0) return null;
@@ -91,7 +95,8 @@ export function snowballShelterContact(
     x: Math.round(-shotMotion.x * reach / speed),
     y: Math.round(-shotMotion.y * reach / speed),
   };
-  const shelter = queryCover(contact, behind, SNOWBALL_DUCK_HEIGHT);
+  const shelter = queryCover ? queryCover(contact, behind, SNOWBALL_DUCK_HEIGHT) :
+    coverContact(contact, behind, SNOWBALL_DUCK_HEIGHT, SNOW_SHOT_RADIUS, SNOWBALL_DUCK_HEIGHT, map);
   if (!shelter) return null;
   return {
     id: shelter.id,
@@ -102,53 +107,58 @@ export function snowballShelterContact(
   };
 }
 
-export function coverTime(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS): number {
-  return coverContact(start, motion, height, radius)?.time ?? Infinity;
+export function coverTime(start: Point, motion: Point, height: number, radius = SNOW_SHOT_RADIUS, map = YARD_MAP): number {
+  return coverContact(start, motion, height, radius, height, map)?.time ?? Infinity;
 }
 
-export function moveSnowballBody(start: Point, motion: Point) {
-  const target = clampSnowballPoint({ x: start.x + motion.x, y: start.y + motion.y }, SNOW_BODY_RADIUS);
+export function moveSnowballBody(start: Point, motion: Point, map = YARD_MAP) {
+  const diagonal = snowballClearingLimits(map.bounds, SNOW_BODY_RADIUS).diagonal;
+  const target = clampSnowballPoint({ x: start.x + motion.x, y: start.y + motion.y }, SNOW_BODY_RADIUS, false, map);
+  if (map.routing === "modular" && navigationSweepClear(start, target, map.blockers)) return target;
   const result = { x: start.x, y: start.y };
   // Move inward first if the usual x-first bend would cross a bank.
   // A blocked first leg can leave less room for the second one.
-  const yFirst = Math.abs(target.x) + Math.abs(start.y) > SNOW_BODY_DIAGONAL;
+  const yFirst = Math.abs(target.x) + Math.abs(start.y) > diagonal;
   for (const axis of yFirst ? ["y", "x"] as const : ["x", "y"] as const) {
-    const limit = SNOW_BODY_DIAGONAL - Math.abs(axis === "x" ? result.y : result.x);
+    const limit = diagonal - Math.abs(axis === "x" ? result.y : result.x);
     const end = Math.max(-limit, Math.min(limit, target[axis]));
     const delta = { x: 0, y: 0, [axis]: end - start[axis] };
     if (!delta[axis]) continue;
-    const time = coverTime(result, delta, 0, SNOW_BODY_RADIUS);
+    const time = coverTime(result, delta, 0, SNOW_BODY_RADIUS, map);
     result[axis] += Math.trunc(delta[axis] * Math.min(65536, Math.max(0, time - 1)) / 65536);
   }
   return result;
 }
 
 export function snowballCanStand(p: Point) {
-  return snowballContains(p, SNOW_BODY_RADIUS) &&
-    coverTime(p, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS) === Infinity;
+  return snowballCanStandInMap(p, YARD_MAP);
 }
 
-export function snowballTraversalClear(start: Point, end: Point, crossed: Blocker["id"]) {
-  const minY = Math.min(start.y, end.y), maxY = Math.max(start.y, end.y);
-  if (!snowballContains(start, SNOW_BODY_RADIUS) || !snowballContains(end, SNOW_BODY_RADIUS)) return false;
-  return SNOW_BLOCKERS.every(({ id, rect }) =>
-    id === crossed || verticalCircleClearsRect(start.x, minY, maxY, SNOW_BODY_RADIUS, rect));
+export function snowballCanStandInMap(p: Point, map: CompiledSnowballMap) {
+  return snowballContains(p, SNOW_BODY_RADIUS, false, map) &&
+    coverTime(p, { x: 0, y: 0 }, 0, SNOW_BODY_RADIUS, map) === Infinity;
 }
 
-const corners = SNOW_BLOCKERS.flatMap(({ rect }) => {
+export function snowballTraversalClear(start: Point, end: Point, crossed: Blocker["id"], map = YARD_MAP) {
+  return traversalClear(start, end, crossed, map.bounds, map.blockers);
+}
+
+function routeCorners(map: CompiledSnowballMap) {
   const margin = SNOW_BODY_RADIUS + 5 * F;
-  return [rect.x - margin, rect.x + rect.width + margin].flatMap((x) =>
-    [rect.y - margin, rect.y + rect.height + margin].map((y) => ({ x, y })),
-  );
-}).filter(snowballCanStand);
+  return map.blockers.flatMap(({ rect }) =>
+    [rect.x - margin, rect.x + rect.width + margin].flatMap(x =>
+      [rect.y - margin, rect.y + rect.height + margin].map(y => ({ x, y })),
+    ),
+  ).filter(point => snowballCanStandInMap(point, map));
+}
 
-function clear(start: Point, goal: Point) {
+function clear(start: Point, goal: Point, map: CompiledSnowballMap) {
   // Navigation needs only visibility. Prove clear misses and deep crossings
   // using the straight segment. Substep truncation shifts it by <1 per axis;
   // resolve the remaining near-corner and tangent cases with the exact sweep.
   const motion = { x: goal.x - start.x, y: goal.y - start.y };
   const span = motion.x * motion.x + motion.y * motion.y;
-  for (const { rect } of SNOW_BLOCKERS) {
+  for (const { rect } of map.blockers) {
     if (!crossesPaddedBox(start, motion, SNOW_BODY_RADIUS + 1, rect)) continue;
     if (crossesPaddedBox(start, motion, 0, rect)) return false;
     // For disjoint segments and rectangles the closest pair includes an
@@ -169,17 +179,28 @@ function clear(start: Point, goal: Point) {
     }
     if (distance < (SNOW_BODY_RADIUS - 2) ** 2) return false;
     if (distance <= (SNOW_BODY_RADIUS + 2) ** 2)
-      return coverTime(start, motion, 0, SNOW_BODY_RADIUS) === Infinity;
+      return coverTime(start, motion, 0, SNOW_BODY_RADIUS, map) === Infinity;
   }
   return true;
 }
 
-const links = corners.map((a) => corners.map((b) => clear(a, b) ? length(a.x - b.x, a.y - b.y) : Infinity));
+// Each entry is derived from its immutable map. Only Yard builds the
+// legacy all-pairs visibility graph.
+const routes = new WeakMap<CompiledSnowballMap, { corners: Point[]; links: number[][] }>();
 
-export function routeSnowball(start: Point, goal: Point) {
-  if (!snowballContains(goal, SNOW_BODY_RADIUS)) goal = clampSnowballPoint(goal, SNOW_BODY_RADIUS);
-  if (clear(start, goal)) return goal;
-  const costs = corners.map((p) => clear(start, p) ? length(p.x - start.x, p.y - start.y) : Infinity);
+export function routeSnowball(start: Point, goal: Point, map = YARD_MAP) {
+  if (!snowballContains(goal, SNOW_BODY_RADIUS, false, map)) goal = clampSnowballPoint(goal, SNOW_BODY_RADIUS, false, map);
+  if (map.routing === "modular") return routeSnowballModular(start, goal, map).waypoint;
+  if (clear(start, goal, map)) return goal;
+  let route = routes.get(map);
+  if (!route) {
+    const corners = routeCorners(map);
+    const links = corners.map(a => corners.map(b => clear(a, b, map) ? length(a.x - b.x, a.y - b.y) : Infinity));
+    route = { corners, links };
+    routes.set(map, route);
+  }
+  const { corners, links } = route;
+  const costs = corners.map((p) => clear(start, p, map) ? length(p.x - start.x, p.y - start.y) : Infinity);
   const first = corners.map((_, i) => i);
   const visited = new Uint8Array(corners.length);
   let best = Infinity;
@@ -192,9 +213,9 @@ export function routeSnowball(start: Point, goal: Point) {
     visited[next] = 1;
     const p = corners[next];
     const total = costs[next] + length(p.x - goal.x, p.y - goal.y);
-    if (total < best && clear(p, goal)) {
+    if (total < best && clear(p, goal, map)) {
       best = total;
-      waypoint = corners[first[next]];
+      waypoint = { ...corners[first[next]] };
     }
     for (let i = 0; i < costs.length; i++)
       if (!visited[i] && costs[next] + links[next][i] < costs[i]) {

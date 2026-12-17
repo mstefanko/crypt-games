@@ -12,18 +12,20 @@ import {
   runSportsDeterminism,
   runSportsReplayProfile,
 } from "./determinism/sports";
-// Checkpoint 28. Update only after reviewing an intentional rules
-// change. Browser-to-Node parity alone misses regressions shared by both.
+// Checkpoint 29 pins Snowball map identity. The v28 digests were verified
+// after normalizing only the checkpoint version and Snowball map field.
+// Browser-to-Node parity alone misses regressions shared by both.
 const fixtureDigests = {
-  runSnowballBanks: "27986f05d3ad3c8a0adf32254ef307bbc51f26ff8f66e2c121f64dfce9c1df1f",
-  runDeterminism: "406222c9da874fb94cda152a59345bf5da17f7e0cf59d778c08f47081f70e488",
-  runSnowballCombos: "fd522d635ffa5c25ebacbe9aa93d9413fd50a77c8881ce5d54d199c2cf657a65",
-  runSnowballCrossings: "8c526759075cee57d57d5c7fab5eff27f7091a29e0636b2903326fea60fec5c9",
-  runSnowballHeights: "b6cae9dafc3c54a90e95aad7b67e7b5b56f1c68e2576869562c66925c705f13c",
-  plainDodge: "0f441e21a76e72ebfd93f7c744fb78e00b880b36be3cfbc4500b67ac531075e2",
-  // Compared with 6bc8ba1 using the previous checkpoint version, only
-  // Snowball rows change. Indoor Dodge is also pinned independently.
-  runSportsDeterminism: "979eb6b16297f9a1d88fb441c6a192842770b67791794d559dd487e27659981a",
+  runSnowballBanks: "f9d9c55fa39a37476f7d68f35e4bc8d41db2b0bf9ae12776c717a0b65c69cbdb",
+  runDeterminism: "86b17d85eb733b566fba98ad797965c6de5de450c9e734e12b3c3d6baf88fb9d",
+  runSnowballCombos: "d377c35471006fa748238f3f3d0432f37ff621ae2ddbbd811d07192ed2b8ab9e",
+  runSnowballCrossings: "52814cf9d274b95cf938d3b38e3dfb6a1b4937ef6f108c5e972031cc58f92f34",
+  runSnowballHeights: "79ca1c61bf9a24fe67056968826db3424bc7baa48a7e64eed0ad07ad4aa7fe7c",
+  plainDodge: "788fe29b751418da897bbe07a511dc66dc6856a4463b2ecd7d58bbd30eb941de",
+  // MST-201 working sprint baseline. Compared with e183cc84, only the five
+  // human Snowball rows changed: Royale and Teams (default, 2v2, 3v3, 4v4).
+  // Indoor Dodge is also pinned independently.
+  runSportsDeterminism: "050e9998db25055045a6d26af6916bda140fd37dcb94e0e432c0215c6d59aed9",
 };
 function checkFixture(name: keyof typeof fixtureDigests, result: unknown) {
   expect(createHash("sha256").update(JSON.stringify(result)).digest("hex"), name)

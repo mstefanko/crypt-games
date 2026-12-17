@@ -41,6 +41,7 @@ const sceneKey = (s: Observation) =>
     s.guardian?.outcome,
     s.snowball?.activeIds,
     s.snowball?.winnerId,
+    ...(s.snowballConcealment ? [s.controlledId] : []),
   ]);
 /** Stable transport IDs, plus lifecycle/contact markers. No simulation objects are retained. */
 export function extractPoses(s: Observation): PoseFrame {

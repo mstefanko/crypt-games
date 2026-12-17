@@ -1,3 +1,4 @@
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { Vector3 } from "three";
 import { LIFT_SCALE, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { projectCourt, unprojectCourt } from "../projection";
@@ -15,20 +16,20 @@ const firs = [
   { left: 1093, right: 1523, top: 161, bottom: 993, trunk: 1300 },
 ] as const;
 
-function paintedPoint(x: number, y: number, depth: number): Point {
-  const foot = projectCourt(0, depth, "snowball");
-  return [unprojectCourt(x, foot.y, "snowball").x, depth, foot.y - y];
+function paintedPoint(x: number, y: number, depth: number, map = YARD_MAP): Point {
+  const foot = projectCourt(0, depth, "snowball", map);
+  return [unprojectCourt(x, foot.y, "snowball", map).x, depth, foot.y - y];
 }
 
 export function paintedFir(mesh: WinterMesh, x: number, y: number, width: number, depth: number,
-  height: number, variant: number, color: number, cover = false) {
+  height: number, variant: number, color: number, cover = false, map = YARD_MAP) {
   const { left, right, top, bottom, trunk } = firs[variant % firs.length]!;
-  const foot = projectCourt(x, y, "snowball");
-  const extent = projectCourt(x + width, y, "snowball").x - foot.x;
+  const foot = projectCourt(x, y, "snowball", map);
+  const extent = projectCourt(x + width, y, "snowball", map).x - foot.x;
   const point = (u: number, v: number) => {
     const dx = (u - trunk) * 2 / (right - left);
     return paintedPoint(foot.x + dx * extent, foot.y - (bottom - v) / (bottom - top) * height,
-      y - Math.abs(dx) * depth * .27);
+      y - Math.abs(dx) * depth * .27, map);
   };
   // Only the playable fir needs a lower band for the depth adjustment.
   const rows = [bottom + 4, top - 4];
@@ -48,28 +49,28 @@ export function cabinChimney(p: Cabin): Point {
   return [p.x - p.width * .28, p.y + 4.45, p.height];
 }
 
-export function lodgePoint(p: Cabin, u: number, v: number): Point {
+export function lodgePoint(p: Cabin, u: number, v: number, map = YARD_MAP): Point {
   const front = p.y + p.depth / 2;
   const [cx, cy, height] = cabinChimney(p);
-  const chimney = projectCourt(cx, cy, "snowball");
-  const floor = projectCourt(p.x, front, "snowball");
-  const left = projectCourt(p.x - p.width / 2 - 1.8, front, "snowball").x;
-  const right = projectCourt(p.x + p.width / 2 + 1.8, front, "snowball").x;
+  const chimney = projectCourt(cx, cy, "snowball", map);
+  const floor = projectCourt(p.x, front, "snowball", map);
+  const left = projectCourt(p.x - p.width / 2 - 1.8, front, "snowball", map).x;
+  const right = projectCourt(p.x + p.width / 2 + 1.8, front, "snowball", map).x;
   const x = u < lodge.chimney
     ? chimney.x + (u - lodge.chimney) / (lodge.chimney - lodge.left) * (chimney.x - left)
     : chimney.x + (u - lodge.chimney) / (lodge.right - lodge.chimney) * (right - chimney.x);
   const y = floor.y + (v - lodge.bottom) / (lodge.bottom - lodge.top) * (floor.y - chimney.y + height);
   const roof = Math.min(1, Math.max(0, (lodge.eaves - v) / (lodge.eaves - lodge.ridge)));
-  return paintedPoint(x, y, front + roof * (cy - front));
+  return paintedPoint(x, y, front + roof * (cy - front), map);
 }
 
-export function paintedLodge(mesh: WinterMesh, p: Cabin) {
+export function paintedLodge(mesh: WinterMesh, p: Cabin, map = YARD_MAP) {
   const rows = [lodge.bottom + 4, 910, 768, lodge.eaves, lodge.ridge, lodge.top - 4];
   for (let i = 1; i < rows.length; i++) {
     const lower = rows[i - 1]!, upper = rows[i]!;
     for (const [a, b] of [[lodge.left - 4, lodge.chimney], [lodge.chimney, lodge.right + 4]]) {
-      mesh.paintedQuad(lodgePoint(p, a, lower), lodgePoint(p, b, lower),
-        lodgePoint(p, b, upper), lodgePoint(p, a, upper),
+      mesh.paintedQuad(lodgePoint(p, a, lower, map), lodgePoint(p, b, lower, map),
+        lodgePoint(p, b, upper, map), lodgePoint(p, a, upper, map),
         [atlasUV(a, lower), atlasUV(b, lower), atlasUV(b, upper), atlasUV(a, upper)],
         0xf4edfa, [p.x, p.y + p.depth / 2, 0]);
     }

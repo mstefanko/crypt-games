@@ -35,11 +35,12 @@ afterEach(() => {
   transport.rooms.length = 0;
 });
 
-const profiles = [
+const profiles: { name: string; oneWay: number; jitter: number; sprint?: boolean }[] = [
   { name: "20 ms", oneWay: 10, jitter: 0 },
   { name: "80 ms", oneWay: 40, jitter: 0 },
   { name: "150 ms", oneWay: 75, jitter: 0 },
   { name: "150 ms with jitter", oneWay: 75, jitter: 30 },
+  { name: "150 ms with jitter and sprint to jog", oneWay: 75, jitter: 30, sprint: true },
 ];
 
 describe.each(["snowball", "snowball-teams"] as const)(
@@ -47,7 +48,7 @@ describe.each(["snowball", "snowball-teams"] as const)(
   (sport) => {
     it.each(profiles)(
       "settles remote stops through $name RTT",
-      async ({ oneWay, jitter }) => {
+      async ({ oneWay, jitter, sprint }) => {
         let now = 0;
         vi.spyOn(performance, "now").mockImplementation(() => now);
         vi.stubGlobal("sessionStorage", {
@@ -69,6 +70,15 @@ describe.each(["snowball", "snowball-teams"] as const)(
           authority.advance();
         const runner = authority.peers.get("p0")!.playerId;
         const sign = sport === "snowball" ? -1 : 1;
+        if (sprint) {
+          const saved = authority.session.capture();
+          const runnerState = saved.state.players.find(p => p.id === runner)!;
+          Object.assign(runnerState, { x: 160 * FIXED, y: -64 * FIXED });
+          for (const p of saved.state.players) {
+            if (p !== runnerState && p.y < 0) p.y = 64 * FIXED;
+          }
+          authority.session.restore(saved);
+        }
         const clients = [];
         for (let i = 0; i < authority.capacity; i++) {
           const id = `p${i}`;
@@ -145,12 +155,12 @@ describe.each(["snowball", "snowball-teams"] as const)(
               const moveX =
                 i !== 0
                   ? 0
-                  : now >= 1800 && now < 2300
+                  : !sprint && now >= 1800 && now < 2300
                     ? sign
                     : now >= 3000 && now % 1000 < 300
                       ? sign * (Math.floor(now / 1000) % 2 ? 1 : -1)
                       : 0;
-              client.step({ moveX });
+              client.step({ moveX, ...(sprint && { sprintHeld: now < 3000 || (!!moveX && now % 1000 < 170) }) });
               if (i < 2) capture();
             },
             () => {
@@ -207,6 +217,8 @@ describe.each(["snowball", "snowball-teams"] as const)(
           if (now < clientAt) continue;
           clientAt += TICK_MS;
           const draws = clients.map((c) => c.draw());
+          // The runner holds sprint from the first sample, including the neutral latch.
+          if (sprint && now >= 2000 && now < 2020) expect(clients[0].client.inputNeutralPending).toBe(false);
           if (!draws[0] || !draws[1] || now % 1000 >= 940) continue;
           const [local, remote] = draws;
           const actor = (observation: Observation, id: string) =>
@@ -250,9 +262,11 @@ describe.each(["snowball", "snowball-teams"] as const)(
           );
           expect(predictedOvershoot).toBeGreaterThan(5);
           expect(maxOvershoot).toBeLessThan(predictedOvershoot);
-          expect(maxOvershoot).toBeLessThanOrEqual(
-            oneWay <= 40 ? 3.2 : jitter ? 12 : 9,
-          );
+          const jogLimit = oneWay <= 40 ? 3.2 : jitter ? 12 : 9;
+          // The delayed replica can still be carrying the sprint level when
+          // authority has already switched to jog or stopped.
+          expect(maxOvershoot).toBeLessThanOrEqual(sprint ? jogLimit * 1.25 : jogLimit);
+          if (sprint) expect(run.at(-1)!.position).toBeCloseTo(end, 1);
           expect(maxBackwardStep).toBeLessThanOrEqual(oneWay <= 40 ? 2 : 3);
         }
       },
@@ -316,6 +330,31 @@ describe.each(["snowball", "snowball-teams"] as const)(
       const bot = pose(606, 194);
       motion.ingest(bot, 100, [{ ...controller, active: false }]);
       expect(motion.draw(moving, moving, 101, 80)).toBe(moving);
+    });
+
+    it("uses measured sprint and jog steps to bound delayed stop projections", () => {
+      const { motion, controller, pose, player } = fixture();
+      const snapshot = (tick: number, x: number, speed: number) => {
+        const s = pose(tick, x);
+        player(s).vx = speed * FIXED;
+        return s;
+      };
+      motion.reset();
+      motion.ingest(snapshot(600, 182, 120), 0, [controller]);
+      // 12 units in 6 ticks exceeds the jog plausibility bound of 11.6.
+      motion.ingest(snapshot(606, 194, 120), 100, [controller], { [controller.playerId]: 1 });
+      const predictedSprint = snapshot(618, 217, 120);
+      expect(player(motion.draw(predictedSprint, predictedSprint, 101, 150)).x / FIXED).toBe(196);
+
+      motion.ingest(snapshot(609, 199, 96), 150, [controller], { [controller.playerId]: 1 });
+      const predictedJog = snapshot(621, 222, 96);
+      expect(player(motion.draw(predictedJog, predictedJog, 151, 150)).x / FIXED).toBeCloseTo(200.6, 2);
+
+      motion.ingest(snapshot(612, 200.6, 0), 200, [controller]);
+      const stopped = motion.draw(predictedJog, predictedJog, 201, 150);
+      expect(player(stopped)).toMatchObject({ x: Math.round(200.6 * FIXED), vx: 0 });
+      player(predictedJog).slideRecovery = 3;
+      expect(motion.draw(predictedJog, predictedJog, 202, 150)).toBe(predictedJog);
     });
 
     it("keeps a remote stop correction and its held ball inside the cut", () => {

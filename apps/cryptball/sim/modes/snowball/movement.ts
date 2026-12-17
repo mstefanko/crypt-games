@@ -1,46 +1,74 @@
+import { YARD_MAP, type CompiledSnowballMap, type SnowballBlocker } from "./maps";
 import type { CommandFrame, Player } from "../../contract";
 import { FIXED as F, headingVector, RULES } from "../../rules";
-import { coverTime, snowballTraversalClear, type Point } from "./geometry";
+import { clampSnowballPoint } from "./boundary";
+import { coverTime, type Point } from "./geometry";
+import { routeSnowballModular } from "./navigation";
+import { TRAVERSAL_EXIT, TRAVERSAL_RECOVERY_TICKS, traversalPath } from "./navigation-geometry";
 import {
-  SNOW_BLOCKERS, SNOW_BODY_RADIUS, SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_DEAD_ZONE,
+  SNOW_BODY_RADIUS, SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_DEAD_ZONE,
   SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS,
   SNOWBALL_DUCK_HEIGHT, SNOWBALL_JUMP_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
 } from "./spec";
 
-export const SNOWBALL_CROUCH_SCALE = 0.48;
-export const SNOWBALL_DIVE_RECOVERY_SCALE = 0.4;
+export const SNOWBALL_SPRINT_SPEED = 120 * F;
+const CROUCH_SCALE = 0.48;
+const CHARGE_SCALE = 0.65;
 
-type Traversal = NonNullable<Player["traverse"]>;
-type TraversalPath = Traversal & { endY: number; ticks: number };
-const TRAVERSAL_RECOVERY_TICKS = 10;
-const TRAVERSAL_RUN_IN = 16 * F;
-const TRAVERSAL_EXIT = SNOW_BODY_RADIUS + 2 * F;
-const crossingProps = SNOW_BLOCKERS.filter((prop): prop is typeof prop & { id: Traversal["id"] } =>
-  prop.id === "yard-mound" || prop.id === "yard-crib" || prop.id === "yard-shed");
+type GroundPace = {
+  sprintHeld?: boolean;
+  bot: boolean;
+  ducking?: boolean;
+  packing: boolean;
+  chargeTicks?: number;
+  throwing: boolean;
+};
 
-export function snowballTraversalTicks(id: Traversal["id"]) {
-  return id === "yard-shed" ? 24 : 20;
+export function snowballGroundSpeed(p: Player, pace: GroundPace) {
+  if (p.staggerTicks || pace.packing) return 0;
+  const target = pace.sprintHeld ? SNOWBALL_SPRINT_SPEED : RULES.runSpeed;
+  if (p.slideRecovery) {
+    if (pace.bot) return RULES.runSpeed * 0.4;
+    const dive = !p.snowMove;
+    const landing = (dive ? 25 : p.snowMove === "slide" ? 60 : 80) * F;
+    const elapsed = snowballMoveRecovery(p) - p.slideRecovery + 1;
+    const progress = Math.min(1, elapsed / (dive ? 9 : 6));
+    // Give the belly landing a little more weight so repeated dives cover
+    // less ground than staying in a sprint.
+    const blend = dive ? (progress + progress * progress) / 2 : progress;
+    return Math.round(landing + (target - landing) * blend);
+  }
+  if (pace.ducking) return RULES.runSpeed * CROUCH_SCALE;
+  const chargedSpeed = RULES.runSpeed * CHARGE_SCALE;
+  if (pace.throwing) return chargedSpeed;
+  if (pace.chargeTicks !== undefined) {
+    // Charge ticks count upright aim. Use them to shed the remaining jog pace
+    // when entering a sprint throw, without recording a second charge timer.
+    if (pace.sprintHeld && pace.chargeTicks < 6)
+      return Math.round(chargedSpeed + (RULES.runSpeed - chargedSpeed) * (6 - pace.chargeTicks) / 6);
+    return chargedSpeed;
+  }
+  return target;
 }
 
-function traversalPath(x: number, startY: number, prop: typeof crossingProps[number]): TraversalPath | null {
-  const { id, rect } = prop;
-  const farY = rect.y + rect.height;
-  const near = startY < rect.y;
-  const approach = near ? rect.y - startY : startY - farY;
-  if (approach < SNOW_BODY_RADIUS || approach > SNOW_BODY_RADIUS + TRAVERSAL_RUN_IN ||
-    x < rect.x + 7 * F || x > rect.x + rect.width - 7 * F ||
-    (id === "yard-shed" && Math.abs(x - rect.x - rect.width / 2) > 7 * F)) return null;
-  const endY = near ? farY + TRAVERSAL_EXIT : rect.y - TRAVERSAL_EXIT;
-  if (!snowballTraversalClear({ x, y: startY }, { x, y: endY }, id)) return null;
-  return { id, startY, endY, ticks: snowballTraversalTicks(id) };
+type Traversal = NonNullable<Player["traverse"]>;
+type TraversalPath = NonNullable<ReturnType<typeof traversalPath>>;
+function traversalBlocker(id: string, map: CompiledSnowballMap) {
+  const prop = map.vaults.find(prop => prop.id === id);
+  if (!prop) throw Error("Unknown Snowball traversal");
+  return prop;
+}
+
+export function snowballTraversalTicks(id: Traversal["id"], map = YARD_MAP) {
+  return traversalBlocker(id, map).vault!.ticks;
 }
 
 /** Static approach test. The caller owns command edges and live action eligibility. */
-export function snowballTraversal(p: Pick<Player, "x" | "y">, moveX: number, moveY: number) {
+export function snowballTraversal(p: Pick<Player, "x" | "y">, moveX: number, moveY: number, map = YARD_MAP) {
   if (!Number.isFinite(moveX) || !Number.isFinite(moveY) ||
     moveX ** 2 + moveY ** 2 <= SNOWBALL_DEAD_ZONE ** 2 || moveX ** 2 * 3 > moveY ** 2) return null;
-  for (const prop of crossingProps) {
-    const path = traversalPath(p.x, p.y, prop);
+  for (const prop of map.vaults) {
+    const path = traversalPath(p.x, p.y, prop, map);
     if (path && Math.sign(path.endY - path.startY) === Math.sign(moveY)) return path;
   }
   return null;
@@ -48,21 +76,30 @@ export function snowballTraversal(p: Pick<Player, "x" | "y">, moveX: number, mov
 
 /** Use an aligned crossing only if the landing opens a direct route to the goal.
  * Steering toward a distant bank sent the same Teams starter over the mound every round. */
-export function snowballTraversalShortcut(p: Player, goal: Point, tick: number) {
+export function snowballTraversalShortcut(p: Player, goal: Point, tick: number, map = YARD_MAP) {
   if (!canSnowballDive(p, tick)) return null;
   const moveY = Math.sign(goal.y - p.y);
   if (!moveY || Math.abs(goal.x - p.x) > Math.abs(goal.y - p.y) * 0.75) return null;
-  const path = snowballTraversal(p, 0, moveY);
+  const path = snowballTraversal(p, 0, moveY, map);
   // Ignore a moving target skimming the landing. Commit when it has cleared
   // the exit so that small changes of aim do not send bots straight back.
   if (!path || (goal.y - path.endY) * moveY < 3 * F) return null;
   const exit = { x: p.x, y: path.endY };
   const onward = { x: goal.x - exit.x, y: goal.y - exit.y };
-  return coverTime(exit, onward, 0, SNOW_BODY_RADIUS) === Infinity ? { moveX: 0, moveY, slide: true } : null;
+  return coverTime(exit, onward, 0, SNOW_BODY_RADIUS, map) === Infinity ? { moveX: 0, moveY, slide: true } : null;
 }
 
-function traversalEnd(traverse: Traversal) {
-  const { y, height } = crossingProps.find(({ id }) => id === traverse.id)!.rect;
+/** Walk or issue a live traversal command for the next modular route edge. */
+export function snowballModularBotSteering(p: Player, goal: Point, tick: number, map: CompiledSnowballMap) {
+  const destination = clampSnowballPoint(goal, SNOW_BODY_RADIUS, false, map);
+  const plan = routeSnowballModular(p, destination, map, canSnowballDive(p, tick));
+  if (plan.vault && snowballTraversal(p, 0, plan.vault.moveY, map)?.id === plan.vault.id)
+    return { moveX: 0, moveY: plan.vault.moveY, slide: true };
+  return { waypoint: plan.waypoint };
+}
+
+function traversalEnd(traverse: Traversal, prop: SnowballBlocker) {
+  const { y, height } = prop.rect;
   return traverse.startY < y ? y + height + TRAVERSAL_EXIT : y - TRAVERSAL_EXIT;
 }
 
@@ -78,10 +115,11 @@ function traverseY(startY: number, endY: number, elapsed: number, duration: numb
   return startY + Math.trunc((endY - startY) * elapsed / duration);
 }
 
-export function moveSnowballTraversal(p: Player, substep = 1, substeps = 1) {
+export function moveSnowballTraversal(p: Player, substep = 1, substeps = 1, map = YARD_MAP) {
   const traverse = p.traverse!;
-  const endY = traversalEnd(traverse);
-  const duration = snowballTraversalTicks(traverse.id);
+  const prop = traversalBlocker(traverse.id, map);
+  const endY = traversalEnd(traverse, prop);
+  const duration = prop.vault!.ticks;
   const elapsed = duration - p.slideTicks;
   const previousY = p.y;
   p.y = p.slideTicks ? traverseY(traverse.startY, endY, elapsed * substeps + substep, duration * substeps) : endY;
@@ -92,22 +130,22 @@ export function moveSnowballTraversal(p: Player, substep = 1, substeps = 1) {
   p.distance += Math.abs(p.y - previousY);
 }
 
-export function stopSnowballTraversal(p: Player) {
+export function stopSnowballTraversal(p: Player, map = YARD_MAP) {
   if (!p.traverse) return;
-  p.y = traversalEnd(p.traverse);
+  p.y = traversalEnd(p.traverse, traversalBlocker(p.traverse.id, map));
   p.vx = p.vy = p.slideTicks = p.slideRecovery = 0;
   delete p.traverse;
 }
 
-export function validSnowballTraversal(p: Player) {
+export function validSnowballTraversal(p: Player, map = YARD_MAP) {
   const record = p.traverse;
   if (record === undefined) return true;
   if (!record || typeof record !== "object" || !Number.isSafeInteger(record.startY) ||
     Object.keys(record).length !== 2 || (!p.slideTicks && !p.slideRecovery) ||
     p.rx || p.ry || p.vx || p.slideBallHit || p.charging || p.chargeTicks || p.chargeOrigin !== undefined ||
     p.action !== null || p.buffer !== null) return false;
-  const prop = crossingProps.find(({ id }) => id === record.id);
-  const path = prop && traversalPath(p.x, record.startY, prop);
+  const prop = map.vaults.find(({ id }) => id === record.id);
+  const path = prop && traversalPath(p.x, record.startY, prop, map);
   if (!path || p.heading !== p.slideHeading || p.slideHeading !== (path.endY > path.startY ? 64 : 192)) return false;
   const elapsed = path.ticks - p.slideTicks;
   const expectedY = traverseY(path.startY, path.endY, elapsed, path.ticks);
@@ -120,8 +158,8 @@ export function canSnowballDive(p: Player, tick: number) {
   return !p.slideTicks && !p.slideRecovery && !p.staggerTicks && tick >= p.slideReady;
 }
 
-export function snowballMoveDuration(p: Pick<Player, "traverse" | "snowMove">) {
-  return p.traverse ? snowballTraversalTicks(p.traverse.id) : p.snowMove ? 24 : SNOWBALL_DIVE_TICKS;
+export function snowballMoveDuration(p: Pick<Player, "traverse" | "snowMove">, map = YARD_MAP) {
+  return p.traverse ? snowballTraversalTicks(p.traverse.id, map) : p.snowMove ? 24 : SNOWBALL_DIVE_TICKS;
 }
 
 export function snowballMoveRecovery(p: Pick<Player, "traverse" | "snowMove">) {
@@ -149,8 +187,7 @@ export function startSnowballMove(p: Player, tick: number, heading: number, c: C
 
 function snowballDiveSpeed(p: Pick<Player, "slideTicks">) {
   const remaining = (p.slideTicks - 1) / (SNOWBALL_DIVE_TICKS - 1);
-  // Brake sharply from takeoff to the belly landing. Travel plus slowed
-  // recovery covers slightly less ground than running for the same time.
+  // Brake sharply from takeoff to the belly landing.
   return Math.round(F * (25 + 345 * remaining * remaining));
 }
 
@@ -182,7 +219,7 @@ export function advanceSnowballDive(p: Player) {
 }
 
 /** Checkpoint counters are sampled after the current movement tick. */
-export function validSnowballDiveTiming(p: Player, tick: number) {
+export function validSnowballDiveTiming(p: Player, tick: number, map = YARD_MAP) {
   if (p.snowMove !== undefined && (!["slide", "jump", "hop"].includes(p.snowMove) ||
     p.traverse || (!p.slideTicks && !p.slideRecovery))) return false;
   if (p.snowMove && p.slideTicks) {
@@ -196,7 +233,7 @@ export function validSnowballDiveTiming(p: Player, tick: number) {
   const start = p.slideReady - SNOWBALL_DIVE_REUSE_TICKS;
   if (start < 1 || start > tick) return false;
   const spent = tick - start + 1;
-  const duration = snowballMoveDuration(p);
+  const duration = snowballMoveDuration(p, map);
   const recovery = snowballMoveRecovery(p);
   if (p.slideTicks) return p.slideRecovery === 0 && p.slideTicks === duration - spent;
   if (p.slideRecovery) return spent >= duration &&
@@ -221,8 +258,8 @@ export function validSnowballLaunch(p: Player, height: number, charge: number) {
     height === snowballComboHeight(release) && charge <= SNOWBALL_COMBO_CAP;
 }
 
-export function stopSnowballMove(p: Player) {
-  stopSnowballTraversal(p);
+export function stopSnowballMove(p: Player, map = YARD_MAP) {
+  stopSnowballTraversal(p, map);
   p.vx = p.vy = p.slideTicks = p.slideRecovery = 0;
   delete p.snowMove;
 }

@@ -1,20 +1,16 @@
-import { FIXED as F } from "../../rules";
 import type { Point } from "./geometry";
-import { SNOW_BODY_RADIUS, SNOW_CORNER_CUT, SNOW_HALF_LENGTH, SNOW_HALF_WIDTH } from "./spec";
+import { YARD_MAP, type CompiledSnowballMap } from "./maps";
+import { snowballClearingLimits } from "./maps/compile";
+import { SNOW_BODY_RADIUS } from "./spec";
 
-function clearingLimits(inset: number, strict = false) {
-  const margin = strict ? 1 : 0;
-  return {
-    x: SNOW_HALF_LENGTH * F - inset - margin,
-    y: SNOW_HALF_WIDTH * F - inset - margin,
-    diagonal: (SNOW_HALF_LENGTH + SNOW_HALF_WIDTH - SNOW_CORNER_CUT) * F - Math.ceil(inset * Math.SQRT2) - margin,
-  };
+function clearingLimits(inset: number, strict: boolean, map: CompiledSnowballMap) {
+  return snowballClearingLimits(map.bounds, inset, Number(strict));
 }
 
-export const SNOW_BODY_DIAGONAL = clearingLimits(SNOW_BODY_RADIUS).diagonal;
+export const SNOW_BODY_DIAGONAL = clearingLimits(SNOW_BODY_RADIUS, false, YARD_MAP).diagonal;
 
-export function snowballContains(point: Point, inset = 0, strict = false) {
-  const limits = clearingLimits(inset);
+export function snowballContains(point: Point, inset = 0, strict = false, map = YARD_MAP) {
+  const limits = clearingLimits(inset, false, map);
   const x = Math.abs(point.x), y = Math.abs(point.y);
   return strict
     ? x < limits.x && y < limits.y && x + y < limits.diagonal
@@ -22,8 +18,8 @@ export function snowballContains(point: Point, inset = 0, strict = false) {
 }
 
 /** Closest fixed-point point on the clearing, with an odd excess removed from x. */
-export function clampSnowballPoint(point: Point, inset = 0, strict = false): Point {
-  const limits = clearingLimits(inset, strict);
+export function clampSnowballPoint(point: Point, inset = 0, strict = false, map = YARD_MAP): Point {
+  const limits = clearingLimits(inset, strict, map);
   const absX = Math.abs(point.x), absY = Math.abs(point.y);
   let x = Math.min(absX, limits.x), y = Math.min(absY, limits.y);
   if (x + y > limits.diagonal) {
@@ -35,9 +31,9 @@ export function clampSnowballPoint(point: Point, inset = 0, strict = false): Poi
 }
 
 /** First outward contact in 16-bit fractional time, or Infinity for no contact. */
-export function snowballBoundaryTime(start: Point, motion: Point, inset = 0) {
-  if (!snowballContains(start, inset)) return 0;
-  const limits = clearingLimits(inset);
+export function snowballBoundaryTime(start: Point, motion: Point, inset = 0, map = YARD_MAP) {
+  if (!snowballContains(start, inset, false, map)) return 0;
+  const limits = clearingLimits(inset, false, map);
   let first = Infinity;
   for (const sign of [-1, 1]) {
     const dx = sign * motion.x, dy = sign * motion.y;

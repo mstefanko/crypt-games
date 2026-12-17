@@ -1,5 +1,7 @@
 import type { Observation } from "./contract";
 import { FIXED } from "../sim/rules";
+import { snowballHeightAt, teamSnowballFlight } from "../sim/modes/snowball/flight";
+import { snowballProjectileVisible } from "./snowball-concealment";
 import { SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "../sim/modes/snowball/spec";
 
 type Pass = { along: number; across: number; played: boolean };
@@ -49,11 +51,16 @@ export class SnowballClosePass {
       next.set(key, { along, across, played });
     };
     for (const shot of s.snowball?.shots ?? []) {
-      if (shot.ownerId !== player.id) track(`${shot.ownerId}:${shot.sequence}`, shot);
+      if (shot.ownerId === player.id) continue;
+      const height = snowballHeightAt(shot.z, shot.expiresTick - shot.spawnTick, s.tick - shot.spawnTick);
+      if (snowballProjectileVisible(s, shot.ownerId, shot, height)) track(`${shot.ownerId}:${shot.sequence}`, shot);
     }
     for (const ball of s.dodge?.balls ?? []) {
-      if (!ball.retired && ball.mode.state === "hostile-flight" && ball.mode.attackingTeam !== player.team)
-        track(`${ball.id}:${ball.mode.throwId}`, ball.physical);
+      const { mode, physical } = ball;
+      if (ball.retired || mode.state !== "hostile-flight" || mode.attackingTeam === player.team) continue;
+      const flight = teamSnowballFlight(physical, s.tick - mode.releaseTick, physical);
+      const height = snowballHeightAt(flight.z, flight.duration, flight.age);
+      if (snowballProjectileVisible(s, mode.passerId, physical, height)) track(`${ball.id}:${mode.throwId}`, physical);
     }
     this.previous = next;
     return cue;

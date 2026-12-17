@@ -1,5 +1,5 @@
 import { cameraBasis, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
-import { SNOW_CLEARING } from "../sim/modes/snowball/spec";
+import { YARD_MAP } from "../sim/modes/snowball/maps";
 import type { SportId } from "./contract";
 import { projectCourt, screenVectorToWorld, unprojectCourt, VIEW } from "./projection";
 
@@ -46,6 +46,7 @@ export const snowballPresetValues = {
   Isometric: { tilt: 45, rotation: 35, zoom: 100 },
 } as const satisfies Record<SnowballPreset, SnowballCameraValues>;
 
+// All compiled maps share the projected world origin. Stock cuts rotate around that point.
 const pivot = projectCourt(0, 0, "snowball");
 function basisForAngles({ tilt, rotation }: SnowballCameraValues) {
   return cameraBasis(tilt, rotation, pivot.x, pivot.y);
@@ -74,27 +75,26 @@ export function createSnowballCameraResolver() {
   };
 }
 
-export function projectSnowballCourt(basis: CameraBasis, x: number, y: number, sport: SportId, lift = 0) {
-  const art = projectCourt(x, y, sport);
+export function projectSnowballCourt(basis: CameraBasis, x: number, y: number, sport: SportId, lift = 0, map = YARD_MAP) {
+  const art = projectCourt(x, y, sport, map);
   return basis.project(art.x, art.y, lift);
 }
 
 export function snowballScreenDirection(basis: CameraBasis, x: number, y: number, sport: SportId,
-  player?: Readonly<{ x: number; y: number }>) {
-  if (basis.standard || !player) return screenVectorToWorld(x, y, sport);
-  const screen = projectSnowballCourt(basis, player.x / 256, player.y / 256, sport);
+  player?: Readonly<{ x: number; y: number }>, map = YARD_MAP) {
+  if (basis.standard || !player) return screenVectorToWorld(x, y, sport, map);
+  const screen = projectSnowballCourt(basis, player.x / 256, player.y / 256, sport, 0, map);
   const art = basis.ground(screen.x + x, screen.y + y);
-  const world = unprojectCourt(art.x, art.y, sport);
+  const world = unprojectCourt(art.x, art.y, sport, map);
   const dx = world.x - player.x / 256, dy = world.y - player.y / 256;
   const length = Math.hypot(dx, dy);
   return length > 1e-9 ? { x: dx / length, y: dy / length } : { x: 0, y: 0 };
 }
 
-const clearing = SNOW_CLEARING.map(p => projectCourt(p.x, p.y, "snowball"));
-export function snowballClearingBounds(basis: CameraBasis) {
+export function snowballClearingBounds(basis: CameraBasis, map = YARD_MAP) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  for (const point of clearing) {
-    const p = basis.project(point.x, point.y);
+  for (const point of map.boundary) {
+    const p = projectSnowballCourt(basis, point.x / 256, point.y / 256, "snowball", 0, map);
     left = Math.min(left, p.x);
     top = Math.min(top, p.y);
     right = Math.max(right, p.x);
@@ -113,15 +113,17 @@ function mix(value: number, standard: number, weight: number) {
   return value + (standard - value) * weight;
 }
 
-export function snowballVistaRear(basis: CameraBasis) {
+export function snowballVistaRear(basis: CameraBasis, map = YARD_MAP) {
+  if (map !== YARD_MAP) return snowballClearingBounds(basis, map).top - 14;
   return basis.standard ? 120 : mix(snowballClearingBounds(basis).top - 14, 120, snowballStandardBlend(basis));
 }
 
 export const SNOWBALL_STANDARD_FRAME_TOP = 25;
 export const SNOWBALL_STANDARD_FRAME_BOTTOM = 368;
 
-export function snowballFrame(basis: CameraBasis, bounds = snowballClearingBounds(basis)) {
-  const weight = snowballStandardBlend(basis);
+export function snowballFrame(basis: CameraBasis, bounds: ReturnType<typeof snowballClearingBounds> | undefined = undefined, map = YARD_MAP) {
+  bounds ??= snowballClearingBounds(basis, map);
+  const weight = map === YARD_MAP ? snowballStandardBlend(basis) : 0;
   // Room for labels and jumping athletes at the far edge, plus foreground controls.
   const left = mix(bounds.left - 44, 0, weight);
   const right = mix(bounds.right + 44, VIEW.width, weight);

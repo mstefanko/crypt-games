@@ -1,3 +1,4 @@
+import { YARD_MAP } from "../sim/modes/snowball/maps";
 import type { CryptballEvent, SportId } from "./contract";
 
 /** Put the two simulation vocabularies on the same effects path. */
@@ -28,11 +29,13 @@ export function snowballAudioEvent(event: CryptballEvent, sport: SportId): Crypt
   }
 }
 
-export function snowballSplatMaterial(event: CryptballEvent) {
+export function snowballSplatMaterial(event: CryptballEvent, map = YARD_MAP) {
   // This contact is confirmed, but Teams omits the target for both friendly
   // and immune interceptions. Use the same muted deflection for both.
   if (event.contact === "body") return event.playerId ? "body" : "deflection";
-  switch (event.coverId) {
+  switch (map.cover.find(cover => cover.id === event.coverId)?.kind) {
+    case "lodge.wall-long.v1":
+    case "lodge.wall-side.v1":
     case "yard-cabin":
     case "yard-crib":
     case "yard-shed":

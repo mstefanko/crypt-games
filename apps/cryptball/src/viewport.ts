@@ -1,3 +1,4 @@
+import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import {
   SNOWBALL_STANDARD_FRAME_BOTTOM, SNOWBALL_STANDARD_FRAME_TOP, snowballClearingBounds, snowballFrame,
@@ -42,7 +43,7 @@ const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 export function cryptballViewport(
   width: number, height: number, sport: SportId,
   follow: boolean, insets: ViewportInsets = ZERO_INSETS, basis: CameraBasis = STANDARD_CAMERA,
-  zoom = 1, followMagnification = follow,
+  zoom = 1, followMagnification = follow, map?: CompiledSnowballMap,
 ) {
   width = Number.isFinite(width) ? Math.max(1, width) : 1;
   height = Number.isFinite(height) ? Math.max(1, height) : 1;
@@ -52,9 +53,10 @@ export function cryptballViewport(
   const safeHeight = Math.max(1, height - safeTop - insets.bottom);
   const winter = sport === "snowball" || sport === "snowball-teams";
   const magnified = winter && followMagnification && zoom > 1;
-  const clearing = winter && (!basis.standard || magnified) ? snowballClearingBounds(basis) : undefined;
+  const modular = map !== undefined && map !== YARD_MAP;
+  const clearing = winter && (!basis.standard || magnified || modular) ? snowballClearingBounds(basis, map) : undefined;
   const top = SPORT_FRAME_TOP[sport];
-  const arena = clearing && !basis.standard ? snowballFrame(basis, clearing) :
+  const arena = clearing && (!basis.standard || modular) ? snowballFrame(basis, clearing, map) :
     { x: 0, y: top, width: VIEW.width, height: SPORT_FRAME_HEIGHT[sport] - top };
   const fit = Math.min(safeWidth / arena.width, safeHeight / arena.height);
   // Reserve foreground below the clearing for touch controls in overview.
@@ -96,7 +98,7 @@ export function cryptballViewport(
       : { min: center, max: center };
   }
   return {
-    css: { width, height }, sport, basis, zoom, size, scale, backingScale, arena, focus, overview,
+    css: { width, height }, sport, basis, zoom, map, size, scale, backingScale, arena, focus, overview,
     mode,
     limits: {
       x: limits(arena.x, arena.width, focus.x, focus.width, overview.x),

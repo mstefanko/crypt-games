@@ -1,3 +1,5 @@
+import { YARD_MAP } from "../sim/modes/snowball/maps";
+import { observedSnowballMap } from "./snowball-map-view";
 import { quantizeCommand } from "../protocol";
 import { canSnowballDive, snowballComboOpen, snowballTraversal } from "../sim/modes/snowball/movement";
 import { SNOWBALL_DEAD_ZONE, SNOWBALL_FAKE_RESET_TICKS } from "../sim/modes/snowball/spec";
@@ -5,6 +7,12 @@ import type { CommandFrame, Observation } from "./contract";
 import { aimHeading, screenVectorToWorld, unprojectCourt } from "./projection";
 
 type Point = { x: number; y: number };
+
+export function snowballSprintHeld(keys: ReadonlySet<string>, padHeld: boolean, touchMove?: Point) {
+  return keys.has("ShiftLeft") || keys.has("ShiftRight") || padHeld ||
+    (!!touchMove && Math.hypot(touchMove.x, touchMove.y) >= 0.9);
+}
+
 export type SnowballTraversalCue = NonNullable<ReturnType<typeof snowballTraversal>> & { x: number };
 type Source = "key" | "pointer" | "pad" | "touch";
 type Strike = Pick<CommandFrame, "strikePressed" | "strikeHeld" | "strikeReleased">;
@@ -30,9 +38,7 @@ export function snowballInputState(state: Observation) {
   };
 }
 
-export function snowballTraversalAction(id: SnowballTraversalCue["id"]) {
-  return id === "yard-shed" ? "climb" : "vault";
-}
+export { snowballTraversalAction } from "./snowball-map-view";
 
 export function snowballDiveAvailable(state: Observation, input = snowballInputState(state)) {
   const { player, live, committed } = input;
@@ -48,7 +54,7 @@ export function snowballTraversalCue(state: Observation, movement: Pick<CommandF
   const { player } = input;
   if (!player || !snowballDiveAvailable(state, input)) return null;
   const move = quantizeCommand(movement);
-  const path = snowballTraversal(player, move.moveX ?? 0, move.moveY ?? 0);
+  const path = snowballTraversal(player, move.moveX ?? 0, move.moveY ?? 0, observedSnowballMap(state));
   return path && { ...path, x: player.x };
 }
 
@@ -71,10 +77,10 @@ export function snowballComboHand(raw: Observation, confirmed: Observation | nul
 
 export function snowballPointerHeading(
   point: Point, player: Point, sport: Observation["sportId"],
-  inverse: (point: Point) => Point, normalize: (point: Point) => Point,
+  inverse: (point: Point) => Point, normalize: (point: Point) => Point, map = YARD_MAP,
 ) {
   const art = normalize(inverse(point));
-  const world = unprojectCourt(art.x, art.y, sport);
+  const world = unprojectCourt(art.x, art.y, sport, map);
   return aimHeading(world.x - player.x / 256, world.y - player.y / 256);
 }
 
@@ -256,6 +262,7 @@ export class SnowballInput {
     frame = takeoff ? { ...other, [move]: true } : other;
     if (blocked) {
       this.disarmPrimary();
+      if (!latched) delete frame.sprintHeld;
       return { ...frame, pack: false };
     }
 
@@ -286,7 +293,8 @@ export class SnowballInput {
       // Keep the local rearm delay even if the scheduler drops this edge.
       this.fakeRecovery = { sport: raw.sportId, athlete: raw.controlledId, round: raw.dodge?.round,
         until: this.sample + SNOWBALL_FAKE_RESET_TICKS };
-      return { moveX: frame.moveX, moveY: frame.moveY, aim: frame.aim, strikeHeld: false, fake: true };
+      return { moveX: frame.moveX, moveY: frame.moveY, aim: frame.aim,
+        ...(frame.sprintHeld !== undefined && { sprintHeld: frame.sprintHeld }), strikeHeld: false, fake: true };
     }
 
     // The next command runs on the next simulation tick at the earliest.

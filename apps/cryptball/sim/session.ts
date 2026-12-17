@@ -11,6 +11,7 @@ export { COURT, ROSTER, TUNING, SPEC_VERSION } from "./spec";
 import { matchConfig, type MatchConfig } from "./spec";
 import { CHECKPOINT_VERSION } from "./contract";
 import { validateCheckpoint } from "./checkpoint";
+import { expireSnowballSightings } from "./modes/snowball/vision";
 import { DeterministicRandom } from "@onepage/game-simulation/random";
 import { validateTick } from "@onepage/game-simulation/tick-deadline";
 import type {
@@ -46,6 +47,9 @@ import type { GuardianWeapon } from "./modes/crypt-guardian/types";
 import { isSportId, isSnowballSport, sportTeamSize, isCooperativeSport, sportHasSpecials, sportPlayerCount, supportsPassControlTransfer, usesDodgeRules } from "./sports-spec";
 import { clearSnowTeamInput, resetDodge } from "./modes/crypt-dodge";
 import { validSnowTeamRoster } from "./modes/crypt-dodge/spec";
+import { YARD_MAP, resolveSnowballMap, type CompiledSnowballMap } from "./modes/snowball/maps";
+export { getSnowballMap, resolveSnowballMap } from "./modes/snowball/maps";
+export type { CompiledSnowballMap, SnowballMapId, SnowballMapIdentity } from "./modes/snowball/maps";
 import { clearSnowballInput, isSnowballId } from "./modes/snowball";
 export * from "./modes/snowball/spec";
 export type * from "./modes/snowball/types";
@@ -80,6 +84,8 @@ export function createInitialState(
   seed?: number,
   snowballActiveIds?: string[],
   snowballTeam?: Team,
+  snowballMap?: CompiledSnowballMap,
+  snowballConcealment = false,
 ): State {
   if (!isSportId(sportId)) throw Error("Invalid sport");
   validateTeamSelection(teamIds);
@@ -96,6 +102,14 @@ export function createInitialState(
   if (snowballTeam !== undefined &&
       (sportId !== "snowball-teams" || (snowballTeam !== 0 && snowballTeam !== 1)))
     throw Error("Invalid Snowball team");
+  if (snowballMap !== undefined && (!snowballMap || !isSnowballSport(sportId) ||
+      resolveSnowballMap(snowballMap.identity) !== snowballMap))
+    throw Error("Unsupported Snowball map for sport");
+  const map = isSnowballSport(sportId) ? snowballMap ?? YARD_MAP : undefined;
+  if (typeof snowballConcealment !== "boolean" || (snowballConcealment && map?.identity.id !== "lantern-lodge"))
+    throw Error("Snowball concealment requires Lantern Lodge");
+  if (map && !(sportId === "snowball" ? map.royale[roster.length] : map.teams[roster.length / 2]))
+    throw Error("Unsupported Snowball roster for map");
   const localTeam = snowballTeam ?? 0;
   const teamSize = sportTeamSize(sportId);
   const localId = roster.find(id => (Number(id.slice(7)) < teamSize ? 0 : 1) === localTeam)!;
@@ -112,6 +126,8 @@ export function createInitialState(
     hockey: null,
     dodge: null,
     snowball: null,
+    ...(map ? { snowballMap: map.identity } : {}),
+    ...(snowballConcealment ? { snowballConcealment: { lastSeen: {} } } : {}),
     guardian: null,
     config: matchConfig(config),
     tick: 0,
@@ -229,13 +245,14 @@ export function stepState(
     "guard",
     "check",
     "duckHeld",
+    "sprintHeld",
   ];
   for (const frame of Object.values(frames)) {
     if (
       !frame ||
       typeof frame !== "object" ||
       Array.isArray(frame) ||
-      (frame.duckHeld !== undefined && !isSnowballSport(s.sportId)) ||
+      ((frame.duckHeld !== undefined || frame.sprintHeld !== undefined) && !isSnowballSport(s.sportId)) ||
       (frame.pack !== undefined && !isSnowballSport(s.sportId)) ||
       (frame.fake !== undefined && !isSnowballSport(s.sportId)) ||
       ((frame.skid !== undefined || frame.jump !== undefined) && !isSnowballSport(s.sportId)) ||
@@ -275,6 +292,7 @@ export function stepState(
       if (n !== undefined && (!Number.isFinite(n) || Math.abs(n) > 65536))
         throw Error("Invalid command");
   s.tick++;
+  expireSnowballSightings(s);
   const humanCommands = new Map<string, CommandFrame>();
   for (const controller of s.controllers) {
     if (!controller.active) continue;
@@ -454,6 +472,10 @@ export function createCryptballSession(
     /** Stable seats at kickoff. A roster for Snowball Teams makes every athlete human-only. */
     snowballActiveIds?: string[];
     snowballTeam?: Team;
+    /** Trusted compiled map for headless Snowball or Snowball Teams. Defaults to Yard. */
+    snowballMap?: CompiledSnowballMap;
+    /** Opt into the local Lantern Lodge visibility trial. */
+    snowballConcealment?: boolean;
     guardianPractice?: { weapon?: GuardianWeapon; immortal?: boolean };
   } = {},
 ): CryptballSession {
@@ -465,6 +487,8 @@ export function createCryptballSession(
     options.seed,
     options.snowballActiveIds,
     options.snowballTeam,
+    options.snowballMap,
+    options.snowballConcealment,
   );
   if (options.guardianPractice)
     configureGuardianPractice(state, options.guardianPractice);
@@ -581,6 +605,12 @@ export function createCryptballSession(
     },
     restore(value) {
       const staged = validateCheckpoint(value, rng.capture());
+      if (!!staged.state.snowballConcealment !== !!state.snowballConcealment ||
+          (state.snowballConcealment && staged.state.sportId !== state.sportId))
+        throw Error("Checkpoint Snowball concealment differs from the session rules");
+      if (isSnowballSport(staged.state.sportId) && state.snowballMap &&
+          staged.state.snowballMap?.digest !== state.snowballMap.digest)
+        throw Error("Checkpoint Snowball map differs from the session map");
       const stagedRng = new DeterministicRandom(
         staged.rng.streams.map(({ owner, name, seed }) => ({
           owner,

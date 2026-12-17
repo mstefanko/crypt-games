@@ -69,12 +69,12 @@ export function paintClassicLamps(ground: Graphics, hardware: Graphics) {
   }
 }
 
-export function paintClassicCrossing(g: Graphics, prop: Crossing): Area[] {
+export function paintClassicCrossing(g: Graphics, prop: Crossing, project = projectCourt): Area[] {
   const { x, y, width, depth, height } = prop;
   const w = width / 2, d = depth / 2;
-  const origin = projectCourt(x, y + d, "snowball");
+  const origin = project(x, y + d, "snowball");
   const drawPoint = ([dx, dy, h]: Point) => {
-    const foot = projectCourt(x + dx, y + dy, "snowball");
+    const foot = project(x + dx, y + dy, "snowball");
     return { x: foot.x - origin.x, y: foot.y - origin.y - h };
   };
   const face = (color: number, ...vertices: Point[]) => {

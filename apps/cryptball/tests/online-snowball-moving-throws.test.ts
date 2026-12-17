@@ -6,7 +6,8 @@ import {
 } from "../protocol";
 import type { CommandFrame } from "../sim/contract";
 import { SNOWBALL_APEX_HEIGHT } from "../sim/modes/snowball/spec";
-import { FIXED as F } from "../sim/rules";
+import { SNOWBALL_SPRINT_SPEED } from "../sim/modes/snowball/movement";
+import { RULES, FIXED as F } from "../sim/rules";
 import { createCryptballSession } from "../sim/session";
 import { confirmedCombatPresentation } from "../src/online/confirmed-combat";
 import { InputScheduler, replaySchedule } from "../src/online/input-scheduler";
@@ -37,17 +38,17 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws online"
   it("replays reordered timing from a late start, retains held input and launches once for all viewers", () => {
     const { room, id, player, outgoing } = fixture();
     const base = room.session.getTick();
-    const start = outgoing(1, base, { jump: true, moveX: 1, aim: 128, strikePressed: true, strikeHeld: true });
+    const start = outgoing(1, base, { jump: true, moveX: 1, aim: 128, strikePressed: true, strikeHeld: true, sprintHeld: true });
     expect(room.receive("p0", start)).toBe(true);
     const scheduled = room.snapshot("p0", []);
     expect(replaySchedule([start], scheduled.dispositions)[0].tick).toBe(base + 1);
     room.advance();
 
-    const release = outgoing(2, base + 4, { moveX: -1, aim: 128, strikeReleased: true });
+    const release = outgoing(2, base + 4, { moveX: -1, aim: 128, strikeReleased: true, sprintHeld: true });
     expect(room.receive("p0", release)).toBe(true);
     const during = decodeSnapshot(encodeSnapshot(room.snapshot("p0", [])));
     expect(during).toMatchObject({ build: BUILD, version: PROTOCOL });
-    expect(during.remote.p0).toMatchObject({ moveX: 1, strikeHeld: true });
+    expect(during.remote.p0).toMatchObject({ moveX: 1, strikeHeld: true, sprintHeld: true });
     expect(during.remote.p0.jump).toBeUndefined();
     const sim = createCryptballSession({ sportId });
     sim.restore(during.checkpoint);
@@ -81,6 +82,68 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws online"
     expect(room.receive("p0", release)).toBe(false);
     for (let i = 0; i < 12; i++) room.advance();
     expect(room.session.drainEvents().some(e => e.type === launches[0].type && e.playerId === id)).toBe(false);
+  });
+
+  it("holds sprint across empty packet slots and sheds it on old or expired releases", () => {
+    const { room, outgoing, player } = fixture();
+    const jog = { moveX: 1, aim: 128 };
+    const sprint = { ...jog, sprintHeld: true };
+    expect(validateInput(outgoing(1, room.session.getTick() + 1, sprint), "crypt-dodge")).toBeNull();
+    const packet = outgoing(1, room.session.getTick() + 1, sprint);
+    expect(validateInput({ ...packet, command: { ...sprint, sprintHeld: 1 } }, sportId)).toBeNull();
+    expect(validateInput({ ...packet, command: { fake: true, sprintHeld: true } }, sportId)).toBeTruthy();
+
+    expect(room.receive("p0", outgoing(1, room.session.getTick() + 1, sprint))).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      room.advance();
+      expect(player()).toMatchObject({ vx: SNOWBALL_SPRINT_SPEED, heading: 128, slideTicks: 0 });
+    }
+    const wire = decodeSnapshot(encodeSnapshot(room.snapshot("p1", [])));
+    expect(wire.remote.p0).toMatchObject(sprint);
+    expect(room.receive("p0", outgoing(2, room.session.getTick() + 1, jog))).toBe(true);
+    room.advance();
+    expect(player().vx).toBe(RULES.runSpeed);
+
+    expect(room.receive("p0", outgoing(3, room.session.getTick() + 1, sprint))).toBe(true);
+    room.advance();
+    expect(player().vx).toBe(SNOWBALL_SPRINT_SPEED);
+    for (let i = 0; i <= NETWORK_LIMITS.lateGraceTicks; i++) room.advance();
+    expect(player().vx).toBe(SNOWBALL_SPRINT_SPEED);
+    expect(room.receive("p0", outgoing(4, room.session.getTick() - NETWORK_LIMITS.lateGraceTicks, { ...jog, sprintHeld: false }))).toBe(false);
+    room.advance();
+    expect(player().vx).toBe(RULES.runSpeed);
+    expect(room.snapshot("p1", []).remote.p0).toMatchObject({ ...jog, sprintHeld: false });
+  });
+
+  it("keeps the charge and queued throw when a rejected future frame releases sprint", () => {
+    const { room, outgoing, player } = fixture();
+    const tick = room.session.getTick();
+    const charge = { moveX: 1, strikeHeld: true, sprintHeld: true };
+    expect(room.receive("p0", outgoing(1, tick + 1, { ...charge, strikePressed: true }))).toBe(true);
+    room.advance();
+    expect(player().charging).toBe(true);
+    expect(room.receive("p0", outgoing(2, tick + 3, { strikeReleased: true }))).toBe(true);
+    expect(room.receive("p0", outgoing(3, tick + NETWORK_LIMITS.maxFutureTicks + 2, { ...charge, sprintHeld: false }))).toBe(false);
+    room.advance();
+    expect(player().charging).toBe(true);
+    expect(room.snapshot("p1", []).remote.p0).toMatchObject({ strikeHeld: true, sprintHeld: false });
+    room.advance();
+    expect(player().charging).toBe(false);
+    for (let i = 0; i < 6; i++) room.advance();
+    expect(room.session.drainEvents().filter(event => event.playerId === player().id &&
+      (event.type === "snowball-throw" || event.type === "dodge-throw"))).toHaveLength(1);
+  });
+
+  it("withholds a stop estimate while accelerating out of a slide", () => {
+    const { room, outgoing, player } = fixture();
+    const run = { moveX: 1, sprintHeld: true };
+    expect(room.receive("p0", outgoing(1, room.session.getTick() + 1, { ...run, skid: true }))).toBe(true);
+    for (let i = 0; i < 24; i++) room.advance();
+    expect(room.receive("p0", outgoing(2, room.session.getTick() + 1, run))).toBe(true);
+    room.advance();
+    expect(player().slideRecovery).toBeGreaterThan(0);
+    expect(room.receive("p0", outgoing(3, room.session.getTick() + 3, {}))).toBe(true);
+    expect(room.snapshot("p1", []).snowStops).toBeUndefined();
   });
 
   it("draws exactly one ball across a late confirmation on the landing tick", () => {

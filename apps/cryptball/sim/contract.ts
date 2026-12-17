@@ -92,6 +92,7 @@ export interface CommandFrame {
   skid?: boolean;
   jump?: boolean;
   duckHeld?: boolean;
+  sprintHeld?: boolean;
   guard?: boolean; // Legacy input alias.
   check?: boolean;
 }
@@ -102,7 +103,7 @@ export interface Swing extends ActionInstance {
   prepareUntil?: number;
 }
 export interface Player {
-  traverse?: { id: "yard-mound" | "yard-crib" | "yard-shed"; startY: number };
+  traverse?: { id: string; startY: number };
   snowMove?: "slide" | "jump" | "hop";
   motionOrigin?: CommandOrigin;
   chargeOrigin?: CommandOrigin;
@@ -210,6 +211,8 @@ export interface Observation {
   volley: VolleyState | null;
   hockey: HockeyState | null;
   snowball: import("./modes/snowball/types").SnowballState | null;
+  snowballMap?: import("./modes/snowball/maps/types").SnowballMapIdentity;
+  snowballConcealment?: import("./modes/snowball/vision").SnowballConcealment;
   dodge: import("./modes/crypt-dodge/index").CryptDodgeState | null;
   guardian: import("./modes/crypt-guardian/index").CryptGuardianState | null;
   tick: number;
@@ -240,7 +243,7 @@ export interface Controller extends Participant {
   switchReady: number;
   revision: number;
 }
-export const CHECKPOINT_VERSION = 28;
+export const CHECKPOINT_VERSION = 29;
 export interface Checkpoint {
   version: typeof CHECKPOINT_VERSION;
   state: State;

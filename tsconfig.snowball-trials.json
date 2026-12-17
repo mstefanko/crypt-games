@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "useUnknownInCatchVariables": false,
+    "types": ["node", "vite/client", "vitest/globals"]
+  },
+  "include": [
+    "scripts/snowball-trials/**/*",
+    "apps/cryptball/tests/snowball-trial-replay.test.ts"
+  ]
+}

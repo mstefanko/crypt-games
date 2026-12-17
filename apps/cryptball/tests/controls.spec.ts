@@ -24,59 +24,85 @@ async function hockeyReady(page: Page) {
     });
   },{timeout:30000}).toBe(true);
 }
-async function hockeyTicks(page: Page, ticks: number) {
-  const start=Number(await page.locator("#game").getAttribute("data-tick"));
-  await expect.poll(async()=>{
-    await resumeFrameDebt(page);
-    return Number(await page.locator("#game").getAttribute("data-tick"))-start;
-  },{timeout:30000}).toBeGreaterThanOrEqual(ticks);
-}
-
 test("hockey poke presses rearm only after release and E commits a separate check", async ({ page }) => {
-  await practice(page,true);
+  const startTime = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: startTime });
+  await page.clock.pauseAt(new Date(startTime.getTime() + 1000));
+  await page.goto("/games/cryptball/?sport=cryptcheck");
+
+  // Observe each frame before advancing again. This keeps the simulation frozen
+  // between finding a playable frame and sending input.
+  const advanceUntil = async (ready: () => Promise<boolean>) => {
+    await expect.poll(async () => {
+      if (await ready()) return true;
+      await page.clock.runFor(16);
+      return false;
+    }, { intervals: [0], timeout: 30000 }).toBe(true);
+  };
+  const practiceButton = page.getByRole("button", { name: "Practice", exact: true });
+  await advanceUntil(() => practiceButton.isVisible());
+  await practiceButton.click();
+
   const game = page.locator("#game");
+  const tick = async () => Number(await game.getAttribute("data-tick"));
+  const ready = () => advanceUntil(() => game.evaluate(({ dataset }) =>
+    dataset.menu === "play" && dataset.phase === "play" && dataset.controlledAction === "idle"
+  ));
+  const holdForTicks = async (ticks: number) => {
+    const start = await tick();
+    await page.clock.runFor(Math.floor(ticks * 1000 / 60));
+    await advanceUntil(async () => await tick() - start >= ticks);
+  };
+  await advanceUntil(async () => await page.locator("#overlay").isHidden() && await tick() > 130);
   await page.evaluate(() => {
-    const game=document.querySelector<HTMLElement>("#game")!;
-    let previous=game.dataset.controlledAction;
-    const counts:Record<string,number>={};
-    (window as unknown as {hockeyActionStarts:Record<string,number>}).hockeyActionStarts=counts;
-    new MutationObserver(()=>{
-      const current=game.dataset.controlledAction;
-      if(current&&current!==previous) counts[current]=(counts[current]??0)+1;
-      previous=current;
-    }).observe(game,{attributes:true,attributeFilter:["data-controlled-action"]});
+    const game = document.querySelector<HTMLElement>("#game")!;
+    let previous = game.dataset.controlledAction;
+    const counts: Record<string, number> = {};
+    (window as unknown as { hockeyActionStarts: Record<string, number> }).hockeyActionStarts = counts;
+    new MutationObserver(() => {
+      const current = game.dataset.controlledAction;
+      if (current && current !== previous) counts[current] = (counts[current] ?? 0) + 1;
+      previous = current;
+    }).observe(game, { attributes: true, attributeFilter: ["data-controlled-action"] });
   });
-  const starts = (action:string) => page.evaluate(action => (window as unknown as {hockeyActionStarts:Record<string,number>}).hockeyActionStarts[action]??0,action);
+  const starts = (action: string) => page.evaluate(action =>
+    (window as unknown as { hockeyActionStarts: Record<string, number> }).hockeyActionStarts[action] ?? 0, action);
+  const expectStart = async (action: string, count: number) => {
+    await expect.poll(async () => {
+      await page.clock.runFor(16);
+      return starts(action);
+    }, { intervals: [0] }).toBe(count);
+  };
   for (const key of ["Shift", "i"]) {
-    await hockeyReady(page);
-    const before=await starts("slide");
+    await ready();
+    const before = await starts("slide");
     await page.keyboard.down(key);
-    await expect.poll(()=>starts("slide")).toBe(before+1);
-    await hockeyTicks(page,80); // Includes the full 66-tick poke reuse window.
-    expect(await starts("slide")).toBe(before+1);
+    await expectStart("slide", before + 1);
+    await holdForTicks(80); // Includes the full 66-tick poke reuse window.
+    expect(await starts("slide")).toBe(before + 1);
     await page.keyboard.up(key);
   }
   const canvas = (await page.locator("canvas:not([data-diorama])").boundingBox())!;
-  await page.mouse.move(canvas.x + canvas.width * .7,canvas.y + canvas.height * .5);
-  await hockeyReady(page);
-  const mouseBefore=await starts("slide");
-  await page.mouse.down({button:"right"});
-  await expect.poll(()=>starts("slide")).toBe(mouseBefore+1);
-  await hockeyTicks(page,80);
-  expect(await starts("slide")).toBe(mouseBefore+1);
-  await page.mouse.up({button:"right"});
-  await hockeyReady(page);
-  const checkBefore=await starts("check");
+  await page.mouse.move(canvas.x + canvas.width * .7, canvas.y + canvas.height * .5);
+  await ready();
+  const mouseBefore = await starts("slide");
+  await page.mouse.down({ button: "right" });
+  await expectStart("slide", mouseBefore + 1);
+  await holdForTicks(80);
+  expect(await starts("slide")).toBe(mouseBefore + 1);
+  await page.mouse.up({ button: "right" });
+  await ready();
+  const checkBefore = await starts("check");
   await page.keyboard.down("e");
-  await expect.poll(()=>starts("check")).toBe(checkBefore+1);
+  await expectStart("check", checkBefore + 1);
   await page.keyboard.press("Escape");
-  await page.getByRole("button",{name:"Resume",exact:true}).click();
-  await hockeyTicks(page,45);
-  expect(await starts("check")).toBe(checkBefore+1);
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await holdForTicks(45);
+  expect(await starts("check")).toBe(checkBefore + 1);
   await page.keyboard.up("e");
-  await hockeyReady(page);
+  await ready();
   await page.keyboard.press("e");
-  await expect.poll(()=>starts("check")).toBe(checkBefore+2);
+  await expectStart("check", checkBefore + 2);
 });
 
 test.describe("hockey mobile check input", () => {

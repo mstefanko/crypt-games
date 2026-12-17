@@ -411,8 +411,8 @@ for (const [sportId, label] of [
           const guide = opening.locator("#opening-controls");
           await expect(guide).toHaveAttribute("data-device", index === 1 ? "touch" : "keyboard");
           await expect(guide).toBeVisible();
-          await expect(guide.locator("li")).toHaveCount(2);
-          await expect(guide.locator("kbd")).toHaveText(index === 1 ? ["Drag left half", "Tap right half"] : ["WASD", "J / Click"]);
+          await expect(guide.locator("li")).toHaveCount(3);
+          await expect(guide.locator("kbd")).toHaveText(index === 1 ? ["Drag left half", "Tap right half", "Outer stick"] : ["WASD", "J / Click", "Hold Shift"]);
           const id = (await opening.getAttribute("data-controlled-id"))!;
           expect(id).toMatch(/^player-\d$/);
           await expect(opening.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", id);

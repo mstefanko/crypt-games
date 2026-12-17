@@ -36,8 +36,8 @@ export function sampleWinterJog(
   const speed = Math.hypot(vx, vy);
   const dx = vx / speed;
   const dy = vy / speed;
-  const origin = unprojectCourt(actor.x, actor.y, sport);
-  const ahead = projectCourt(origin.x + dx, origin.y + dy, sport);
+  const origin = unprojectCourt(actor.x, actor.y, sport, actor.snowballMap);
+  const ahead = projectCourt(origin.x + dx, origin.y + dy, sport, actor.snowballMap);
   const travelYaw = Math.atan2(ahead.x - actor.x, (ahead.y - actor.y) * DEPTH_SCALE);
   // The pelvis gives slightly toward either side and returns to aim on a backpedal.
   const stepYaw = .22 * Math.sin(travelYaw - aimYaw);
@@ -76,11 +76,11 @@ export function sampleWinterJog(
     // backward in rig space by exactly the distance the root moved forward.
     const offset = along * cycleDistance;
     const contactX = origin.x + dx * offset, contactY = origin.y + dy * offset;
-    const point = projectCourt(contactX, contactY, sport);
+    const point = projectCourt(contactX, contactY, sport, actor.snowballMap);
     // Orient the offsets at the contact itself so they also stay fixed
     // through the trapezoid's perspective skew during a straight plant.
-    const travel = projectCourt(contactX + dx, contactY + dy, sport);
-    const facing = projectCourt(contactX + aimX, contactY + aimY, sport);
+    const travel = projectCourt(contactX + dx, contactY + dy, sport, actor.snowballMap);
+    const facing = projectCourt(contactX + aimX, contactY + aimY, sport, actor.snowballMap);
     const acrossYaw = Math.atan2(travel.x - point.x, (travel.y - point.y) * DEPTH_SCALE);
     const spreadYaw = Math.atan2(facing.x - point.x, (facing.y - point.y) * DEPTH_SCALE);
     const spread = side ? 4.6 : -4.6;

@@ -1,3 +1,4 @@
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
 import { birchBend, loft, oval, type Vertex } from "./winter-cover-shapes";
 import { tint, type WinterMesh, type Point } from "./winter-mesh";
@@ -313,7 +314,7 @@ function birch(mesh: WinterMesh, p: Cover) {
   }
 }
 
-export function buildCover(mesh: WinterMesh, cover: Cover) {
+export function buildCover(mesh: WinterMesh, cover: Cover, map = YARD_MAP) {
   switch (cover.kind) {
     case "yard-mound": mound(mesh, cover); break;
     case "yard-crib": hurdle(mesh, cover); break;
@@ -321,12 +322,12 @@ export function buildCover(mesh: WinterMesh, cover: Cover) {
     case "yard-snowman": snowman(mesh, cover); break;
     case "yard-spruce":
       snowFoot(mesh, cover);
-      paintedFir(mesh, cover.x, cover.y, 26, 18, cover.height, 1, 0xffffff, true);
+      paintedFir(mesh, cover.x, cover.y, 26, 18, cover.height, 1, 0xffffff, true, map);
       break;
     case "yard-birch": birch(mesh, cover); break;
     case "yard-cabin":
       foundation(mesh, cover);
-      paintedLodge(mesh, cover);
+      paintedLodge(mesh, cover, map);
       break;
   }
 }

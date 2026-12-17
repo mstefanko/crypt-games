@@ -34,6 +34,25 @@ it.each([0, 2, 4, 5])("disconnect with button %i cancels only an unfinished thro
   expect(pad.sample()).toBeUndefined();
 });
 
+it("holds L3 for sprint and clears it on loss and suspension", () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  const controller = { index: 0, connected: true, mapping: "standard", id: "controller", axes: [0, 0, 0, 0], buttons };
+  vi.stubGlobal("navigator", { getGamepads: () => [controller] });
+  const pad = new SnowballGamepad();
+  pad.sample();
+  buttons[10].pressed = true;
+  for (let i = 0; i < 2; i++)
+    expect(pad.sample()).toMatchObject({ sprintHeld: true, slide: false });
+  pad.suspend();
+  expect(pad.sample()?.sprintHeld).toBe(false);
+  buttons[10].pressed = false;
+  pad.sample();
+  buttons[10].pressed = true;
+  expect(pad.sample()?.sprintHeld).toBe(true);
+  controller.connected = false;
+  expect(pad.sample()).toMatchObject({ lost: true, sprintHeld: false, cancel: false });
+});
+
 it("uses LB only for crouch and RB only for the dive edge", () => {
   const pad = new SnowballGamepad();
   const buttons = Array.from({ length: 6 }, () => ({ pressed: false, value: 0 }));

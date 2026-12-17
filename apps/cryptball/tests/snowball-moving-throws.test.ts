@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { CommandFrame } from "../sim/contract";
 import { snowballCanStand } from "../sim/modes/snowball/geometry";
 import {
-  snowballComboOpen, snowballMoveDuration, snowballMoveRecovery, snowballMoveSpeed,
+  SNOWBALL_SPRINT_SPEED, snowballComboOpen, snowballMoveDuration, snowballMoveRecovery, snowballMoveSpeed,
 } from "../sim/modes/snowball/movement";
 import {
   SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_DIVE_REUSE_TICKS,
   SNOWBALL_DUCK_HEIGHT, SNOWBALL_JUMP_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOWBALL_THROW_TICKS,
 } from "../sim/modes/snowball/spec";
-import { FIXED as F } from "../sim/rules";
+import { FIXED as F, RULES } from "../sim/rules";
 import { createCryptballSession } from "../sim/session";
 
 const id = "player-0";
@@ -43,6 +43,75 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws", sport
     };
     return { sim, options, player, step, throws, held, shot };
   }
+
+  it("sprints diagonally with independent aim, slows through charge and windup, and stops on neutral", () => {
+    const { player, step, throws } = fixture();
+    const sprint = { moveX: 1, moveY: -1, sprintHeld: true, aim: 128 };
+    step(sprint);
+    expect(player()).toMatchObject({ heading: 128, slideTicks: 0 });
+    expect(Math.hypot(player().vx, player().vy) / F).toBeCloseTo(120, 0);
+    step({ ...sprint, moveY: 0, strikePressed: true, strikeHeld: true });
+    expect(player().vx).toBe(RULES.runSpeed);
+    for (let i = 0; i < 7; i++) step({ ...sprint, moveY: 0, strikeHeld: true });
+    expect(player().vx / F).toBeCloseTo(62.4, 1);
+    step({ ...sprint, moveY: 0, strikeReleased: true });
+    for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) {
+      step({ ...sprint, moveY: 0 });
+      expect(player().vx / F).toBeCloseTo(62.4, 1);
+    }
+    expect(throws()).toEqual([expect.objectContaining({ heading: 128 })]);
+    step({ ...sprint, moveY: 0 });
+    expect(player().vx).toBe(SNOWBALL_SPRINT_SPEED);
+    step({ ...sprint, moveY: 0, duckHeld: true });
+    expect(player().vx / F).toBeCloseTo(46.08, 1);
+    const { x, y } = player();
+    step({ sprintHeld: true, pack: true });
+    expect(player()).toMatchObject({ x, y, vx: 0, vy: 0 });
+  });
+
+  it.each([
+    { move: { slide: true }, ramp: 9 },
+    { move: { skid: true }, ramp: 6 },
+    { move: { jump: true }, ramp: 6 },
+  ])("steers into a sprint from $move recovery and restores from a mid-ramp checkpoint", ({ move, ramp }) => {
+    const { sim, options, player, step, throws } = fixture();
+    const start = player().x;
+    const sprint = { moveX: 1, sprintHeld: true, aim: 128 };
+    step({ ...sprint, ...move, ...tap });
+    const duration = snowballMoveDuration(player());
+    const recovery = snowballMoveRecovery(player());
+    for (let i = 1; i < duration; i++) step(sprint);
+    expect(throws()).toEqual([expect.objectContaining({ heading: 128 })]);
+    const saved = sim.capture();
+    const resumed = createCryptballSession(options);
+    resumed.restore(saved);
+    let previous = 0;
+    for (let i = 1; i <= recovery; i++) {
+      step(sprint);
+      resumed.stepParticipants({ [id]: sprint });
+      expect(resumed.capture()).toEqual(sim.capture());
+      if (i === 3) resumed.restore(JSON.parse(JSON.stringify(sim.capture())));
+      const { vx } = player();
+      if (i < ramp) expect(vx).toBeLessThan(SNOWBALL_SPRINT_SPEED);
+      else expect(vx).toBe(SNOWBALL_SPRINT_SPEED);
+      expect(vx).toBeGreaterThanOrEqual(previous);
+      previous = vx;
+    }
+    expect(player().x - start).toBeLessThan((duration + recovery) * 2 * F);
+
+    sim.restore(saved);
+    step({ moveX: -1, sprintHeld: true, aim: 64 });
+    expect(player()).toMatchObject({ heading: 64, vy: 0, slideRecovery: recovery - 1 });
+    expect(player().vx).toBeLessThan(0);
+    const { x, y } = player();
+    step({ sprintHeld: true });
+    expect(player()).toMatchObject({ x, y, vx: 0, vy: 0 });
+    while (player().slideRecovery > 1) step(sprint);
+    step({ moveX: -1, sprintHeld: false, aim: 64 });
+    expect(player()).toMatchObject({ heading: 64, vx: -RULES.runSpeed, slideRecovery: 0 });
+    step({ ...sprint, moveX: -1 });
+    expect(player().vx).toBe(-SNOWBALL_SPRINT_SPEED);
+  });
 
   it.each([
     { move: { slide: true }, kind: undefined, duration: 18, recovery: 15, z: SNOWBALL_DUCK_HEIGHT, distance: 43 },
@@ -98,7 +167,7 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws", sport
       step({ strikePressed: true, strikeHeld: true });
       for (let i = 0; i < 33; i++) step({ strikeHeld: true });
       expect(player().chargeTicks).toBe(30);
-      step({ ...move, strikeHeld: true, aim: 0 });
+      step({ ...move, strikeHeld: true, aim: 0, sprintHeld: true });
       expect(player().chargeTicks).toBe(SNOWBALL_COMBO_CAP);
       for (let i = 2; i < last; i++) step({ strikeHeld: true });
       expect(snowballComboOpen(player())).toBe(true);
@@ -113,7 +182,7 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws", sport
         expect(player().chargeOrigin).toBeUndefined();
       }
       const releaseTick = sim.getTick() + 1;
-      step({ strikeReleased: true, aim: 0 });
+      step({ strikeReleased: true, aim: 0, sprintHeld: true });
       for (let i = 1; i <= SNOWBALL_THROW_TICKS; i++) step(i === 1 ? { ...tap, aim: 64 } : {});
       if (late) {
         while (player().slideTicks || player().slideRecovery) step({ strikeHeld: true });
@@ -173,7 +242,7 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws", sport
     const { player, step, throws } = fixture();
     step({ skid: true, moveX: 1, aim: 0 });
     const takeoff = player().x;
-    step({ ...tap, moveX: -1, aim: 128 });
+    step({ ...tap, moveX: -1, aim: 128, sprintHeld: true });
     expect(player()).toMatchObject({ heading: 128, slideHeading: 0 });
     for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) step({ moveX: -1 });
     expect(player().x).toBeGreaterThan(takeoff);
@@ -234,12 +303,14 @@ describe.each(["snowball", "snowball-teams"] as const)("%s moving throws", sport
     const { sim, player, step, held, throws } = fixture(-180, -62, -159, -62);
     step({}, { ...tap, aim: 128 });
     for (let i = 1; i < SNOWBALL_THROW_TICKS; i++) step();
-    step({ jump: true, ...tap, aim: 0 });
+    step({ jump: true, ...tap, aim: 0, sprintHeld: true });
     const ready = player().slideReady;
     for (let i = 0; i < SNOWBALL_THROW_TICKS; i++) step();
     expect(player()).toMatchObject({ slideTicks: 0, slideRecovery: 0, slideReady: ready });
     expect(player().snowMove).toBeUndefined();
-    expect(player().staggerTicks).toBeGreaterThan(0);
+    expect(player().staggerTicks).toBeGreaterThan(1);
+    step({ moveX: 1, sprintHeld: true });
+    expect(player()).toMatchObject({ vx: 0, vy: 0 });
     expect(throws()).toHaveLength(0);
     const state = sim.observe();
     expect(state.snowball?.athletes[id].health ?? state.dodge!.athletes[id].lives).toBe(2);
@@ -277,4 +348,5 @@ it("rejects new move flags in ordinary sports", () => {
   const sim = createCryptballSession({ sportId: "crypt-dodge" });
   expect(() => sim.step({ skid: false })).toThrow(/Invalid command/);
   expect(() => sim.step({ jump: true })).toThrow(/Invalid command/);
+  expect(() => sim.step({ sprintHeld: false })).toThrow(/Invalid command/);
 });

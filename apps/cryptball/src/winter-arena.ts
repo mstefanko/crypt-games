@@ -1,12 +1,18 @@
+import type { CryptballEvent } from "./contract";
+import { YARD_MAP, type SnowballCover } from "../sim/modes/snowball/maps";
+import { snowballCoverColors, snowballCoverFootprint, snowballOpeningFootprint } from "./snowball-map-view";
 import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
 import { Container, Graphics, Sprite, Texture, type AtlasFrame, type AtlasLoader } from "@onepage/game-runtime/pixi";
 import { SNOW_TEAM_BALL_LIMIT } from "../sim/modes/crypt-dodge/spec";
 import { SNOW_COVER, SNOWBALL_MAX_SHOTS } from "../sim/modes/snowball/spec";
 import { VIEW, projectCourt, unprojectCourt } from "./projection";
+import { snowballClearingBounds } from "./snowball-camera";
 import { TilingSprite } from "pixi.js";
 import type { WinterContact } from "./snowball-visuals";
 import { paintClassicBanks, paintClassicCrossing, paintClassicLamps } from "./winter-arena-art";
 import type { ViewportRect } from "./viewport";
+import { ClassicLodgeArt } from "./snowball-lodge-classic";
+import { OPEN_YARD_MAP_ID, lodgeCoverType, lodgeLayout, lodgeWallSections, villageGround } from "./snowball-lodge-layout";
 
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
 export const WINTER_SIDE_COLORS = [0x175875, 0x932f49] as const;
@@ -14,6 +20,13 @@ export const WINTER_ATHLETE_SCALE = .82;
 export const WINTER_TRAVERSE_DARK = 0x164e54;
 export const WINTER_TRAVERSE_LIGHT = 0xaaf7d9;
 const SNOWFLAKE_COUNT = 72;
+
+export function createWinterGraphics() {
+  const graphics = new Graphics();
+  // Share the court batcher so retired arenas leave no dedicated batches in Pixi's pool.
+  graphics.context.batchMode = "batch";
+  return graphics;
+}
 
 type Foot = ReturnType<typeof project>;
 
@@ -28,20 +41,23 @@ function coverFront(prop: YardProp) {
 }
 
 /** Sort rear contacts behind cover, and expose impacts on the visible faces. */
-export function winterImpactDepth(x: number, y: number, coverId?: string) {
-  const prop = SNOW_COVER.find(prop => prop.id === coverId);
-  if (!prop) return project(x, y).y + 1;
+export function winterImpactDepth(x: number, y: number, coverId?: string, map = YARD_MAP) {
+  const prop = map.cover.find(prop => prop.id === coverId);
+  const mapped = (u: number, v: number) => projectCourt(u, v, "snowball", map);
+  if (!prop) return mapped(x, y).y + 1;
 
   const behind = y < prop.y - prop.depth / 2;
   const hiddenCabinWall = prop.kind === "yard-cabin" && x < prop.x - prop.width / 2 &&
     y < prop.y + prop.depth / 2;
-  return coverFront(prop).y + (behind || hiddenCabinWall ? -1 : 1);
+  return mapped(prop.x, prop.y + prop.depth / 2).y + (behind || hiddenCabinWall ? -1 : 1);
 }
 
 export class WinterArena {
   readonly backdrop = new Container();
   readonly weather = new Container();
-  private readonly sky = new Graphics();
+  private readonly sky = createWinterGraphics();
+  private readonly clearing: ReturnType<typeof snowballClearingBounds>;
+  private readonly horizon: number;
   private readonly snow: TilingSprite;
   private readonly hills: TilingSprite;
   private scenery = { x: 0, y: 0, width: 0, height: 0 };
@@ -69,7 +85,7 @@ export class WinterArena {
   private snowfallActive = false;
   private readonly steam: Sprite[] = [];
   private chimney!: Foot;
-  private readonly imprints = new Graphics();
+  private readonly imprints = createWinterGraphics();
   private readonly prints: (Foot & { tick: number; angle: number; dive: boolean })[] = [];
   private readonly steps = new Map<string, Foot & {
     tick: number; plant: number; running: boolean; diving: boolean; facing: number;
@@ -77,19 +93,46 @@ export class WinterArena {
   }>();
   private readonly sprays: (Foot & { tick: number; facing: number; size: number; centered?: boolean })[] = [];
   private readonly spraySprites: Sprite[] = [];
-  private readonly impacts: (Foot & { lift: number; tick: number; depth: number; kind: WinterContact })[] = [];
+  private readonly impacts: (Foot & { lift: number; tick: number; depth: number; kind: WinterContact; event?: CryptballEvent })[] = [];
   private snowSplats: Sprite[] = [];
+  private lodge?: ClassicLodgeArt;
 
-  constructor(private atlas: AtlasLoader, actors: Container) {
-    this.snow = new TilingSprite({ texture: atlas.texture("winter.ground") });
-    this.hills = new TilingSprite({ texture: atlas.texture("winter.hills") });
-    this.hills.tileScale.set(VIEW.width / 480, 0.84);
-    this.backdrop.addChild(this.sky, this.snow, this.hills);
-    this.cover({ x: 0, y: 0, width: VIEW.width, height: VIEW.height });
+  get isLodge() { return !!this.lodge; }
+  loadLodgeArt() { return this.backdrop.renderable ? this.lodge?.ready() : undefined; }
 
-    const yard = new Graphics();
-    const trailLights = new Graphics();
-    this.backdrop.addChild(yard);
+  constructor(private atlas: AtlasLoader, actors: Container, readonly map = YARD_MAP) {
+    this.clearing = snowballClearingBounds(STANDARD_CAMERA, map);
+    this.horizon = map === YARD_MAP ? 110 : this.clearing.top - 12;
+    try {
+      this.snow = new TilingSprite({ texture: atlas.texture("winter.ground") });
+      this.backdrop.addChild(this.sky, this.snow);
+      this.hills = new TilingSprite({ texture: atlas.texture("winter.hills") });
+      this.backdrop.addChild(this.hills);
+      this.hills.tileScale.set(VIEW.width / 480, 0.84);
+      this.cover({ x: 0, y: 0, width: VIEW.width, height: VIEW.height });
+
+      if (map === YARD_MAP) this.paintYard(actors);
+      else this.paintMap(actors);
+      for (let i = 0; i < 16; i++) {
+        const spray = this.add(actors, "spray-1", 0, 0);
+        spray.visible = false;
+        this.spraySprites.push(spray);
+      }
+      for (let i = 0; i < Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT) * 2; i++) {
+        const splash = this.add(actors, "splat-1", 0, 0);
+        splash.visible = false;
+        this.snowSplats.push(splash);
+      }
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  private paintYard(actors: Container) {
+    const yard = createWinterGraphics();
+    const trailLights = createWinterGraphics();
+    this.backdrop.addChild(yard, trailLights);
     paintClassicBanks(yard);
     paintClassicLamps(yard, trailLights);
 
@@ -165,7 +208,7 @@ export class WinterArena {
       const crossing = prop.kind === "yard-mound" || prop.kind === "yard-crib" || prop.kind === "yard-shed";
       let occlusion: YardFrame["occlusion"];
       if (crossing) {
-        occlusion = paintClassicCrossing(art.addChild(new Graphics()), prop);
+        occlusion = paintClassicCrossing(art.addChild(createWinterGraphics()), prop);
       } else {
         const frame = this.yardFrame(prop.kind);
         const sprite = this.add(art, prop.kind, 0, 0);
@@ -180,19 +223,125 @@ export class WinterArena {
         }
       }
       art.zIndex = front.y;
-      const crossingShadow = crossing ? art.addChild(new Graphics()) : undefined;
+      const crossingShadow = crossing ? art.addChild(createWinterGraphics()) : undefined;
       this.coverSprites.push({ art, prop, crossingShadow, occlusion });
     }
-    for (let i = 0; i < 16; i++) {
-      const spray = this.add(actors, "spray-1", 0, 0);
-      spray.visible = false;
-      this.spraySprites.push(spray);
+  }
+
+  private paintMap(actors: Container) {
+    const ground = this.backdrop.addChild(createWinterGraphics());
+    const polygon = (points: readonly Foot[]) => points.flatMap(({ x, y }) => {
+      const p = projectCourt(x, y, "snowball", this.map);
+      return [p.x, p.y];
+    });
+    const layout = lodgeLayout(this.map);
+    const expanded = this.map.identity.id === OPEN_YARD_MAP_ID;
+    const decorated = expanded || !!layout;
+    const boundary = villageGround(this.map);
+    ground.poly(polygon(boundary)).fill({ color: snowballCoverColors.ground, alpha: decorated ? .51 : 1 })
+      .stroke({ color: decorated ? 0x8a96b9 : snowballCoverColors.edge, width: 2 });
+    for (let i = 0; decorated && i < 38; i++) {
+      const y = -116 + ((i * 67) % 234);
+      const x = -257 + ((i * 123) % 513);
+      const p = projectCourt(x, y, "snowball", this.map);
+      ground.ellipse(p.x, p.y, 3 + i % 8, 1.1 + i % 3 / 2)
+        .fill({ color: i % 3 === 0 ? 0xeaf1ff : 0x8994ba, alpha: .17 });
     }
-    for (let i = 0; i < Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT) * 2; i++) {
-      const splash = this.add(actors, "splat-1", 0, 0);
-      splash.visible = false;
-      this.snowSplats.push(splash);
+    const east = this.map.bounds.halfLength / 256, rear = -this.map.bounds.halfWidth / 256;
+    const borderTrees = [[-17, -13, .9], [-2, -9, .65], [22, 15, 1.1], [26, 39, 1.35]] as const;
+    for (const [offset, depth, size] of decorated ? borderTrees : []) {
+      for (const side of [-1, 1]) {
+        const p = projectCourt(side * (east + offset), rear + depth, "snowball", this.map);
+        this.add(this.backdrop, "woodland-balsam-fir", p.x, p.y).scale.set(size);
+      }
     }
+    if (layout) this.lodge = new ClassicLodgeArt(this.map, this.backdrop);
+    for (const opening of this.lodge ? [] : this.map.openings)
+      ground.poly(polygon(snowballOpeningFootprint(opening))).fill(snowballCoverColors.doorway);
+    this.backdrop.addChild(this.imprints);
+    if (this.lodge) {
+      const art = this.lodge;
+      for (const prop of this.map.cover) {
+        const sections = lodgeCoverType(prop) === "wall" ? lodgeWallSections(prop) : [prop];
+        for (const piece of sections) {
+          const front = projectCourt(piece.x, piece.y + piece.depth / 2, "snowball", this.map);
+          const section = actors.addChild(new Container());
+          section.label = prop.id;
+          section.zIndex = front.y;
+          section.position.set(front.x, front.y);
+          const crossing = this.map.vaults.some(vault => vault.id === piece.id);
+          this.coverSprites.push({
+            art: section, prop: piece, occlusion: art.cover(section, piece, front, crossing),
+            crossingShadow: crossing ? section.addChild(createWinterGraphics()) : undefined,
+          });
+        }
+      }
+      for (const ornament of art.ornaments()) {
+        actors.addChild(ornament.art);
+        this.coverSprites.push(ornament);
+      }
+      return;
+    }
+    for (const prop of this.map.cover) {
+      const front = projectCourt(prop.x, prop.y + prop.depth / 2, "snowball", this.map);
+      const art = actors.addChild(new Container());
+      art.label = prop.id;
+      art.position.set(front.x, front.y);
+      art.zIndex = front.y;
+      const crossing = this.map.vaults.some(vault => vault.id === prop.id);
+      const entry = { art, prop, occlusion: [] as YardFrame["occlusion"], crossingShadow: undefined as Graphics | undefined };
+      this.coverSprites.push(entry);
+      const mapped = (x: number, y: number) => projectCourt(x, y, "snowball", this.map);
+      if (expanded) {
+        const yard = SNOW_COVER.find(candidate => candidate.kind === prop.kind);
+        if (yard) {
+          const translated = { ...prop, kind: yard.kind };
+          if (translated.kind === "yard-mound" || translated.kind === "yard-crib" || translated.kind === "yard-shed") {
+            entry.occlusion = paintClassicCrossing(art.addChild(createWinterGraphics()),
+              { ...translated, kind: translated.kind }, mapped);
+            entry.crossingShadow = art.addChild(createWinterGraphics());
+          } else {
+            const frame = this.yardFrame(translated.kind);
+            const sprite = this.add(art, translated.kind, 0, 0);
+            if (translated.kind === "yard-birch") sprite.scale.y = .63;
+            entry.occlusion = frame.occlusion.map(([x, y, w, h]) => [
+              x - frame.pivot!.x, (y - frame.pivot!.y) * sprite.scale.y, w, h * sprite.scale.y,
+            ]);
+          }
+          continue;
+        }
+      }
+      const floor = snowballCoverFootprint(prop).map(({ x, y }) => {
+        const point = projectCourt(x, y, "snowball", this.map);
+        return { x: point.x - front.x, y: point.y - front.y };
+      });
+      const roof = floor.map(({ x, y }) => ({ x, y: y - prop.height }));
+      const shape = art.addChild(createWinterGraphics());
+      const fill = (points: readonly Foot[], color: number) => {
+        shape.poly(points.flatMap(({ x, y }) => [x, y])).fill(color);
+      };
+      const color = crossing ? snowballCoverColors.bank : snowballCoverColors.wall;
+      const sides = prop.x < 0 ? [1, 2] : [3, 2];
+      for (const i of sides) {
+        const next = (i + 1) % floor.length;
+        fill([floor[i]!, floor[next]!, roof[next]!, roof[i]!], color);
+      }
+      fill(roof, snowballCoverColors.snow);
+      const left = Math.min(...floor.map(p => p.x)), right = Math.max(...floor.map(p => p.x));
+      const top = Math.min(...roof.map(p => p.y));
+      entry.occlusion = [[left, top, right - left, -top]];
+      if (crossing) entry.crossingShadow = art.addChild(createWinterGraphics());
+    }
+  }
+
+  dispose() {
+    this.lodge?.dispose();
+    if (!this.sky.parent) this.sky.destroy({ context: true });
+    if (!this.imprints.parent) this.imprints.destroy({ context: true });
+    this.backdrop.destroy({ children: true, context: true });
+    this.weather.destroy({ children: true });
+    for (const node of [...this.coverSprites.map(({ art }) => art), ...this.spraySprites, ...this.snowSplats])
+      node.destroy({ children: true, context: true });
   }
 
   cover(view: ViewportRect) {
@@ -209,14 +358,16 @@ export class WinterArena {
       const a = sunset[Math.floor(t)], b = sunset[Math.ceil(t)], blend = t % 1;
       const color = [16, 8, 0].reduce((rgb, shift) =>
         rgb | (Math.round(((a >> shift) & 255) * (1 - blend) + ((b >> shift) & 255) * blend) << shift), 0);
-      this.sky.rect(x, row, width, 1).fill(color);
+      const rowY = row * (this.horizon + 6) / 116;
+      const nextY = (row + 1) * (this.horizon + 6) / 116;
+      this.sky.rect(x, rowY, width, nextY - rowY).fill(color);
     }
-    this.snow.position.set(x, 110);
+    this.snow.position.set(x, this.horizon);
     this.snow.tilePosition.x = -x;
     this.snow.width = width;
-    this.snow.height = height + y - 110;
+    this.snow.height = height + y - this.horizon;
     // Trim the wrapped top row of the tile while preserving its treeline registration.
-    this.hills.position.set(x, 122 - 85 * .84);
+    this.hills.position.set(x, this.horizon + 12 - 85 * .84);
     this.hills.tilePosition.set(-x, -.84);
     this.hills.width = width;
     this.hills.height = 85 * .84;
@@ -225,14 +376,14 @@ export class WinterArena {
 
   private coverSprites: {
     art: Container;
-    prop: YardProp;
+    prop: SnowballCover;
     crossingShadow?: Graphics;
     occlusion: YardFrame["occlusion"];
   }[] = [];
 
-  private occludes({ art, occlusion }: (typeof this.coverSprites)[number], foot: Foot) {
+  private occludes({ art, occlusion }: (typeof this.coverSprites)[number], foot: Foot, lift = 0) {
     if (foot.y >= art.zIndex) return false;
-    const x = foot.x - art.x, y = foot.y - art.y;
+    const x = foot.x - art.x, y = foot.y - art.y - lift;
     return occlusion.some(([left, top, width, height]) =>
       x + 11 * WINTER_ATHLETE_SCALE > left && x - 11 * WINTER_ATHLETE_SCALE < left + width &&
       y > top && y - 44 * WINTER_ATHLETE_SCALE < top + height);
@@ -245,6 +396,19 @@ export class WinterArena {
   fadeCover(local?: Foot, crossing?: string) {
     for (const cover of this.coverSprites)
       cover.art.alpha = local && cover.art.label !== crossing && this.occludes(cover, local) ? .31 : 1;
+  }
+
+  revealLodge(actors: readonly (Foot & { lift: number; crossing?: string })[],
+    shots: readonly (Foot & { depth: number })[]) {
+    if (!this.lodge || !this.backdrop.renderable) return;
+    for (const cover of this.coverSprites) {
+      const hidesActor = actors.some(actor =>
+        actor.crossing !== cover.art.label && this.occludes(cover, actor, actor.lift));
+      const hidesShot = shots.some(shot => shot.depth < cover.art.zIndex && cover.occlusion.some(([x, y, w, h]) =>
+        Math.abs(shot.x - cover.art.x - x - w / 2) < w / 2 + 3 &&
+        Math.abs(shot.y - cover.art.y - y - h / 2) < h / 2 + 3));
+      cover.art.alpha = hidesActor || hidesShot ? .43 : 1;
+    }
   }
 
   crossingDepth(foot: Foot, id: string) {
@@ -323,10 +487,9 @@ export class WinterArena {
 
   private add(parent: Container, name: string, x: number, y: number) {
     const id = `winter.${name}`;
-    const sprite = new Sprite();
+    const sprite = parent.addChild(new Sprite());
     this.frame(sprite, id);
     sprite.position.set(x, y);
-    parent.addChild(sprite);
     return sprite;
   }
 
@@ -359,7 +522,7 @@ export class WinterArena {
     for (const sprite of this.snowSplats) sprite.visible = false;
   }
 
-  private clearTracks() {
+  clearTracks() {
     this.trackFrame = -1;
     this.steps.clear();
     this.prints.length = this.sprays.length = 0;
@@ -463,15 +626,26 @@ export class WinterArena {
         area.y + Math.floor((y * area.height / VIEW.height + this.snowfallSeconds * fall) % area.height),
       );
       // Keep the fighting lane quiet. Flakes stand out against the tree line.
-      const lane = flake.y > 125 && flake.y < 310 && flake.x > 60 && flake.x < 580;
+      const { top, right, bottom, left } = this.clearing;
+      const lane = this.map === YARD_MAP
+        ? flake.y > 125 && flake.y < 310 && flake.x > 60 && flake.x < 580
+        : flake.y > top && flake.y < bottom && flake.x > left && flake.x < right;
       flake.alpha = lane ? (near ? .52 : .36) : (near ? .91 : .72);
     }
   }
 
-  impact(x: number, y: number, lift: number, tick: number, coverId?: string, kind: WinterContact = "powder") {
-    const point = project(x, y);
-    const depth = winterImpactDepth(x, y, coverId);
-    this.impacts.push({ ...point, lift, tick, depth, kind });
+  retainImpacts(keep: (event: CryptballEvent) => boolean) {
+    for (let i = this.impacts.length - 1; i >= 0; i--) {
+      const event = this.impacts[i].event;
+      if (event && !keep(event)) this.impacts.splice(i, 1);
+    }
+  }
+
+  impact(x: number, y: number, lift: number, tick: number, coverId?: string, kind: WinterContact = "powder",
+    event?: CryptballEvent) {
+    const point = projectCourt(x, y, "snowball", this.map);
+    const depth = winterImpactDepth(x, y, coverId, this.map);
+    this.impacts.push({ ...point, lift, tick, depth, kind, event });
     if (this.impacts.length > this.snowSplats.length) this.impacts.shift();
   }
 

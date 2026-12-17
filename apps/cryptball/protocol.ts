@@ -9,13 +9,14 @@ import type {
 } from "./sim/contract";
 import { CHECKPOINT_VERSION, type CryptballSession } from "./sim/contract";
 import { isSnowballSport, isSportId, sportPlayerCount, sportTeamSize, usesDodgeRules } from "./sim/sports-spec";
+import { YARD_MAP, matchesSnowballMapIdentity } from "./sim/modes/snowball/maps";
 import { isSnowballId, SNOWBALL_MAX_SHOTS, SNOWBALL_MAX_SHOTS_PER_OWNER } from "./sim/modes/snowball/spec";
 import { SNOWBALL_TEAMS_MIN_PER_SIDE, SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster } from "./sim/modes/crypt-dodge/spec";
 import { snowballSeatColor, type SnowballColor } from "./sim/snowball-colors";
 export { isSnowballSport, isSportId };
 export type { SnowballColor };
-// v34 requires the shared Snowball clearing and checkpoint 28.
-export const PROTOCOL = 34;
+// v36 pins the Snowball checkpoint to a trusted map identity.
+export const PROTOCOL = 36;
 export const MULTIPLAYER_LOBBY_TICKS = 60;
 export const MULTIPLAYER_OPENING_TICKS = 180;
 export function isMultiplayerOpening(state: { tick: number; phase: string; phaseTicks: number }) {
@@ -303,7 +304,17 @@ export interface Snapshot {
 }
 // Record definitions travel in every packet, so loss or reconnect cannot affect decoding.
 const snowballTeamsCodec = new Packr({ useRecords: true });
+function validateOnlineMap(snapshot: Snapshot) {
+  if (Object.hasOwn(snapshot.checkpoint.state, "snowballConcealment"))
+    throw Error("Snowball concealment is local only");
+  if (isSnowballSport(snapshot.sportId)
+    ? !matchesSnowballMapIdentity(snapshot.checkpoint.state.snowballMap, YARD_MAP.identity)
+    : Object.hasOwn(snapshot.checkpoint.state, "snowballMap"))
+    throw Error("Invalid online Snowball map");
+}
+
 export function encodeSnapshot(snapshot: Snapshot): Uint8Array {
+  validateOnlineMap(snapshot);
   const bytes = snapshot.sportId === "snowball-teams"
     ? snowballTeamsCodec.pack(snapshot) : pack(snapshot);
   if (bytes.byteLength > snapshotBudget(snapshot.sportId))
@@ -412,6 +423,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
     )
   )
     throw Error("Invalid checkpoint envelope");
+  validateOnlineMap(s);
   validateTeamSelection(s.checkpoint.state.teamIds);
   if (s.sportId === "snowball") {
     const { controllers, snowball } = s.checkpoint.state;
@@ -435,7 +447,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
         !controllers.some((controller) => controller?.id === id) ||
         !validCommand(command, s.sportId) ||
         Object.keys(command).some((key) => ![
-          "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "duckHeld", "cancel",
+          "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "duckHeld", "sprintHeld", "cancel",
         ].includes(key)),
       )
     ) throw Error("Invalid Snowball remote input");
@@ -460,7 +472,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
           !controllers.some(controller => controller.id === id && (!humanOnly || controller.active)) ||
           !validCommand(command, s.sportId) ||
           Object.keys(command).some(key => ![
-            "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "duckHeld", "cancel",
+            "moveX", "moveY", "aim", "pointerAim", "strikeHeld", "duckHeld", "sprintHeld", "cancel",
           ].includes(key)),
         ))
       throw Error("Invalid Snowball team roster or remote input");
@@ -493,6 +505,7 @@ const FLAGS = [
   "jump",
   "check",
   "duckHeld",
+  "sprintHeld",
 ] as const;
 export function validateInput(value: unknown, sportId: SportId = "cryptball"): InputPacket | null {
   if (!value || typeof value !== "object") return null;
@@ -517,12 +530,12 @@ function validCommand(value: unknown, sportId: SportId): value is CommandFrame {
   const c = value as CommandFrame;
   if (
     (isSnowballSport(sportId) && [c.switchTarget, c.switch, c.pass, c.passHeld, c.dash, c.special, c.check].some(flag => flag !== undefined && flag !== false)) ||
-    (c.duckHeld !== undefined && !isSnowballSport(sportId)) ||
+    ((c.duckHeld !== undefined || c.sprintHeld !== undefined) && !isSnowballSport(sportId)) ||
     (c.pack !== undefined && !isSnowballSport(sportId)) ||
     (c.fake !== undefined && !isSnowballSport(sportId)) ||
     ((c.skid !== undefined || c.jump !== undefined) && !isSnowballSport(sportId)) ||
     (isSnowballSport(sportId) && [c.slide, c.skid, c.jump].filter(Boolean).length > 1) ||
-    (c.fake && FLAGS.some(flag => flag !== "fake" && c[flag])) ||
+    (c.fake && FLAGS.some(flag => flag !== "fake" && flag !== "sprintHeld" && c[flag])) ||
     (c.switchTarget !== undefined && !isRosterPlayer(c.switchTarget, sportId))
   )
     return false;
@@ -559,6 +572,7 @@ export function heldCommand(
       ? { passHeld: c.passHeld }
       : {}),
     ...(isSnowballSport(sportId) && c.duckHeld !== undefined ? { duckHeld: c.duckHeld } : {}),
+    ...(isSnowballSport(sportId) && c.sprintHeld !== undefined ? { sprintHeld: c.sprintHeld } : {}),
     ...(!usesDodgeRules(sportId) && !["cryptcheck", "crypt-guardian", "snowball"].includes(sportId) && c.slide !== undefined
       ? { slide: c.slide }
       : {}),

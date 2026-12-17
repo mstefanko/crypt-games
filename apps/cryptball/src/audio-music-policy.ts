@@ -1,5 +1,6 @@
 import { actionPhase } from '@onepage/game-simulation/action-timeline';
 import type { Observation } from './contract';
+import { snowballConcealmentViewer } from './snowball-concealment';
 import type { CryptScoreId, CryptStingKind } from './audio-score';
 
 export interface MusicStamp { matchId: string; epoch: number; generation: number; snapshotSeq: number }
@@ -27,8 +28,11 @@ export function musicIntent(s: Observation, snowballPlayerId: string | null = nu
     return { ...base, pressure: point ? 1 : 0, alert: point };
   }
   if (s.dodge) {
+    const viewer = snowballConcealmentViewer(s);
     const lives = [0, 0];
-    for (const p of s.players) lives[p.team]! += s.dodge.athletes[p.id]?.lives ?? 0;
+    for (const p of s.players) {
+      if (!viewer || p.team === viewer.team) lives[p.team]! += s.dodge.athletes[p.id]?.lives ?? 0;
+    }
     const decisive = s.score.some(n => n >= 1) || lives.some(n => n > 0 && n <= 2) || s.dodge.subphase === 'sudden-death';
     return { ...base, pressure: s.dodge.subphase === 'round-end' ? 0 : decisive ? 1 : 0 };
   }

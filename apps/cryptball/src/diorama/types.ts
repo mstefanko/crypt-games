@@ -1,3 +1,4 @@
+import type { CompiledSnowballMap } from "../../sim/modes/snowball/maps";
 import type { DioramaView } from "@onepage/game-runtime-three";
 import type { Observation, CryptballEvent, SportId } from "../contract";
 import type { SnowballSkin } from "../../protocol";
@@ -9,6 +10,7 @@ export interface CourtActor {
   heading: number; // game heading, 0..255
   clip: string; phase: number;
   winterMotion?: WinterMotion;
+  snowballMap?: CompiledSnowballMap;
   color: number; skin?: SnowballSkin;
   alpha: number; flash: boolean;
   groundRing?: "normal" | "immune";
@@ -33,4 +35,4 @@ export interface CourtSurface {
   draw(frame: CourtFrame, view: CourtView, width: number, height: number): void;
   dispose(): void;
 }
-export type CreateCourt = (canvas: HTMLCanvasElement, sport: SportId, signal?: AbortSignal) => Promise<CourtSurface>;
+export type CreateCourt = (canvas: HTMLCanvasElement, sport: SportId, signal?: AbortSignal, map?: CompiledSnowballMap) => Promise<CourtSurface>;

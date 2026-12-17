@@ -1,3 +1,4 @@
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { snowballVistaRear } from "../snowball-camera";
 import { Mesh, MirroredRepeatWrapping, PlaneGeometry, ShaderMaterial, Vector4, type Scene, type Texture } from "three";
 import { VIEW } from "../projection";
@@ -13,7 +14,7 @@ export async function loadVista(winter: boolean, signal?: AbortSignal) {
 /** Fix the treeline or balcony to the far edge. In tall portrait views the sky
  * continues above the painted region and the hall floor fades to shadow.
  * Never stretch a row of texture pixels across the rest of the display. */
-export function addVista(scene: Scene, texture: Texture, winter: boolean) {
+export function addVista(scene: Scene, texture: Texture, winter: boolean, map = YARD_MAP) {
   const rect = new Vector4();
   const rear = { value: 120 };
   let previousBasis: CourtView["basis"];
@@ -103,7 +104,7 @@ export function addVista(scene: Scene, texture: Texture, winter: boolean) {
     if (winter && view.basis !== previousBasis) {
       previousBasis = view.basis;
       const basis = view.basis;
-      rear.value = basis ? snowballVistaRear(basis) : 120;
+      rear.value = basis ? snowballVistaRear(basis, map) : 120;
     }
   };
 }

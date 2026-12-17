@@ -1,8 +1,9 @@
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { snowballStandardBlend, snowballVistaRear } from "../snowball-camera";
 import { Vector3 } from "three";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { paintingAdjustment, paintingVertex } from "./winter-painting";
-import { DEPTH_SCALE } from "@onepage/game-runtime-three";
+import { DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
 import {
   DoubleSide, Float32BufferAttribute, MeshBasicMaterial, type Group, type Texture,
 } from "three";
@@ -51,7 +52,7 @@ function snowAt(x: number, y: number) {
     : tint(tint(snowColor(left, near), snowColor(left, far), (v - u) / (1 - u)), snowColor(right, far), u);
 }
 
-function surface(paint?: Texture) {
+function surface(paint?: Texture, map = YARD_MAP) {
   const terrain = new WinterMesh();
   // Snow bands are already in art space. Bypass the tapered court mapping,
   // whose inverse becomes singular far beyond the playable rear edge.
@@ -67,8 +68,10 @@ function surface(paint?: Texture) {
         [snowColor(left, a), snowColor(right, a), snowColor(right, b), snowColor(left, b)], snowPlane);
     }
   }
-  sculptBanks(terrain);
-  packedTracks(terrain);
+  if (map === YARD_MAP) {
+    sculptBanks(terrain);
+    packedTracks(terrain);
+  }
   const material = winterMaterial();
   material.map = paint ?? null;
   // The first seven art units of snow overlap the distant treeline in haze.
@@ -119,7 +122,7 @@ function surface(paint?: Texture) {
     align(basis: CameraBasis) {
       standardSnow.value = snowballStandardBlend(basis);
       screenUp.value.fromArray(basis.up);
-      snowSeam.value = basis.offsetY - snowballVistaRear(basis) + 1;
+      snowSeam.value = basis.offsetY - snowballVistaRear(basis, map) + 1;
     },
   };
 }
@@ -377,5 +380,32 @@ export function buildWinterYard(group: Group, paint?: WinterPaint) {
     previousBasis = basis;
     align(basis);
     paintingAdjustment(basis, adjustment.value);
+  };
+}
+
+export function buildTrialField(group: Group, paint: WinterPaint | undefined, map: typeof YARD_MAP) {
+  const { field, align } = surface(paint?.snow, map);
+  group.add(field);
+  if (paint) {
+    const grove = new WinterMesh(([x, y, h]) => {
+      const foot = projectCourt(x, y, "snowball", map);
+      return [foot.x, h * LIFT_SCALE, foot.y * DEPTH_SCALE];
+    });
+    const edge = map.bounds.halfLength / 256;
+    const rear = -map.bounds.halfWidth / 256;
+    for (const [i, [x, y, h]] of [[-17, -17, 55], [4, -9, 68], [24, 17, 72], [42, 43, 94]].entries()) {
+      for (const side of [-1, 1]) {
+        paintedFir(grove, side * (edge + x), rear + y, 19, 11, h, i, 0xd8dbee, false, map);
+      }
+    }
+    const material = winterMaterial();
+    material.map = paint.grove;
+    material.alphaTest = .36;
+    group.add(grove.mesh(material, "trial alpine treeline"));
+  }
+  let previous: CameraBasis | undefined;
+  return (basis: CameraBasis) => {
+    if (basis !== previous) align(basis);
+    previous = basis;
   };
 }

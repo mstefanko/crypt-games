@@ -2,6 +2,7 @@ import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/c
 import { Matrix4, Vector3, type Scene } from "three";
 import { isSnowballSport } from "../../sim/sports-spec";
 import { DODGE } from "../../sim/modes/crypt-dodge/spec";
+import { snowballFriendlySource } from "../snowball-concealment";
 import type { Player } from "../contract";
 import { AthleteBatch } from "./athlete-batch";
 import { AthleteEffects, loadAthleteAtlas, type AthleteAtlas } from "./athlete-effects";
@@ -59,7 +60,7 @@ export async function createAthletes(
         const flight = visibleSnowFlight(frame, ball.id);
         if (!flight) continue;
         flights.set(ball.id, flight);
-        if (flight.charged && flight.ownerId && flight.age < releaseDuration(atlas)) {
+        if (flight.charged && flight.ownerId && flight.age < releaseDuration(atlas) && snowballFriendlySource(s, flight.ownerId)) {
           const prior = releases.get(flight.ownerId);
           if (!prior || flight.age < prior.age) releases.set(flight.ownerId, flight);
         }

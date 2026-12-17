@@ -1,3 +1,4 @@
+import { snowballTraversalAction } from "../snowball-map-view";
 import { Vector3 } from "three";
 import { DEPTH_SCALE } from "@onepage/game-runtime-three";
 import type { SnowballSkin } from "../../protocol";
@@ -109,7 +110,7 @@ function action(actor: CourtActor, sport: SportId, phase: number, held: boolean,
     return blend(singleHandCarry, { ...cradle, hip: 18, pitch: .18, right: [12, 14, 9] }, tuck);
   }
   if (player?.traverse && actor.lift > 2) {
-    if (player.traverse.id === "yard-shed") {
+    if (snowballTraversalAction(player.traverse.id, actor.snowballMap) === "climb") {
       const step = Math.sin(phase * Math.PI * 2);
       return { hip: 16, twist: step * .15, pitch: .24, left: [-8, 23 + 8 * step, 12], right: [8, 23 - 8 * step, 12] };
     }
@@ -297,8 +298,8 @@ function winterGesture(actor: CourtActor, sport: SportId, pose: Gesture, reduced
 
 /** Use the local projection derivative: the trapezoid skews headings near both sidelines. */
 export function courtYaw(actor: CourtActor, sport: SportId, x: number, y: number) {
-  const origin = unprojectCourt(actor.x, actor.y, sport);
-  const ahead = projectCourt(origin.x + x, origin.y + y, sport);
+  const origin = unprojectCourt(actor.x, actor.y, sport, actor.snowballMap);
+  const ahead = projectCourt(origin.x + x, origin.y + y, sport, actor.snowballMap);
   return Math.atan2(ahead.x - actor.x, (ahead.y - actor.y) * DEPTH_SCALE);
 }
 
@@ -409,12 +410,12 @@ export function sampleAthleteMotion(
     out.rightFoot.z -= 6;
   }
   if (player?.traverse && actor.lift > 2) {
-    const step = player.traverse.id === "yard-shed" ? Math.sin(cycle) : 0;
+    const step = snowballTraversalAction(player.traverse.id, actor.snowballMap) === "climb" ? Math.sin(cycle) : 0;
     out.leftFoot.set(-4.8, 4.5 + Math.max(0, step) * 5, 4 + step * 2);
     out.rightFoot.set(4.8, 4.5 + Math.max(0, -step) * 5, 4 - step * 2);
   }
   if (winter && player && !won && !recoil && !fall) {
-    const travel = sampleSnowballTravel(player, reduced, held);
+    const travel = sampleSnowballTravel(player, reduced, held, actor.snowballMap);
     if (travel) applyTravel(out, actor, sport, player, travel, held, reduced);
   }
   if (sport === "cryptkick" && (clip === "kick" || clip === "pass" || clip === "trap")) {

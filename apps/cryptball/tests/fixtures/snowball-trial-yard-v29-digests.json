@@ -1,0 +1,138 @@
+{
+  "royale": {
+    "checkpoints": [
+      {
+        "tick": 0,
+        "digest": "a1f6aa0d23925bfc88665696051b0fa23c7efdd08e5ff64e284d9af8b88b7d67"
+      },
+      {
+        "tick": 264,
+        "digest": "586912734cefce95c5e008d05338bdcc895852d22a59a90e6275d8452ce8f6c6"
+      },
+      {
+        "tick": 600,
+        "digest": "461aad4d459a36e1ee37cecb39a02db7c3e1924246f7c7b3fdeb3e585d36ea62"
+      },
+      {
+        "tick": 780,
+        "digest": "9b0f2889fefc3f4f4c3ec0c590579a7b324805acff5143e57d14ecc570f02d4a"
+      }
+    ],
+    "final": "9b0f2889fefc3f4f4c3ec0c590579a7b324805acff5143e57d14ecc570f02d4a",
+    "resumedFinal": "9b0f2889fefc3f4f4c3ec0c590579a7b324805acff5143e57d14ecc570f02d4a",
+    "events": "03ae0278441c9686ea73590322eeb8b7bc794af7212def294fe68990d6f44ab7",
+    "resumeEvents": "90e06a1f04e5bfb01e16493c0b101e0a796d64da3bc4181490eab4dbfac0164f"
+  },
+  "teams-2": {
+    "checkpoints": [
+      {
+        "tick": 0,
+        "digest": "4ee3968e9316c7584e40c22263a5e02b6c6f33113eec204c8887161b70d8e48a"
+      },
+      {
+        "tick": 260,
+        "digest": "57441065f710a3f0b09caa6a92f92b65e15e8d7bdd45fd75357dbe14f2dfdef0"
+      },
+      {
+        "tick": 600,
+        "digest": "eb9dd09fa5db818d7b54af1584e0e0ab1b49fb594b2215f90323085ff29714b1"
+      },
+      {
+        "tick": 780,
+        "digest": "b6e74c3173e682be5a2f415a0ab97f94e321121f973b79d19c6f04bb5880ced3"
+      }
+    ],
+    "final": "b6e74c3173e682be5a2f415a0ab97f94e321121f973b79d19c6f04bb5880ced3",
+    "resumedFinal": "b6e74c3173e682be5a2f415a0ab97f94e321121f973b79d19c6f04bb5880ced3",
+    "events": "332aa83e8d5db5ef8602fa17c6f810c1389eb2b02744c59622de579ef9c8b752",
+    "resumeEvents": "603799e8c363ffe6ec0eba0ed6d20fbba50c60bfac69b913291832e10c6f7a90"
+  },
+  "teams-3": {
+    "checkpoints": [
+      {
+        "tick": 0,
+        "digest": "55093ac95418cdb27aad0481ca41cc2ea647f5c37001ef982d961c012fa652f5"
+      },
+      {
+        "tick": 260,
+        "digest": "fc90ac62d681fbc62cf4499a7c21e410bc94deda7e97f15c9b85c1365f1a95db"
+      },
+      {
+        "tick": 600,
+        "digest": "3f325ef44c20351e0870cef5d8c75f6fc86b753c3e5fc28bc2998eaeafa2a3a5"
+      },
+      {
+        "tick": 780,
+        "digest": "4b04735bcf7929c4fe4f487277c17014f7b05f99c0a5de5399013322dda0c6b9"
+      }
+    ],
+    "final": "4b04735bcf7929c4fe4f487277c17014f7b05f99c0a5de5399013322dda0c6b9",
+    "resumedFinal": "4b04735bcf7929c4fe4f487277c17014f7b05f99c0a5de5399013322dda0c6b9",
+    "events": "c3def02340cf74f0d5f80992a4baf793a03a3ff44677ece4a9563e39607ae56b",
+    "resumeEvents": "8afcf1455e9935cb66288dca8772ae80ebcc1b2c43b00e597a89571028899e7c"
+  },
+  "teams-4": {
+    "checkpoints": [
+      {
+        "tick": 0,
+        "digest": "a4010625951f3d10b7fd24b76bd3bee9a70cfb407e8226e68bcf9eef8fa3e74c"
+      },
+      {
+        "tick": 260,
+        "digest": "0aab269bad3066b801623f5e961d0d49e4e06fba11e953e9040cd5610ef8ff20"
+      },
+      {
+        "tick": 600,
+        "digest": "cf55210a9535372689a3e0deca0f1d2f4f2737e3c027aa7cebf69820a11b7783"
+      },
+      {
+        "tick": 780,
+        "digest": "60e37e5297cb23910a45be08729e607e3f23a26101890adfb2e13cb2af5ba021"
+      }
+    ],
+    "final": "60e37e5297cb23910a45be08729e607e3f23a26101890adfb2e13cb2af5ba021",
+    "resumedFinal": "60e37e5297cb23910a45be08729e607e3f23a26101890adfb2e13cb2af5ba021",
+    "events": "6209a42c616b0e2ae03e8892bdfffdc8a0141894bfe7599075b0f980e9681023",
+    "resumeEvents": "14663795f838b70bbec3233ce0e607bc8ee79a25db7c650b341813484b56ed54"
+  },
+  "snowball-crossing": {
+    "checkpoints": [
+      {
+        "tick": 0,
+        "digest": "2ede144ebf54f6c78f7148e794a90324b007601f11c5cf94fa61f879898c5d2e"
+      },
+      {
+        "tick": 61,
+        "digest": "498bfb5c5dbdafc84f8e6faafac0796d71e35ac824071aa1fcb6940aebe0f6ff"
+      },
+      {
+        "tick": 185,
+        "digest": "b15d941298cbbd7fb85626c5d2b54611b555a0d26a70a9676f635dd6a1bdd1c1"
+      }
+    ],
+    "final": "b15d941298cbbd7fb85626c5d2b54611b555a0d26a70a9676f635dd6a1bdd1c1",
+    "resumedFinal": "b15d941298cbbd7fb85626c5d2b54611b555a0d26a70a9676f635dd6a1bdd1c1",
+    "events": "8cd399617cb86e30e987fabc362d16d96e27b5c7d7dd5d264341784fc5a03e1f",
+    "resumeEvents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "snowball-teams-crossing": {
+    "checkpoints": [
+      {
+        "tick": 0,
+        "digest": "e590f38215eac042ccaa86a0e1e84c00fb6160d06579de2565752d77d18c2f5d"
+      },
+      {
+        "tick": 97,
+        "digest": "c58ebcd41494389b5cd4f2c66e04d015b5d1be5487f4cc72cc46facec96120ba"
+      },
+      {
+        "tick": 185,
+        "digest": "950ea0620f414147f34cbd54f03140ffcf65d109f24ee3a1989f87aeb37ec882"
+      }
+    ],
+    "final": "950ea0620f414147f34cbd54f03140ffcf65d109f24ee3a1989f87aeb37ec882",
+    "resumedFinal": "950ea0620f414147f34cbd54f03140ffcf65d109f24ee3a1989f87aeb37ec882",
+    "events": "c54b991b4dea44a1a646f4e7acfe9cff32be19b300018a1b682dbd5b9365b80b",
+    "resumeEvents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  }
+}

@@ -1,3 +1,4 @@
+import { observedSnowballMap } from "./snowball-map-view";
 import { snowballComboHeight, snowballComboOpen } from "../sim/modes/snowball/movement";
 import {
   SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_COMBO_CAP, SNOWBALL_DIVE_REUSE_TICKS,
@@ -27,7 +28,7 @@ export const snowBindings = {
     primaryTip: "Tap J or left-click to throw. Hold for power. Stop and tap E, J or left-click to pack.",
     fakeTip: "Press F while charging upright. Let go, wait for recovery, then press again.",
     duckTip: "Hold C to duck or throw low. Charge pauses while you duck.",
-    diveTip: "Press Space, L, Shift, I or right-click",
+    diveTip: "Press Space, L, I or right-click",
     slideTip: "Press R or K",
     jumpTip: "Press Q or U",
   },
@@ -86,7 +87,7 @@ export function snowballMoves(raw: Observation, context: MoveContext): MoveSlot[
     : control.primaryTip;
   const throwing = input.held;
   const traversal = player.traverse ?? known?.player?.traverse;
-  const crossing = traversal ? snowballTraversalAction(traversal.id) : context.crossing;
+  const crossing = traversal ? snowballTraversalAction(traversal.id, observedSnowballMap(raw)) : context.crossing;
   const diveName = crossing === "vault" ? "Vault" : crossing === "climb" ? "Climb" : "Dive";
   const diveKey = context.device === "touch" ? diveName : control.dive;
   const unavailable = blocked("Wait");

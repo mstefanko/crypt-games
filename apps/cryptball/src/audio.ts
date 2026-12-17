@@ -1,3 +1,4 @@
+import { observedSnowballMap } from "./snowball-map-view";
 import { M2Audio, type Patch, type Score } from "@onepage/game-runtime/audio";
 import { AudioEngine, renderPerformanceVoice, type PlaybackOptions } from "@onepage/music-web-audio";
 import type { Observation, CryptballEvent } from "./contract";
@@ -367,7 +368,7 @@ export class CryptballAudio {
       this.emit(cue, key, event.tick, event.x);
     }
     for (const { event, key, perspective, gain, panX } of this.snowballEffects.select(state, snowballEvents, snowballListenerId)) {
-      const cue = snowballEffectCue(event, perspective);
+      const cue = snowballEffectCue(event, perspective, observedSnowballMap(state));
       if (cue) this.emit(cue, key, event.tick, panX, gain);
     }
     // Only a phase crossed in a continuous observed activation can produce a

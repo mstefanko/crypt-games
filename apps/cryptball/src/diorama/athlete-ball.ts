@@ -1,3 +1,6 @@
+import { snowballFriendlySource } from "../snowball-concealment";
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
+import { observedSnowballMap } from "../snowball-map-view";
 import { axisDot, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { Euler, Matrix4, Vector3 } from "three";
 import { artPoint } from "@onepage/game-runtime-three";
@@ -40,14 +43,14 @@ export function visibleSnowFlight(frame: CourtFrame, id: string): VisibleFlight 
   }
 }
 
-export function snowTracePosition(ball: CourtBall, flight: VisibleFlight, sport: SportId, behind: number) {
+export function snowTracePosition(ball: CourtBall, flight: VisibleFlight, sport: SportId, behind: number, map = YARD_MAP) {
   const age = Math.max(0, flight.age - behind);
   const divider = flight.carry ? 240 : 1;
   const steps = behind * (flight.carry ? 4 : 1);
   const back = (velocity: number, residue: number) => Math.trunc((residue - velocity * steps) / divider);
-  const head = projectCourt(flight.x / 256, flight.y / 256, sport);
+  const head = projectCourt(flight.x / 256, flight.y / 256, sport, map);
   const tail = projectCourt((flight.x + back(flight.vx, flight.carry?.rx ?? 0)) / 256,
-    (flight.y + back(flight.vy, flight.carry?.ry ?? 0)) / 256, sport);
+    (flight.y + back(flight.vy, flight.carry?.ry ?? 0)) / 256, sport, map);
   const deltaLift = (snowballHeightAt(flight.z, flight.duration, age) -
     snowballHeightAt(flight.z, flight.duration, flight.age)) / 256;
   return { x: ball.x + tail.x - head.x, y: ball.y + tail.y - head.y, lift: ball.lift + deltaLift };
@@ -134,7 +137,7 @@ export class DioramaBalls {
       const onFire = sport === "crypt-dodge" && !!(dodge?.mode.state === "hostile-flight" && dodge.mode.fireReturn ||
         holderId && (frame.state.dodge?.athletes[holderId]?.fireReturnUntil ?? 0) > frame.state.tick);
       const flight = flights.get(id);
-      if (flight && !socket) this.snowTrail(ball, flight, sport, frame.reduced, basis);
+      if (flight && !socket && snowballFriendlySource(frame.state, flight.ownerId)) this.snowTrail(ball, flight, sport, frame.reduced, basis, observedSnowballMap(frame.state));
       const projectile = dodge?.physical ?? guardian?.ball ?? frame.state.ball;
       const active = frame.state.phase === "play" && (
         sport === "crypt-dodge" ? dodge?.mode.state === "hostile-flight" || dodge?.mode.state === "friendly-pass" :
@@ -195,14 +198,14 @@ export class DioramaBalls {
     }
   }
 
-  private snowTrail(ball: CourtBall, flight: VisibleFlight, sport: SportId, reduced: boolean, basis: CameraBasis) {
+  private snowTrail(ball: CourtBall, flight: VisibleFlight, sport: SportId, reduced: boolean, basis: CameraBasis, map: typeof YARD_MAP | undefined) {
     if (flight.age <= .35 || reduced && !flight.charged) return;
     const span = Math.min(flight.age, reduced ? 1.45 : flight.charged ? 4.7 : 3.6);
     const count = reduced ? 2 : flight.charged ? 8 : 5;
     artPoint(ball.x, ball.y, ball.lift, this.previousTrace);
     for (let i = 1; i <= count; i++) {
       const t = i / count;
-      const tail = snowTracePosition(ball, flight, sport, span * t);
+      const tail = snowTracePosition(ball, flight, sport, span * t, map);
       artPoint(tail.x, tail.y, tail.lift, this.trace);
       const width = (flight.charged ? 4.7 : 3.55) * (1 - .73 * t);
       // A white core against a deeper blue tail survives the pale snow and

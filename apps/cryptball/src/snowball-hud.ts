@@ -1,5 +1,6 @@
-import { snowballComboHeight, snowballComboOpen } from "../sim/modes/snowball/movement";
-import { SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_COMBO_CAP } from "../sim/modes/snowball/spec";
+import { SNOWBALL_SPRINT_SPEED, snowballComboHeight, snowballComboOpen } from "../sim/modes/snowball/movement";
+import { SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_COMBO_CAP, SNOWBALL_THROW_TICKS } from "../sim/modes/snowball/spec";
+import { RULES } from "../sim/rules";
 import type { Graphics } from "@onepage/game-runtime/pixi";
 import type { Observation, Player } from "./contract";
 import { snowballComboHand, snowballInputState } from "./snowball-input";
@@ -19,6 +20,12 @@ export function snowballTravelAction(player: Pick<Player, "snowMove">) {
   return player.snowMove === "slide" ? "slide" : player.snowMove ? "jump" : "dodge";
 }
 
+export function snowballSprinting(raw: Observation) {
+  const { player, live, interrupted, charging, committed, packing, ducking } = snowballInputState(raw);
+  return !!(live && player && !interrupted && !charging && !committed && !packing && !ducking &&
+    Math.hypot(player.vx, player.vy) > (RULES.runSpeed + SNOWBALL_SPRINT_SPEED) / 2);
+}
+
 export function snowballTravelHint(raw: Observation, confirmed: Observation, tap: string, rearm: boolean) {
   const input = snowballInputState(raw);
   const { player } = input;
@@ -33,7 +40,8 @@ export function snowballTravelHint(raw: Observation, confirmed: Observation, tap
   const prompt = input.charging ? "RELEASE" : tap;
   if (snowballComboHeight(player) === SNOWBALL_APEX_HEIGHT) return `APEX · ${prompt} NOW`;
   const capped = input.charging && snowballChargeOnRelease(player.chargeTicks) >= SNOWBALL_COMBO_CAP;
-  return `${label} · ${prompt}${capped ? " · MAX" : ""}`;
+  const lastChance = player.slideTicks <= SNOWBALL_THROW_TICKS + 4;
+  return `${label} · ${prompt}${lastChance ? " · LAST CHANCE" : capped ? " · MAX" : ""}`;
 }
 
 export function winterLocalId(s: Observation, show: boolean) {

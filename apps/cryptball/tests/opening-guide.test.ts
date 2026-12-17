@@ -22,8 +22,8 @@ describe("multiplayer opening guide placement", () => {
 });
 
 it("teaches only movement and a quick throw, including the trigger and swapped touch halves", () => {
-  expect(snowballOpeningHints("gamepad", false)).toEqual([["to move", "Left stick"], ["to throw", "Tap RT"]]);
-  expect(snowballOpeningHints("keyboard", false)).toEqual([["to move", "WASD"], ["to throw", "J / Click"]]);
-  expect(snowballOpeningHints("touch", false)).toEqual([["to move", "Drag left half"], ["to throw", "Tap right half"]]);
-  expect(snowballOpeningHints("touch", true)).toEqual([["to move", "Drag right half"], ["to throw", "Tap left half"]]);
+  expect(snowballOpeningHints("gamepad", false)).toEqual([["to move", "Left stick"], ["to throw", "Tap RT"], ["to sprint", "Hold L3"]]);
+  expect(snowballOpeningHints("keyboard", false)).toEqual([["to move", "WASD"], ["to throw", "J / Click"], ["to sprint", "Hold Shift"]]);
+  expect(snowballOpeningHints("touch", false)).toEqual([["to move", "Drag left half"], ["to throw", "Tap right half"], ["to sprint", "Outer stick"]]);
+  expect(snowballOpeningHints("touch", true)).toEqual([["to move", "Drag right half"], ["to throw", "Tap left half"], ["to sprint", "Outer stick"]]);
 });

@@ -1,3 +1,4 @@
+import { YARD_MAP } from "../sim/modes/snowball/maps";
 import type { CryptballEvent, Observation, Player } from "./contract";
 import { cosmeticOriginKey } from "./online/cosmetics";
 import { TICK_MS } from "../protocol";
@@ -22,7 +23,7 @@ export type SnowballBody = Point & { height: number; eligible: boolean; groundY?
 
 /** Project a release on the next input tick. The launch uses the post-movement
  * position six ticks after that input, including the final travel step. */
-export function snowballComboGuide(p: Player, teams: boolean) {
+export function snowballComboGuide(p: Player, teams: boolean, map = YARD_MAP) {
   if (!snowballComboOpen(p)) return;
   const steps = teams ? 4 : 1;
   const divisor = steps * RULES.hz;
@@ -38,7 +39,7 @@ export function snowballComboGuide(p: Player, teams: boolean) {
       const dy = Math.trunc((ry + vy) / divisor);
       rx += vx - dx * divisor;
       ry += vy - dy * divisor;
-      start = moveSnowballBody(start, { x: dx, y: dy });
+      start = moveSnowballBody(start, { x: dx, y: dy }, map);
     }
   }
 
@@ -48,10 +49,10 @@ export function snowballComboGuide(p: Player, teams: boolean) {
   const inset = teams ? SNOW_SHOT_RADIUS : 0;
   const duration = snowballFlightTicks(z, charge);
   const points = [{ ...start, z }];
-  const launchStop = Math.min(coverContact(start, muzzle, z)?.time ?? Infinity,
-    snowballBoundaryTime(start, muzzle, inset));
+  const launchStop = Math.min(coverContact(start, muzzle, z, undefined, z, map)?.time ?? Infinity,
+    snowballBoundaryTime(start, muzzle, inset, map));
   let blocked = launchStop !== Infinity;
-  let from = clampSnowballPoint(snowballPointAt(start, muzzle, blocked ? launchStop : 65536), inset);
+  let from = clampSnowballPoint(snowballPointAt(start, muzzle, blocked ? launchStop : 65536), inset, false, map);
   points.push({ ...from, z });
   for (let step = 1; step <= 8 * steps && !blocked; step++) {
     const end = {
@@ -61,15 +62,15 @@ export function snowballComboGuide(p: Player, teams: boolean) {
     const before = snowballHeightAt(z, duration, (step - 1) / steps);
     const after = snowballHeightAt(z, duration, step / steps);
     const motion = { x: end.x - from.x, y: end.y - from.y };
-    const stop = Math.min(snowballStepCover(from, from, end, before, after, false)?.time ?? Infinity,
-      snowballBoundaryTime(from, motion, inset));
+    const stop = Math.min(snowballStepCover(from, from, end, before, after, false, map)?.time ?? Infinity,
+      snowballBoundaryTime(from, motion, inset, map));
     blocked = stop !== Infinity;
-    points.push(blocked ? { ...clampSnowballPoint(snowballPointAt(from, motion, stop), inset),
+    points.push(blocked ? { ...clampSnowballPoint(snowballPointAt(from, motion, stop), inset, false, map),
       z: snowballContactHeight(from, from, end, before, after, stop, false) } : { ...end, z: after });
     from = end;
   }
   return { start, points, blocked, apex: z === SNOWBALL_APEX_HEIGHT, charge,
-    window: (p.slideTicks - SNOWBALL_THROW_TICKS) / (snowballMoveDuration(p) - SNOWBALL_THROW_TICKS - 1) };
+    window: (p.slideTicks - SNOWBALL_THROW_TICKS) / (snowballMoveDuration(p, map) - SNOWBALL_THROW_TICKS - 1) };
 }
 
 export const SNOWBALL_FAKE_MAX_AGE = SNOWBALL_FAKE_RESET_TICKS * TICK_MS;
@@ -185,15 +186,15 @@ export type WinterContact = "powder" | "wood" | "deflection" | "hit" | "out";
 
 /** Associate one confirmed splash with one damage receipt. A simultaneous
  * second impact must not inherit damage from the first. */
-export function winterContacts(events: readonly CryptballEvent[]) {
+export function winterContacts(events: readonly CryptballEvent[], map = YARD_MAP) {
   const contacts = new Map<CryptballEvent, WinterContact>();
   for (const e of events) {
     if (e.type !== "snowball-splat" && e.type !== "snow-splat") continue;
-    const material = snowballSplatMaterial(e);
+    const material = snowballSplatMaterial(e, map);
     // Battle Royale omits the target. An elevated, interior impact away
     // from cover ends on a body, including an already protected athlete.
     const interior = e.type === "snowball-splat" && !e.coverId && Number(e.z) > 0 &&
-      snowballContains({ x: Number(e.x), y: Number(e.y) }, FIXED, true);
+      snowballContains({ x: Number(e.x), y: Number(e.y) }, FIXED, true, map);
     contacts.set(e, material === "body" || interior ? "deflection" : material);
   }
   for (const hit of events) {
@@ -223,6 +224,8 @@ export class WinterReleases {
 
   clear() { this.latest.clear(); }
 
+  forget(id: string) { this.latest.delete(id); }
+
   sample(s: Observation, events: readonly CryptballEvent[]) {
     const launch = (event: CryptballEvent) => {
       const id = event.playerId!;
@@ -236,6 +239,9 @@ export class WinterReleases {
     for (const event of events) {
       if (event.playerId && (event.type === "snowball-throw" || event.type === "dodge-throw")) launch(event);
     }
+    // Local D receives throw events at their simulation tick. Reconstructing
+    // a release from a public flight could replay a concealed throw on sight.
+    if (s.snowballConcealment) return this.latest;
     for (const shot of s.snowball?.shots ?? []) {
       if (s.tick - shot.spawnTick > 4 || this.latest.get(shot.ownerId)?.sequence === shot.sequence) continue;
       launch({ type: "snowball-throw", playerId: shot.ownerId, tick: shot.spawnTick,

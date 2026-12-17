@@ -679,8 +679,7 @@ export class MatchAuthority {
       if (
         v.command.strikeReleased ||
         v.command.cancel ||
-        // A rejected fake can cross an earlier duck transition. The next
-        // ordinary frame still carries the actual posture and neutral primary.
+        // A rejected fake never applies a held-level transition.
         (isSnowballSport(this.sportId) && !v.command.fake && p.held.duckHeld === true && v.command.duckHeld !== true) ||
         (this.sportId === "crypt-guardian" && v.command.passHeld === false)
       ) {
@@ -690,6 +689,9 @@ export class MatchAuthority {
         p.held = {};
         p.effective = { cancel: true };
         p.lastControl = -Infinity;
+      } else if (isSnowballSport(this.sportId) && !v.command.fake && !v.command.sprintHeld && p.held.sprintHeld) {
+        // Dropping a speed modifier must not cancel a charge or discard queued throws.
+        p.held = { ...p.held, sprintHeld: false };
       }
       this.terminal(p, v.seq, reason);
       return false;
@@ -1116,12 +1118,20 @@ export class MatchAuthority {
       for (const runner of this.peers.values()) {
         if (runner === p || !runner.active || runner.safetyCancel ||
             !(runner.effective.moveX || runner.effective.moveY)) continue;
+        // A stop estimate based on current velocity is unreliable during a speed ramp.
+        const actor = checkpoint.state.players.find(player => player.id === runner.playerId);
+        if (!actor || actor.slideTicks || actor.slideRecovery || actor.charging) continue;
         for (const input of runner.queue) {
           if (input.generation !== runner.generation || input.epoch !== this.epoch ||
               input.revision !== this.session.getControllerRevision(runner.id) ||
               input.command.cancel || input.command.slide || input.command.skid || input.command.jump) break;
           const { moveX = 0, moveY = 0 } = input.command;
-          if (moveX ** 2 + moveY ** 2 > SNOWBALL_DEAD_ZONE ** 2) continue;
+          if (moveX ** 2 + moveY ** 2 > SNOWBALL_DEAD_ZONE ** 2) {
+            // The client computes distance from the measured speed at this
+            // checkpoint. Wait for a speed-up to arrive before bounding it.
+            if (input.command.sprintHeld && !runner.effective.sprintHeld) break;
+            continue;
+          }
           const remaining = input.executionTick - checkpoint.state.tick - 1;
           if (remaining >= 0 && remaining < NETWORK_LIMITS.snowStopHorizon)
             (snowStops ??= {})[runner.playerId] = remaining;

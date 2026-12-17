@@ -1,4 +1,8 @@
-import { loadCourtPaint } from "./court-paint";
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
+import { observedSnowballMap } from "../snowball-map-view";
+import { loadCourtPaint, loadWinterPaint } from "./court-paint";
+import { LodgeKit } from "./lodge-kit";
+import { LODGE_MAP_ID, OPEN_YARD_MAP_ID } from "../snowball-lodge-layout";
 import { addCourtLights } from "./lighting";
 import { addVista, loadVista } from "./vista";
 import { DioramaStage } from "@onepage/game-runtime-three";
@@ -10,14 +14,30 @@ import type { PoseBounds } from "./pose-bounds";
 import { createWinter } from "./winter";
 import { createArena } from "./arena";
 
-export const createCourt: CreateCourt = async (canvas, sport, signal) => {
+export const createCourt: CreateCourt = async (canvas, sport, signal, map = YARD_MAP) => {
   const winter = isSnowballSport(sport);
   // Download first. A cancelled loading screen should never occupy a GL context.
-  const [vista, paint, roster] = await Promise.all([
-    loadVista(winter, signal), loadCourtPaint(sport, signal), winter ? loadRoster(signal) : undefined,
-  ]);
-  signal?.throwIfAborted();
-  const stage = new DioramaStage(canvas, { antialias: true, alpha: false });
+  const lodge = winter && map.identity.id === LODGE_MAP_ID;
+  const useCourtPaint = !winter || map === YARD_MAP || map.identity.id === OPEN_YARD_MAP_ID;
+  const painting = lodge ? loadWinterPaint(signal, false) : useCourtPaint ? loadCourtPaint(sport, signal) : undefined;
+  const resources = Promise.all([loadVista(winter, signal), painting, winter ? loadRoster(signal) : undefined]);
+  // Wait for the optional kit even if a shared dependency fails, so it can be retired.
+  const [common, trial] = await Promise.allSettled([resources, lodge ? LodgeKit.load(signal) : undefined]);
+  const kit = trial.status === "fulfilled" ? trial.value : undefined;
+  let stage: DioramaStage;
+  try {
+    if (common.status === "rejected") throw common.reason;
+    signal?.throwIfAborted();
+    stage = new DioramaStage(canvas, { antialias: true, alpha: false });
+  } catch (error) {
+    kit?.dispose();
+    throw error;
+  }
+  const [vista, paint, roster] = common.value;
+  if (lodge) {
+    stage.renderer.localClippingEnabled = true;
+    canvas.dataset.lodgeArt = kit ? "ready" : "fallback";
+  }
   const { scene, renderer } = stage;
   // Three reports shader link failures through its diagnostic hook rather
   // than throwing. A missing draw must not leave an invisible player on court.
@@ -28,13 +48,14 @@ export const createCourt: CreateCourt = async (canvas, sport, signal) => {
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    stage.dispose();
+    try { stage.dispose(); } finally { kit?.dispose(); }
   };
   try {
-    const placeVista = addVista(scene, vista, winter);
+    const placeVista = addVista(scene, vista, winter, map);
     addCourtLights(scene, winter);
     const poses = new Map<string, PoseBounds>();
-    const scenery = "snow" in paint ? createWinter(scene, poses, paint) : createArena(scene, sport, paint);
+    const scenery = winter ? createWinter(scene, poses, paint && "snow" in paint ? paint : undefined, map, kit)
+      : createArena(scene, sport, paint && "floor" in paint ? paint : undefined);
     const athletes = await createAthletes(scene, signal, winter ? poses : undefined, roster);
     signal?.throwIfAborted();
     await roster?.upload(renderer, signal);
@@ -54,6 +75,7 @@ export const createCourt: CreateCourt = async (canvas, sport, signal) => {
         if (disposed || frame.state.sportId !== sport || renderer.getContext().isContextLost()) {
           throw Error("Court surface is no longer available");
         }
+        if (winter && observedSnowballMap(frame.state) !== map) throw Error("Court map changed");
         placeVista(view);
         const dropped = athletes(frame, view.basis);
         scenery(frame, view);

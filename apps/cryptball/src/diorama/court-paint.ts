@@ -5,7 +5,7 @@ import type { SportId } from "../contract";
 export interface WinterPaint {
   snow: Texture;
   grove: Texture;
-  lodge: Texture;
+  lodge?: Texture;
 }
 
 export interface HallPaint {
@@ -44,13 +44,15 @@ export async function loadPainting(name: string, signal?: AbortSignal) {
   return texture;
 }
 
+export async function loadWinterPaint(signal?: AbortSignal, paintedCabin = true): Promise<WinterPaint> {
+  const [snow, grove, lodge] = await Promise.all([
+    loadPainting("snow", signal), loadPainting("grove", signal), paintedCabin ? loadPainting("lodge", signal) : undefined,
+  ]);
+  return { snow, grove, lodge };
+}
+
 export async function loadCourtPaint(sport: SportId, signal?: AbortSignal): Promise<WinterPaint | HallPaint> {
-  if (isSnowballSport(sport)) {
-    const [snow, grove, lodge] = await Promise.all([
-      loadPainting("snow", signal), loadPainting("grove", signal), loadPainting("lodge", signal),
-    ]);
-    return { snow, grove, lodge };
-  }
+  if (isSnowballSport(sport)) return loadWinterPaint(signal);
   const [floor, gallery] = await Promise.all([loadPainting(hallSurface(sport), signal), loadPainting("gallery", signal)]);
   return { floor, gallery };
 }

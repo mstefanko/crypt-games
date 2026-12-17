@@ -11,7 +11,9 @@ import { validateDodgeState } from "./modes/crypt-dodge/index";
 import { SNOW_TEAM_BALL_LIMIT, validSnowTeamRoster } from "./modes/crypt-dodge/spec";
 import { validateGuardianState } from "./modes/crypt-guardian/index";
 import { isCooperativeSport, sportHasSpecials } from "./sports-spec";
+import { YARD_MAP, resolveSnowballMap } from "./modes/snowball/maps";
 import { validateSnowball } from "./modes/snowball/checkpoint";
+import { validateSnowballConcealment } from "./modes/snowball/vision";
 import { isSnowballId, SNOWBALL_FAKE_RESET_TICKS, SNOW_SHOT_RADIUS } from "./modes/snowball/spec";
 import { clampSnowballPoint } from "./modes/snowball/boundary";
 import { HOCKEY } from "./modes/cryptcheck/spec";
@@ -30,7 +32,7 @@ export function validateCheckpoint(
     version: number;
   };
   if (
-    ![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, CHECKPOINT_VERSION].includes(checkpoint.version) ||
+    ![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, CHECKPOINT_VERSION].includes(checkpoint.version) ||
     !checkpoint.state ||
     !checkpoint.rng
   )
@@ -50,6 +52,16 @@ export function validateCheckpoint(
   }
   if (checkpoint.version < 23 && s.sportId === "snowball")
     throw Error("Incompatible Snowball movement checkpoint");
+  if (isSnowballSport(s.sportId)) {
+    // Every Snowball restore needs an explicit pin. Versions before v29
+    // only describe Yard geometry.
+    const map = resolveSnowballMap(s.snowballMap);
+    if (checkpoint.version < 29 && map !== YARD_MAP)
+      throw Error("Incompatible Snowball checkpoint map");
+    s.snowballMap = map.identity;
+  } else if (Object.hasOwn(s, "snowballMap")) {
+    throw Error("Snowball map in unrelated sport checkpoint");
+  }
   validateMatchConfig(s.config);
   validateTeamSelection(s.teamIds);
   const bounded = (n: unknown, min: number, max: number) => {
@@ -586,6 +598,7 @@ export function validateCheckpoint(
     upgradeLegacyDodge(s);
   validateSnowball(s, origin);
   validateDodgeState(s, legacyClearing);
+  validateSnowballConcealment(s, checkpoint.version !== CHECKPOINT_VERSION);
   if (legacyClearing && s.sportId === "snowball-teams") upgradeSnowTeamClearing(s);
   validateGuardianState(s);
   if (!sportHasSpecials(s.sportId) && s.specials.some((t) => t.active !== null))
@@ -617,7 +630,7 @@ export function validateCheckpoint(
  * held balls left in a former square corner at the end of a round. */
 function upgradeSnowTeamClearing(state: Checkpoint["state"]) {
   for (const { mode, physical } of state.dodge!.balls) {
-    if (mode.state === "held") Object.assign(physical, clampSnowballPoint(physical, SNOW_SHOT_RADIUS));
+    if (mode.state === "held") Object.assign(physical, clampSnowballPoint(physical, SNOW_SHOT_RADIUS, false, YARD_MAP));
   }
 }
 

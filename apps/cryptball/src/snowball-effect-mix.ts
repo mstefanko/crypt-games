@@ -1,7 +1,9 @@
+import { YARD_MAP } from "../sim/modes/snowball/maps";
+import { observedSnowballMap } from "./snowball-map-view";
 import type { CryptballEvent, Observation } from "./contract";
 import type { SnowballEffectPerspective } from "./audio-effects";
 import { FIXED, headingVector } from "../sim/rules";
-import { SNOW_BODY_RADIUS, SNOW_HALF_LENGTH, SNOW_SHOT_RADIUS } from "../sim/modes/snowball/spec";
+import { SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "../sim/modes/snowball/spec";
 import { snowballSplatMaterial } from "./snowball-audio-events";
 
 type Point = { x: number; y: number };
@@ -29,9 +31,9 @@ const priorities: Readonly<Record<string, number>> = {
 const remoteGapTicks = 10;
 const teamLaunchLimit = 128;
 
-function priority(event: CryptballEvent) {
+function priority(event: CryptballEvent, map: typeof YARD_MAP) {
   if (event.type !== "snowball-splat") return priorities[event.type]!;
-  const material = snowballSplatMaterial(event);
+  const material = snowballSplatMaterial(event, map);
   return material === "deflection" ? 6 : material === "wood" ? 4 : 3;
 }
 
@@ -114,6 +116,7 @@ export class SnowballEffectMix {
 
   select(state: Observation, events: readonly SnowballEffectEvent[], listenerId: string | null): MixedSnowballEffect[] {
     if (!events.length) return [];
+    const map = observedSnowballMap(state) ?? YARD_MAP;
     if (state.sportId === "snowball-teams") {
       // Slot IDs are reusable. A launch serial identifies the flight even when
       // a newer ball already occupies its slot in the displayed observation.
@@ -135,12 +138,12 @@ export class SnowballEffectMix {
     const local: MixedSnowballEffect[] = [];
     const remote: MixedSnowballEffect[] = [];
     const sorted = collapseContacts(events);
-    sorted.sort((a, b) => priority(b.event) - priority(a.event) || b.event.tick - a.event.tick);
+    sorted.sort((a, b) => priority(b.event, map) - priority(a.event, map) || b.event.tick - a.event.tick);
     for (const entry of sorted) {
       const { event } = entry;
       const contact = isDamage(event);
       const splat = event.type === "snowball-splat";
-      if (splat && snowballSplatMaterial(event) === "body") continue;
+      if (splat && snowballSplatMaterial(event, map) === "body") continue;
       const source = position(event) ?? state.players.find(player => player.id === event.playerId) ?? ear;
       const self = listener && event.playerId === listener.id;
       const owner = listener && event.ownerId === listener.id;
@@ -156,7 +159,7 @@ export class SnowballEffectMix {
         const lastTick = event.type === "snowball-eliminated" ? this.lastRemoteKnockout
           : contact ? this.lastRemoteHit : this.lastRemoteTick;
         if (event.tick < this.lastRemoteTick || event.tick - lastTick < remoteGapTicks) continue;
-        const proximity = 1 - Math.min(1, distance(source, ear) / (SNOW_HALF_LENGTH * FIXED));
+        const proximity = 1 - Math.min(1, distance(source, ear) / (map.bounds.halfLength));
         remote.push({ ...entry, perspective: "remote", gain: .2 + .19 * proximity, panX: source.x - ear.x });
       }
     }
@@ -166,7 +169,7 @@ export class SnowballEffectMix {
     // Keep the local throw or hit in front. A remote knockout can share the
     // second slot with a quiet local action such as packing or readiness.
     const foreground = local[0];
-    if (foreground && (!knockout || priority(foreground.event) >= priorities["snowball-throw"]!)) return local;
+    if (foreground && (!knockout || priority(foreground.event, map) >= priorities["snowball-throw"]!)) return local;
     this.lastRemoteTick = background.event.tick;
     if (knockout) this.lastRemoteKnockout = background.event.tick;
     else if (isDamage(background.event)) this.lastRemoteHit = background.event.tick;

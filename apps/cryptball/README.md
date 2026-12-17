@@ -65,11 +65,12 @@ In both Snowball modes, stand still and press J, E, left mouse, gamepad A, RT or
 
 | Move | Keyboard and mouse | Gamepad | Touch |
 | --- | --- | --- | --- |
-| Dive | Right-click, Space, Shift, L or I | RB | Dive |
+| Sprint | Hold either Shift | Hold L3 | Push move stick to the outer edge |
+| Dive | Right-click, Space, L or I | RB | Dive |
 | Slide | R or K | LT | Slide |
 | Jump | Q or U | B | Jump |
 
-Dive and Slide follow movement, or aim from rest. Jump in your movement direction or hop vertically from rest. The moves share a 66-tick cooldown. Bring a held charge into a move or start a fresh throw during travel. Aim independently and release with at least seven travel ticks left. The upper bar below your feet shows the remaining window. The lower bar turns gold at the 14-tick charge cap. The marker projects the launch point assuming a clear path. Other players in Teams can bump you off line. If the window closes, you keep the ball and can press again after recovery. Dive and Slide shots stay low. Jump shots clear more low cover, with extra height when the HUD shows APEX. Packing, faking and crouching resume after recovery.
+Sprint in any direction while aiming independently. Charging, throwing and ducking slow you down. After a dive, slide or jump, steer to build back up to a jog or sprint while the action controls recover. Dive and Slide follow movement, or aim from rest. Jump in your movement direction or hop vertically from rest. The moves share a 66-tick cooldown. Bring a held charge into a move or start a fresh throw during travel. Aim independently and release with at least seven travel ticks left. The upper bar below your feet shows the remaining window. The lower bar turns gold at the 14-tick charge cap. The marker projects the launch point assuming a clear path. Other players in Teams can bump you off line. If the window closes, you keep the ball and can press again after recovery. Dive and Slide shots stay low. Jump shots clear more low cover, with extra height when the HUD shows APEX. Packing, faking and crouching resume after recovery.
 
 Run straight at either face of the snow ramp or wooden hurdle to vault, or line up with the gold steps in the middle of the platform to climb. Use Dive when the crossing prompt appears. Keep your packed ball through the crossing and press again to throw after landing. After a hit, flashing signals two seconds of protection.
 
@@ -81,7 +82,7 @@ The host drives the existing simulation and input projection in both views. Sett
 
 The optional `@onepage/game-runtime-three` package provides a host-driven orthographic stage and resource disposal. Crypt Games loads Three.js at match time. The court, characters, balls and scenery use the same projected ground positions and lift as the Pixi overlay. Labels, warnings, impact cues and the Guardian boss, its weapons and cover remain in the overlay. Classic can take over after a failed download, graphics context loss or persistently slow frames. The simulation never imports a renderer.
 
-The two views can share a room. The expanded Snowball clearing changes movement and flight limits. Checkpoint 28 rejects earlier in-progress Snowball saves. Drain active rooms and release the matching static client and Node service together. Reconnect credentials from old rooms cannot carry a player to a new service. See [hosting](../../docs/HOSTING.md).
+The two views can share a room. The expanded Snowball clearing changes movement and flight limits. Checkpoint 28 rejects earlier in-progress Snowball saves. Protocol 35 carries held sprint input in both Snowball modes. Drain active rooms and release the matching static client and Node service together. Reconnect credentials from old rooms cannot carry a player to a new service. See [hosting](../../docs/HOSTING.md).
 
 ## Assets and sound
 

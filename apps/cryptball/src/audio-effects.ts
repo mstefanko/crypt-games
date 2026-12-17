@@ -1,3 +1,4 @@
+import { YARD_MAP } from "../sim/modes/snowball/maps";
 import type { Patch, Score } from "@onepage/game-runtime/audio";
 import { isSnowballSport, usesDodgeRules } from "../sim/sports-spec";
 import type { CryptballEvent, SportId } from "./contract";
@@ -50,7 +51,7 @@ const snow = {
 
 export type SnowballEffectPerspective = "local" | "target" | "thrower" | "remote";
 
-export function snowballEffectCue(event: CryptballEvent, perspective: SnowballEffectPerspective): AudioCue | null {
+export function snowballEffectCue(event: CryptballEvent, perspective: SnowballEffectPerspective, map = YARD_MAP): AudioCue | null {
   const target = perspective === "target";
   const remote = perspective === "remote";
   const variant = Math.abs(typeof event.counter === "number" ? event.counter : event.tick) % 3 - 1;
@@ -66,7 +67,7 @@ export function snowballEffectCue(event: CryptballEvent, perspective: SnowballEf
       return { voices: [voice(charged ? snow.charged : snow.throw, 53, charged ? .125 : .08, 0, charged ? .87 : .75)], priority: !remote };
     }
     case "snowball-splat":
-      switch (snowballSplatMaterial(event)) {
+      switch (snowballSplatMaterial(event, map)) {
         case "wood": return { voices: [voice(snow.wood, 46 + variant, .065, 0, .65)] };
         case "deflection": return { voices: [voice(snow.deflect, 67 + variant, .075, 0, .42)] };
         case "powder": return { voices: [voice(snow.powder, 53, .064, 0, .32)] };

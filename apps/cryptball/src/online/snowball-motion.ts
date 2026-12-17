@@ -1,15 +1,18 @@
 import { TICK_MS, isMultiplayerOpening } from "../../protocol";
 import type { Observation, Player } from "../contract";
 import { FIXED, RULES } from "../../sim/rules";
+import { SNOWBALL_SPRINT_SPEED } from "../../sim/modes/snowball/movement";
 import { coverContact, type Point } from "../../sim/modes/snowball/geometry";
 import { clampSnowballPoint, snowballContains } from "../../sim/modes/snowball/boundary";
 import { SNOW_BODY_RADIUS, SNOW_SHOT_RADIUS } from "../../sim/modes/snowball/spec";
 
 const RUN_STEP = RULES.runSpeed / RULES.hz;
+const SPRINT_STEP = SNOWBALL_SPRINT_SPEED / RULES.hz;
+const measuredStep = (p: Player) => Math.min(SPRINT_STEP, Math.hypot(p.vx, p.vy) / RULES.hz);
 // Keep a small margin on the predicted timeline. A hard two-tick
 // authority leash fixes peaks but puts the runner behind the aim timeline.
-const marginForRtt = (rtt: number) =>
-  RUN_STEP * Math.min(6, Math.max(2, rtt / 20));
+const marginForRtt = (rtt: number, step: number) =>
+  step * Math.min(6, Math.max(2, rtt / 20));
 const MAX_FRAME_STEP = 2 * FIXED;
 // When a stop arrives late, settle faster so the corrected target is aimable
 // during the next throw instead of trailing the checkpoint for many frames.
@@ -158,7 +161,7 @@ export class SnowballMotion {
         const distance = Math.hypot(delta.x, delta.y);
         if (!distance) direction = previous.direction;
         else if (
-          distance <= RUN_STEP * (s.tick - this.tick) + 2 &&
+          distance <= SPRINT_STEP * (s.tick - this.tick) + 2 &&
           clearPath(previous.player, p)
         )
           direction = { x: delta.x / distance, y: delta.y / distance };
@@ -191,7 +194,6 @@ export class SnowballMotion {
     // rate doesn't settle them faster. A skipped draw cannot consume the cap.
     const elapsed = Math.max(0, (now - this.drawnAt) / TICK_MS);
     const correctionTicks = Math.min(1, elapsed);
-    const travelBudget = RUN_STEP * Math.min(3, elapsed);
     this.drawnAt = now;
     const nextDrawn = new Map<string, Drawn>();
     const shifted = new Map<string, Point>();
@@ -216,7 +218,8 @@ export class SnowballMotion {
           : null;
       let x = p.x,
         y = p.y;
-      const stopped = !last.player.vx && !last.player.vy;
+      const step = measuredStep(last.player);
+      const stopped = !step;
       const moving =
         direction &&
         last.player.vx * direction.x + last.player.vy * direction.y > 0;
@@ -228,10 +231,10 @@ export class SnowballMotion {
         // The bound belongs only to this checkpoint. Authority supplies
         // the actual endpoint after the queued neutral input executes.
         const limit =
-          last.stopIn === undefined ? Infinity : last.stopIn * RUN_STEP;
+          last.stopIn === undefined ? Infinity : last.stopIn * step;
         const margin = Math.max(
           excess - limit,
-          Math.min(marginForRtt(rtt), Math.max(0, excess)),
+          Math.min(marginForRtt(rtt, step), Math.max(0, excess)),
         );
         x -= direction.x * margin;
         y -= direction.y * margin;
@@ -252,7 +255,7 @@ export class SnowballMotion {
               Math.hypot(other.x - x, other.y - y),
               Math.hypot(other.x - p.x, other.y - p.y),
             ) <=
-              2 * (SNOW_BODY_RADIUS + RUN_STEP),
+              2 * (SNOW_BODY_RADIUS + Math.max(RUN_STEP, step)),
         );
       let tracking = !!direction && !nearBody && clearPath(p, { x, y });
       if (!tracking) {
@@ -311,6 +314,7 @@ export class SnowballMotion {
         : displacement.x * p.vx + displacement.y * p.vy > 0;
       const travel = forward ? Math.hypot(displacement.x, displacement.y) : 0;
       // Keep correction jumps out of the walk cycle.
+      const travelBudget = (step || (prior ? measuredStep(prior.runner.player) : 0)) * Math.min(3, elapsed);
       const distance =
         (prior?.distance ?? p.distance) + Math.min(travel, travelBudget);
       nextDrawn.set(p.id, {

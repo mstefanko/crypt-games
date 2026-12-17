@@ -1,3 +1,4 @@
+import { snowballConcealmentViewer, snowballFriendlySource } from "../snowball-concealment";
 import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
 import { adjustPainting, paintingAdjustment } from "./winter-painting";
 import {
@@ -103,8 +104,8 @@ function plant(actor: CourtActor, tick: number, player: Player | undefined, prev
   // For an in-place touchdown, use the facing projected into art space.
   if (landing && distance < .25) {
     const heading = actor.heading * Math.PI / 128;
-    const origin = projectCourt(0, 0, "snowball");
-    const facing = projectCourt(Math.cos(heading), Math.sin(heading), "snowball");
+    const origin = projectCourt(0, 0, "snowball", actor.snowballMap);
+    const facing = projectCourt(Math.cos(heading), Math.sin(heading), "snowball", actor.snowballMap);
     direction = Math.atan2(facing.y - origin.y, facing.x - origin.x);
   }
   const side = skid || landing ? 0 : 2.6 * step.side;
@@ -147,7 +148,7 @@ export function addTracks(group: Group) {
   return (frame: CourtFrame, basis = STANDARD_CAMERA) => {
     const tick = Math.floor(frame.tick);
     const { dodge, snowball, phase, sportId, players } = frame.state;
-    const round = `${sportId}:${dodge?.round}:${dodge?.drawnRounds}`;
+    const round = `${sportId}:${dodge?.round}:${dodge?.drawnRounds}:${snowballConcealmentViewer(frame.state)?.id ?? ""}`;
     const playing = !frame.reduced && phase === "play" && dodge?.subphase !== "countdown" && dodge?.subphase !== "round-end";
     const seek = tick < lastTick || tick - lastTick > maximumSampleGap;
     const rematch = snowball?.clock === SNOWBALL_CLOCK_TICKS && lastClock !== snowball.clock;
@@ -172,7 +173,7 @@ export function addTracks(group: Group) {
     const time = frame.weatherSeconds ?? 0;
     const wind = (windTravel(time) - windTravel(time - .15)) / .15 / RULES.hz;
     for (const actor of frame.actors) {
-      if (actor.alpha <= .3) continue;
+      if (actor.alpha <= .3 || !snowballFriendlySource(frame.state, actor.id)) continue;
       const player = players.find(player => player.id === actor.id);
       const { step, track, direction, kind } = plant(actor, tick, player, steps.get(actor.id));
       steps.set(actor.id, step);

@@ -1,3 +1,5 @@
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
+import { snowballClearingBounds } from "../snowball-camera";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { snowballStandardBlend } from "../snowball-camera";
 import {
@@ -112,7 +114,9 @@ const lamps = [
   }),
 ];
 
-export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) => void {
+export function addWeather(yard: Group, map = YARD_MAP): (frame: CourtFrame, view?: CourtView) => void {
+  const yardArt = map === YARD_MAP;
+  const clearing = snowballClearingBounds(STANDARD_CAMERA, map);
   const random = randomSequence(137291);
   const flakes = snowfall.flatMap(layer => Array.from({ length: layer.count }, () => ({
     layer, u: random(), v: random(), phase: random() * 2 * Math.PI,
@@ -172,10 +176,11 @@ export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) =
       const sway = Math.sin(time * 1.71 + phase);
       const x = left + wrap(u * width + layer.drift * (drift + 2.8 * sway) - left, width);
       const y = top + wrap(v * height + layer.fall * time * scale + 1.7 * sway - top, height);
-      const lane = Math.min(1, Math.max(0, Math.min((y - 103) / 28, (333 - y) / 26,
-        (x - 28) / 56, (611 - x) / 56)));
+      const lane = Math.min(1, Math.max(0, yardArt
+        ? Math.min((y - 103) / 28, (333 - y) / 26, (x - 28) / 56, (611 - x) / 56)
+        : Math.min(y - clearing.top, clearing.bottom - y, x - clearing.left, clearing.right - x) / 28));
       let amber = 0;
-      for (const lamp of lamps) {
+      for (const lamp of yardArt ? lamps : []) {
         const dx = x - lamp.x, dy = y - lamp.y;
         amber = Math.max(amber, 1 - (dx * dx + dy * dy) / (lamp.radius * lamp.radius));
       }
@@ -189,11 +194,13 @@ export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) =
 
     for (let i = 0; i < powder.length; i++) {
       const { near, side, u, v, phase } = powder[i]!;
-      const span = near ? 760 : 67;
+      const span = yardArt ? (near ? 760 : 67) : (near ? clearing.right - clearing.left + 120 : 67);
       const progress = wrap(u * span + drift * (.63 + v * .37), span) / span;
-      const x = (near ? -60 : side < 0 ? 10 : 560) + progress * span;
+      const x = (yardArt ? (near ? -60 : side < 0 ? 10 : 560)
+        : near ? clearing.left - 60 : side < 0 ? clearing.left - 50 : clearing.right - 17) + progress * span;
       const sway = Math.sin(time * .82 + phase);
-      const y = near ? 332 + v * 61 + sway * 2.6 : 239 + v * 59 + sway * 2.1;
+      const y = (yardArt ? (near ? 332 : 239) : clearing.bottom + (near ? 16 : -70))
+        + v * (near ? 61 : 59) + sway * (near ? 2.6 : 2.1);
       const opacity = Math.sin(progress * Math.PI) * (.052 + .042 * (1 + sway) / 2);
       motes.set(flakes.length + i, x, y, 1.1, 14 + v * 19 + Math.max(0, gust) * .3, 1 + v * 1.65,
         -.09, opacity, ground, moteProfile.drift);

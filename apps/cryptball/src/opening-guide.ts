@@ -18,11 +18,12 @@ export function snowballOpeningHints(device: ControlDevice, leftHanded: boolean)
     return [
       ["to move", leftHanded ? "Drag right half" : "Drag left half"],
       ["to throw", leftHanded ? "Tap left half" : "Tap right half"],
+      ["to sprint", "Outer stick"],
     ];
   }
   return device === "gamepad"
-    ? [["to move", "Left stick"], ["to throw", "Tap RT"]]
-    : [["to move", "WASD"], ["to throw", "J / Click"]];
+    ? [["to move", "Left stick"], ["to throw", "Tap RT"], ["to sprint", "Hold L3"]]
+    : [["to move", "WASD"], ["to throw", "J / Click"], ["to sprint", "Hold Shift"]];
 }
 
 const touchActions: Record<Exclude<SportId, "snowball" | "snowball-teams">, readonly [tap: string, hold: string, extra: Hint]> = {

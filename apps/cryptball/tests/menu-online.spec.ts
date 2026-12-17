@@ -591,6 +591,24 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
     if (!localStorage.getItem("cryptball-preferences"))
       localStorage.setItem("cryptball-preferences", JSON.stringify({ renderer: "three", snowballCamera: "Cinematic" }));
   });
+  const stallWatcherFrame = async (state: "live" | "paused") => {
+    const stallMs = 250;
+    const timing = await viewer.evaluate(stallMs => new Promise<{ stallMs: number; frameGapMs: number }>(resolve => {
+      requestAnimationFrame(before => {
+        const start = performance.now();
+        let end = start;
+        // Block this callback once so the browser delivers the gap on its native clock.
+        while (end - start < stallMs) end = performance.now();
+        requestAnimationFrame(after => resolve({ stallMs: end - start, frameGapMs: after - before }));
+      });
+    }), stallMs);
+    await info.attach(`watcher-${state}-frame-gap.json`, {
+      body: JSON.stringify(timing),
+      contentType: "application/json",
+    });
+    // Allow for the browser's frame timestamp granularity.
+    expect(timing.frameGapMs, `${state} watcher native frame gap`).toBeGreaterThanOrEqual(stallMs - 10);
+  };
   const errors: string[] = [];
   for (const page of [host, viewer]) page.on("pageerror", error => errors.push(error.message));
   const capture = (page: Page, filename: string) => captureSpectatorEvidence(page, info, filename);
@@ -678,6 +696,12 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
     await expect(viewer.locator("canvas:not([data-diorama])")).toHaveAttribute("data-snowball-local", "");
     await expect(viewer.locator("#opening-controls")).toBeHidden();
     await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
+    // A visible watcher has no local input to catch up after a long frame.
+    await stallWatcherFrame("live");
+    await expect(viewer.locator("#overlay")).toBeHidden();
+    // The tick checks that live snapshots still arrive after the gap.
+    const tickAfterGap = Number(await game.getAttribute("data-tick"));
+    await expect.poll(async () => Number(await game.getAttribute("data-tick"))).toBeGreaterThan(tickAfterGap);
     await expect(summary).toContainText("4 watching");
     await expect(summary).toContainText("#3 in line");
     await capture(viewer, "03-live-collapsed-phone.png");
@@ -704,6 +728,8 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
     await expect(court).toHaveAttribute("data-camera-preset", "Cinematic");
     await summary.click();
     await viewer.getByRole("button", { name: "Pause game" }).click();
+    await stallWatcherFrame("paused");
+    await expect(viewer.getByRole("heading", { name: "Watching paused" })).toBeVisible();
     await viewer.getByRole("button", { name: "Adjust camera", exact: true }).click();
     const tilt = viewer.getByRole("slider", { name: "Tilt" });
     await tilt.press("End");

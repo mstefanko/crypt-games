@@ -1,7 +1,8 @@
 import type { Player } from "../contract";
 import { FIXED } from "../../sim/rules";
 import { snowballMoveDuration, snowballMoveRecovery } from "../../sim/modes/snowball/movement";
-import { SNOW_COVER } from "../../sim/modes/snowball/spec";
+import { YARD_MAP } from "../../sim/modes/snowball/maps";
+import { snowballTraversalAction } from "../snowball-map-view";
 import { TRAVEL_CURVES } from "./snowball-travel.generated";
 
 type Point = readonly [number, number, number];
@@ -108,10 +109,8 @@ function jump(spent: number, duration: number, reduced: boolean): TravelSample {
   };
 }
 
-const covers = new Map(SNOW_COVER.map(cover => [cover.id, cover]));
-
 function cross(player: Player, id: NonNullable<Player["traverse"]>["id"], spent: number, duration: number,
-  reduced: boolean, held: boolean): TravelSample {
+  reduced: boolean, held: boolean, map: typeof YARD_MAP): TravelSample {
   const land = () => {
     const sample = jump(Math.max(spent, duration), duration, reduced);
     const initialBend = 1 - smooth((spent - duration) / 4);
@@ -121,8 +120,8 @@ function cross(player: Player, id: NonNullable<Player["traverse"]>["id"], spent:
   };
   if (spent >= duration) return land();
 
-  const climb = id === "yard-shed";
-  const prop = covers.get(id)!;
+  const climb = snowballTraversalAction(id, map) === "climb";
+  const prop = map.cover.find(cover => cover.id === id)!;
   const origin = player.traverse!.startY / FIXED;
   const direction = origin < prop.y ? 1 : -1;
   const entry = prop.y - direction * prop.depth / 2;
@@ -154,12 +153,12 @@ function cross(player: Player, id: NonNullable<Player["traverse"]>["id"], spent:
 }
 
 /** Move counters are the presentation clock, including during rollback and prediction. */
-export function sampleSnowballTravel(player: Player, reduced: boolean, held: boolean): TravelSample | undefined {
+export function sampleSnowballTravel(player: Player, reduced: boolean, held: boolean, map = YARD_MAP): TravelSample | undefined {
   if (!player.slideTicks && !player.slideRecovery) return;
-  const duration = snowballMoveDuration(player);
+  const duration = snowballMoveDuration(player, map);
   const recovery = snowballMoveRecovery(player);
   const spent = player.slideTicks ? duration - player.slideTicks : duration + recovery - player.slideRecovery;
-  const travel = player.traverse ? cross(player, player.traverse.id, spent, duration, reduced, held)
+  const travel = player.traverse ? cross(player, player.traverse.id, spent, duration, reduced, held, map)
     : player.snowMove === "slide" ? slide(spent, duration, recovery, reduced)
       : player.snowMove ? jump(spent, duration, reduced) : undefined;
   const settle = smooth((spent - duration - recovery + 5) / 5);

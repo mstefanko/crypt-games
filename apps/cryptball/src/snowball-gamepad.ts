@@ -6,6 +6,7 @@ import {
 
 const PRIMARY = 0;
 const START = 9;
+const LEFT_STICK = 10;
 const LEFT_TRIGGER = 6;
 const RIGHT_TRIGGER = 7;
 
@@ -65,7 +66,7 @@ export class SnowballGamepad {
       move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, lost: true,
       cancel: loss.held.has(PRIMARY) || loss.held.has(RIGHT_TRIGGER), pause: false,
       strikeHeld: false, strikePressed: false, strikeReleased: false,
-      pack: false, duckHeld: false, slide: false, skid: false, jump: false, fake: false,
+      pack: false, duckHeld: false, sprintHeld: false, slide: false, skid: false, jump: false, fake: false,
     };
     if (!frame) return;
     const strike = gamepadButtonAction(frame, PRIMARY, RIGHT_TRIGGER);
@@ -76,6 +77,7 @@ export class SnowballGamepad {
       strikeHeld: strike.held, strikePressed: strike.pressed, strikeReleased: strike.released,
       pack: gamepadButtonAction(frame, 2).pressed,
       duckHeld: frame.held.has(4),
+      sprintHeld: frame.held.has(LEFT_STICK),
       slide: gamepadButtonAction(frame, 5).pressed,
       skid: gamepadButtonAction(frame, LEFT_TRIGGER).pressed,
       jump: gamepadButtonAction(frame, 1).pressed,

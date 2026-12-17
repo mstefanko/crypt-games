@@ -216,11 +216,12 @@ describe("Snowball free-for-all", () => {
     for (let i = 0; i < SNOWBALL_DIVE_RECOVERY_TICKS; i++) {
       expect(snowballDodgePhase(a)).toBe("recover");
       command({ moveX: 1, duckHeld: true, pack: true, slide: true, strikePressed: true });
-      expect(a.vx).toBeLessThan(RULES.runSpeed);
+      if (i < 8) expect(a.vx).toBeLessThan(RULES.runSpeed);
+      else expect(a.vx).toBe(RULES.runSpeed);
       expect(athlete).toMatchObject({ phase: "empty", ducking: false });
     }
     const recovery = (a.x - 108 * F) / F;
-    expect(travel + recovery).toBeLessThan(RULES.runSpeed * (SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS) / (F * RULES.hz));
+    expect(travel + recovery).toBeLessThan(2 * (SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS));
     command({ duckHeld: true });
     expect(snowballDodgePhase(a)).toBeNull();
     expect(athlete.ducking).toBe(true);

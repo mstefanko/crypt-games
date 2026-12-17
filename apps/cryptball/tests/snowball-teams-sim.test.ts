@@ -3,6 +3,7 @@ import { createCryptballSession, sportPlayerCount, sportTeamSize } from "../sim"
 import { CHECKPOINT_VERSION, type CommandFrame } from "../sim/contract";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { snowballCanStand } from "../sim/modes/snowball/geometry";
+import { getSnowballMap } from "../sim/modes/snowball/maps";
 import { RULES } from "../sim/rules";
 
 import {
@@ -27,6 +28,39 @@ function humanMatch(snowballActiveIds: string[]) {
   session.setParticipants(participants);
   return { session, participants };
 }
+
+describe("Lodge stock Teams pursuit", () => {
+  it("moves and throws when the opponent is in the narrow passage beside the stove", () => {
+    const session = createCryptballSession({
+      sportId: "snowball-teams",
+      seed: 4126,
+      snowballMap: getSnowballMap("lantern-lodge"),
+    });
+    const participants = session.observe().players.map(p => ({ id: p.id, playerId: p.id, team: p.team }));
+    session.setParticipants(participants);
+    advance(session, DODGE.countdown);
+    const botId = "player-4";
+    expect(heldBy(session)).toContain(botId);
+    session.setParticipants(participants.filter(p => p.id !== botId));
+
+    const checkpoint = session.capture();
+    // Use the two positions at the first successful route in the recovered Teams replay.
+    const start = { x: -14018, y: 9127 };
+    Object.assign(checkpoint.state.players.find(p => p.id === botId)!, start);
+    Object.assign(checkpoint.state.players.find(p => p.id === "player-0")!, { x: -31999, y: -2523 });
+    session.restore(checkpoint);
+    session.drainEvents();
+
+    session.stepParticipants();
+    expect(session.observe().players.find(p => p.id === botId)).not.toMatchObject(start);
+    let threw = false;
+    for (let i = 0; i < 120 && !threw; i++) {
+      session.stepParticipants();
+      threw = session.drainEvents().some(e => e.type === "dodge-throw" && e.playerId === botId);
+    }
+    expect(threw).toBe(true);
+  });
+});
 
 function formation(session: ReturnType<typeof fixture>) {
   return session.observe().players.map(({ id, team, x, y, heading }) => ({ id, team, x, y, heading }));
@@ -535,7 +569,7 @@ describe("4v4 Snowball authority", () => {
     Object.assign(legacy.state.ball, record.physical);
     session.restore(legacy);
     const restored = session.capture();
-    expect(restored.version).toBe(28);
+    expect(restored.version).toBe(CHECKPOINT_VERSION);
     expect(restored.state.ball.x + restored.state.ball.y).toBe(80321);
     expect(restored.state.ball).toEqual(restored.state.dodge!.balls[0].physical);
     expect(restored.state.phase).toBe("results");
@@ -613,7 +647,7 @@ describe("4v4 Snowball authority", () => {
     }
   });
 
-  it("brakes after launch and covers slightly less ground than running through recovery", () => {
+  it("brakes after launch and restores jog pace during the landing lock", () => {
     const session = fixture();
     const saved = session.capture();
     const id = "player-4", startY = -65 * F;
@@ -626,8 +660,10 @@ describe("4v4 Snowball authority", () => {
     advance(session, SNOWBALL_DIVE_TICKS - 1);
     expect((player().y - startY) / F).toBeCloseTo(43, 1);
     expect(player().vy).toBeLessThan(RULES.runSpeed / 3);
-    advance(session, SNOWBALL_DIVE_RECOVERY_TICKS, { [id]: { moveY: 1 } });
-    expect((player().y - startY) / F).toBeLessThan(RULES.runSpeed * (SNOWBALL_DIVE_TICKS + SNOWBALL_DIVE_RECOVERY_TICKS) / (F * RULES.hz));
+    advance(session, 9, { [id]: { moveY: 1 } });
+    expect(player()).toMatchObject({ vy: RULES.runSpeed, slideRecovery: SNOWBALL_DIVE_RECOVERY_TICKS - 9 });
+    advance(session, SNOWBALL_DIVE_RECOVERY_TICKS - 9, { [id]: { moveY: 1 } });
+    expect(player().slideRecovery).toBe(0);
     expect(heldBy(session)).toContain(id);
   });
 

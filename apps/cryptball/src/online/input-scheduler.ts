@@ -93,6 +93,7 @@ export class InputScheduler {
       if (isOnlyFake(command)) continue;
       this.held = { ...this.held, strikeHeld: false, passHeld: false };
       delete this.held.duckHeld;
+      delete this.held.sprintHeld;
       this.safetyCancel = true;
     }
   }
@@ -178,6 +179,9 @@ export class InputScheduler {
     if (this.held.duckHeld === undefined) delete command.duckHeld;
     else command.duckHeld = this.held.duckHeld;
     if (command.duckHeld) delete command.fake;
+    // A queued edge keeps its original aim and movement, but cannot revive a released level.
+    if (this.held.sprintHeld === undefined) delete command.sprintHeld;
+    else command.sprintHeld = this.held.sprintHeld;
     delete this.held.cancel;
     return { tick, command };
   }

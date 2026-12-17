@@ -330,7 +330,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       const pad = {
         id: 'Snowball test controller', connected: true, mapping: 'standard', index: 0,
         axes: [0, 0, 0, 0],
-        buttons: Array.from({ length: 8 }, () => ({ pressed: false, value: 0 })),
+        buttons: Array.from({ length: 11 }, () => ({ pressed: false, value: 0 })),
       };
       Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
     });
@@ -341,6 +341,16 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     }, [index, pressed] as const);
     await startWinterCourt(page, mode);
     const game = page.locator('#game'), prompt = snowballPrompt(page);
+
+    const steer = (x: number) => page.evaluate(value => {
+      (navigator.getGamepads()[0]!.axes as number[])[0] = value;
+    }, x);
+    await steer(1);
+    await setButton(10, true);
+    await expect(prompt).toContainText('SPRINTING');
+    await setButton(10, false);
+    await expect(prompt).not.toContainText('SPRINTING');
+    await steer(0);
 
     await setButton(0, true);
     await expect(game).toHaveAttribute('data-charging', 'true');
@@ -388,7 +398,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
     await expect(prompt).toContainText('EMPTY');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'How to play', exact: true }).click();
-    await expect(page.getByText(/Run with the left stick and aim with the right stick/)).toBeVisible();
+    await expect(page.getByText(/Run with the left stick and aim with the right stick.*L3.*sprint/)).toBeVisible();
     await expect(page.getByText(/press A, RT or X to pack/)).toBeVisible();
   });
 }
@@ -477,6 +487,32 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       }
     });
   }
+
+  test(`${mode} held Shift carries a slide throw into a reverse sprint`, async ({ page }) => {
+    await startWinterCourt(page, mode);
+    const game = page.locator('#game');
+    // Sample simulation ticks so rendering cadence doesn't set the speed expectation.
+    const speed = () => game.evaluate(async element => {
+      const data = (element as HTMLElement).dataset;
+      const start = Number(data.tick), x = Number(data.playerX);
+      for (let i = 0; i < 60 && Number(data.tick) < start + 5; ++i)
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      return (Number(data.playerX) - x) * 60 / (256 * (Number(data.tick) - start));
+    });
+    await page.keyboard.down('d');
+    await page.keyboard.down('ShiftLeft');
+    await expect.poll(speed).toBeCloseTo(120, 0);
+    await page.keyboard.press('r');
+    await page.waitForSelector('#game[data-controlled-action=slide]');
+    await page.mouse.click(530, 350);
+    await page.keyboard.up('d');
+    await page.keyboard.down('a');
+    await expect(snowballPrompt(page)).toContainText('EMPTY');
+    await expect.poll(speed).toBeCloseTo(-120, 0);
+    await page.keyboard.up('ShiftLeft');
+    await expect.poll(speed).toBeCloseTo(-96, 0);
+    await page.keyboard.up('a');
+  });
 
   test(`${mode} desktop movement cancels a held pack and a click starts a new one`, async ({ page }, info) => {
     await startWinterCourt(page, mode);
@@ -621,6 +657,7 @@ for (const mode of ['snowball', 'snowball-teams'] as const) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [move] });
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [drag] });
       await expect.poll(() => game.getAttribute('data-player-y')).not.toBe(yBefore);
+      await expect(prompt).toContainText('SPRINTING');
       await expect(prompt).toHaveText(empty);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [drag, action] });
       const movingTick = Number(await game.getAttribute('data-tick'));

@@ -24,6 +24,19 @@ it("preserves a Snowball pack edge through allocation stalls and clears it on ca
   expect(s.allocate(103, 103, 51)?.command).toMatchObject({ cancel: true });
   expect(s.allocate(104, 104, 68)?.command.pack).toBeUndefined();
 });
+it("uses the latest sprint level on delayed edges and clears held sprint on cancellation", () => {
+  const s = new InputScheduler();
+  s.capture({ jump: true, sprintHeld: true, moveX: 1 }, 0, true, "snowball");
+  expect(s.allocate(100, 60, 0)).toBeNull();
+  s.capture({ sprintHeld: false, moveX: 1 }, 17, true, "snowball");
+  expect(s.allocate(101, 101, 17)?.command).toMatchObject({ jump: true, sprintHeld: false });
+  s.capture({ sprintHeld: true, moveX: 1, fake: true }, 34, true, "snowball");
+  expect(s.allocate(102, 102, 34)?.command).toMatchObject({ fake: true, sprintHeld: true });
+  expect(s.allocate(103, 103, 51)?.command).toMatchObject({ sprintHeld: true, moveX: 1 });
+  s.cancelPendingInput();
+  expect(s.allocate(104, 104, 68)?.command).toMatchObject({ cancel: true });
+  expect(s.allocate(105, 105, 85)?.command.sprintHeld).toBeUndefined();
+});
 it("allocates a Snowball fake once with neutral primary and current duck posture", () => {
   const s = new InputScheduler();
   s.capture({ fake: true, strikeHeld: false, moveX: 1, aim: 8 }, 0, true, "snowball");

@@ -122,8 +122,8 @@ for (const sport of sports) describe(`${sport} traversal`, () => {
       const path = snowballTraversal(origin, 0, direction)!;
       const startTick = sim.getTick() + 2;
       sim.stepParticipants({ [actor]: { strikePressed: true, strikeHeld: true } });
-      sim.stepParticipants({ [actor]: { slide: true, moveY: direction, strikeReleased: true, aim: 128 } });
-      const locked: CommandFrame = { strikePressed: true, strikeHeld: true, pack: true, duckHeld: true, aim: 0 };
+      sim.stepParticipants({ [actor]: { slide: true, moveY: direction, sprintHeld: true, strikeReleased: true, aim: 128 } });
+      const locked: CommandFrame = { moveY: direction, sprintHeld: true, strikePressed: true, strikeHeld: true, pack: true, duckHeld: true, aim: 0 };
       for (let elapsed = 1; elapsed <= path.ticks + 10; elapsed++) {
         const checkpoint = sim.capture();
         const p = player(checkpoint);

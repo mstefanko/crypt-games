@@ -1,3 +1,5 @@
+import { YARD_MAP } from "../sim/modes/snowball/maps";
+import { observedSnowballMap, snowballTraversalAction } from "./snowball-map-view";
 import { isSnowballSport, usesDodgeRules } from "../sim/sports-spec";
 import type { Player, Observation, CryptballEvent, SportId } from "./contract";
 import { TUNING } from "../sim/spec";
@@ -10,7 +12,7 @@ import { snowballChargeFromSpeed } from "../sim/modes/snowball/flight";
 import { snowballMoveDuration, snowballMoveRecovery, snowballTraversalTicks } from "../sim/modes/snowball/movement";
 import { snowballSoleLift } from "../sim/modes/snowball/body-height";
 import {
-  SNOW_BODY_RADIUS, SNOW_COVER,
+  SNOW_BODY_RADIUS,
   SNOWBALL_APEX_HEIGHT, SNOWBALL_CHARGE_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_DIVE_RECOVERY_TICKS,
   SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS, SNOWBALL_JUMP_HEIGHT,
   SNOWBALL_RECOVERY_TICKS, SNOWBALL_THROW_TICKS,
@@ -34,10 +36,10 @@ interface AnimationPose {
   winterMotion?: WinterMotion;
 }
 /** Source camera directions are selected from screen facing, never raw world axes. */
-export function spriteHeading(heading: number, sport?: SportId): string {
+export function spriteHeading(heading: number, sport?: SportId, map = YARD_MAP): string {
   const a = (heading * Math.PI) / 128,
-    p = projectCourt(Math.cos(a), Math.sin(a), sport),
-    o = projectCourt(0, 0, sport);
+    p = projectCourt(Math.cos(a), Math.sin(a), sport, map),
+    o = projectCourt(0, 0, sport, map);
   return headings[
     (Math.round((Math.atan2(p.y - o.y, p.x - o.x) * 4) / Math.PI) + 8) % 8
   ];
@@ -312,12 +314,12 @@ function contactAge(tick: number, contact: CryptballEvent) {
   return tick - (typeof contact.presentationTick === "number" ? contact.presentationTick : contact.tick);
 }
 
-function isMovingThrow(p: Player, contact: CryptballEvent, teams: boolean) {
+function isMovingThrow(p: Player, contact: CryptballEvent, teams: boolean, map: typeof YARD_MAP | undefined) {
   const start = p.slideReady - SNOWBALL_DIVE_REUSE_TICKS;
   const launch = contact.tick - start;
   // Keep a stale release from becoming a crouched or standing gesture after
   // the move kind is cleared. The earliest ordinary launch is after recovery.
-  const duration = snowballDodgePhase(p) ? snowballMoveDuration(p) : snowballMoveDuration({ snowMove: "slide" });
+  const duration = snowballDodgePhase(p) ? snowballMoveDuration(p, map) : snowballMoveDuration({ snowMove: "slide" }, map);
   return contact.type === (teams ? "dodge-throw" : "snowball-throw") &&
     (contact.z === SNOWBALL_DUCK_HEIGHT || contact.z === SNOWBALL_JUMP_HEIGHT ||
       contact.z === SNOWBALL_APEX_HEIGHT || contact.low === true) &&
@@ -326,7 +328,7 @@ function isMovingThrow(p: Player, contact: CryptballEvent, teams: boolean) {
 
 function movingSnowballRelease(p: Player, s: Observation, contact?: CryptballEvent) {
   if (!contact || (contact.playerId && contact.playerId !== p.id) || p.staggerTicks ||
-      !isMovingThrow(p, contact, s.sportId === "snowball-teams")) return;
+      !isMovingThrow(p, contact, s.sportId === "snowball-teams", observedSnowballMap(s))) return;
   const age = contactAge(s.tick, contact);
   // A delayed receipt may arrive during recovery. Keep its gesture on this move.
   if (age < 0 || age >= 4 || contact.tick > s.tick) return;
@@ -380,14 +382,14 @@ function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | 
       : winterPose("knockdown");
   }
   // Show the hit recoil on landing. During travel the crossing owns the pose.
-  if (p.traverse && (p.slideTicks || !p.staggerTicks)) return snowballCrossingPose(p, reducedMotion);
+  if (p.traverse && (p.slideTicks || !p.staggerTicks)) return snowballCrossingPose(p, reducedMotion, observedSnowballMap(s));
   if (p.staggerTicks > 0) {
     const age = Math.max(0, SNOWBALL_RECOVERY_TICKS - p.staggerTicks);
     return winterPose("hit-recoil", age / SNOWBALL_RECOVERY_TICKS, s.tick - age);
   }
   if (snowballDodgePhase(p)) {
     const release = movingSnowballRelease(p, s, ownContact);
-    const pose = snowballMovePose(p, !!commitment, release);
+    const pose = snowballMovePose(p, !!commitment, release, observedSnowballMap(s));
     const winterMotion = release ? { kind: "release", age: contactAge(s.tick, release), duration: 4 } as const : commitment;
     return winterMotion ? { ...pose, winterMotion } : pose;
   }
@@ -406,7 +408,7 @@ function snowballAnimation(p: Player, s: Observation, contact: CryptballEvent | 
     : a?.phase === "ready" || a?.phase === "charge" || a?.phase === "throw";
   // A visible release can arrive while the predicted body is still committed.
   // A later commitment, charge or pickup owns the pose from then on.
-  if (ownContact && !isMovingThrow(p, ownContact, teams) && (!held || (pending ? pending.releaseTick <= ownContact.tick
+  if (ownContact && !isMovingThrow(p, ownContact, teams, observedSnowballMap(s)) && (!held || (pending ? pending.releaseTick <= ownContact.tick
     : a?.phase === "throw" && a.actionEnd <= ownContact.tick))) {
     const release = snowballReleasePose(ownContact, contactAge(s.tick, ownContact), teams);
     if (release) return release;
@@ -431,10 +433,10 @@ const rise = (progress: number) => {
   return t * t * (3 - 2 * t);
 };
 
-function snowballCrossingPose(p: Player, reducedMotion: boolean) {
+function snowballCrossingPose(p: Player, reducedMotion: boolean, map = YARD_MAP) {
   const { id, startY } = p.traverse!;
-  const prop = SNOW_COVER.find(cover => cover.id === id)!;
-  const climb = id === "yard-shed";
+  const prop = map.cover.find(cover => cover.id === id)!;
+  const climb = snowballTraversalAction(id, map) === "climb";
   const instance = `snowball:${id}:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`;
   if (!p.slideTicks)
     return { clip: "duck", phase: Math.max(0, (p.slideRecovery - 3) / 7), instance, lift: 0 };
@@ -442,7 +444,7 @@ function snowballCrossingPose(p: Player, reducedMotion: boolean) {
   const direction = startY < prop.y * FIXED ? 1 : -1;
   const entry = prop.y - direction * prop.depth / 2;
   const approach = (entry - p.y / FIXED) * direction;
-  const elapsed = snowballTraversalTicks(id) - p.slideTicks;
+  const elapsed = snowballTraversalTicks(id, map) - p.slideTicks;
   const body = SNOW_BODY_RADIUS / FIXED;
   const ascent = rise((body + 4 - approach) / (climb ? body + 7 : body + 4));
   const descent = rise((prop.depth + approach + body + 2) / (body + 4));
@@ -473,8 +475,8 @@ function snowballDivePose(p: Player) {
   return { clip, phase: 0, instance: `snowball:dive:${p.slideReady - SNOWBALL_DIVE_REUSE_TICKS}`, lift };
 }
 
-function snowballMovePose(p: Player, committed: boolean, release?: CryptballEvent) {
-  const duration = snowballMoveDuration(p);
+function snowballMovePose(p: Player, committed: boolean, release: CryptballEvent | undefined, map = YARD_MAP) {
+  const duration = snowballMoveDuration(p, map);
   const spent = p.slideTicks ? duration - p.slideTicks : duration;
   const recovery = snowballMoveRecovery(p) - p.slideRecovery;
   const start = p.slideReady - SNOWBALL_DIVE_REUSE_TICKS;

@@ -1,3 +1,6 @@
+import { YARD_MAP, type SnowballCover } from "../../sim/modes/snowball/maps";
+import { projectCourt } from "../projection";
+import { snowballCoverColors, snowballOpeningFootprint } from "../snowball-map-view";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { Group, Vector3, Vector4, type Scene } from "three";
 import { DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
@@ -11,24 +14,26 @@ import type { WinterPaint } from "./court-paint";
 import type { CourtFrame, CourtView } from "./types";
 import { buildCover } from "./winter-cover";
 import { adjustPainting, cabinChimney, paintingAdjustment, paintingVertex } from "./winter-painting";
-import { winterPoint, WinterMesh } from "./winter-mesh";
+import { winterPoint, WinterMesh, type Point } from "./winter-mesh";
 import { ballCentre } from "./athlete-ball";
 import { snowballStandardBlend } from "../snowball-camera";
 import { addWinterRings } from "./winter-rings";
 import { addSteam, addTracks } from "./winter-motion";
-import { buildWinterYard, winterMaterial } from "./winter-yard";
+import { buildTrialField, buildWinterYard, winterMaterial } from "./winter-yard";
+
+import { buildLanternLodge, lodgeWorldProject } from "./lantern-lodge";
+import type { LodgeKit } from "./lodge-kit";
+import { lodgeLayout, OPEN_YARD_MAP_ID, villageGround } from "../snowball-lodge-layout";
 
 const maskLimit = SNOWBALL_SEATS + Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT);
 const groundDepth = 1 / DEPTH_SCALE;
 const lift = 1 / LIFT_SCALE;
 
-function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: ReadonlyMap<string, PoseBounds>,
-  paint?: WinterPaint) {
-  const batch = new WinterMesh();
-  buildCover(batch, prop);
+function addCover(group: Group, prop: SnowballCover, batch: WinterMesh, poses: ReadonlyMap<string, PoseBounds>,
+  paint?: WinterPaint, authored = true) {
   const material = winterMaterial();
-  const lodge = prop.kind === "yard-cabin";
-  const painted = lodge || prop.kind === "yard-spruce";
+  const lodge = authored && prop.kind === "yard-cabin";
+  const painted = lodge || (authored && prop.kind === "yard-spruce");
   material.map = (lodge ? paint?.lodge : painted ? paint?.grove : undefined) ?? null;
   material.alphaToCoverage = true;
   material.customProgramCacheKey = () => `winter-cover-${lodge ? "lodge" : painted ? "spruce" : "solid"}`;
@@ -188,14 +193,19 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
   };
 }
 
-/** Both Snowball modes share the same yard and projected collision rectangles. */
-export function createWinter(scene: Scene, poses: ReadonlyMap<string, PoseBounds>, paint?: WinterPaint):
+/** Both Snowball modes draw the same pinned winter arena. */
+export function createWinter(scene: Scene, poses: ReadonlyMap<string, PoseBounds>, paint?: WinterPaint, map = YARD_MAP, kit?: LodgeKit):
   (frame: CourtFrame, view?: CourtView) => void {
+  if (map !== YARD_MAP) return createMapCourt(scene, poses, map, paint, kit);
   const yard = new Group();
   yard.name = "alpine snowball yard";
   scene.add(yard);
   const placeYard = buildWinterYard(yard, paint);
-  const reveals = SNOW_COVER.map(prop => addCover(yard, prop, poses, paint));
+  const reveals = SNOW_COVER.map(prop => {
+    const batch = new WinterMesh();
+    buildCover(batch, prop);
+    return addCover(yard, prop, batch, poses, paint);
+  });
   const rings = addWinterRings(yard);
   const tracks = addTracks(yard);
   const cabin = SNOW_COVER.find(prop => prop.kind === "yard-cabin")!;
@@ -210,5 +220,56 @@ export function createWinter(scene: Scene, poses: ReadonlyMap<string, PoseBounds
     rings(frame);
     tracks(frame, basis);
     steam(frame, basis);
+  };
+}
+
+
+function createMapCourt(scene: Scene, poses: ReadonlyMap<string, PoseBounds>, map: typeof YARD_MAP,
+  paint?: WinterPaint, kit?: LodgeKit) {
+  const court = new Group();
+  court.name = map.identity.id;
+  scene.add(court);
+  const project = lodgeWorldProject((x, y) => projectCourt(x, y, "snowball", map));
+  const layout = lodgeLayout(map);
+  const outdoor = map.identity.id === OPEN_YARD_MAP_ID;
+  const decorated = !!layout || outdoor;
+  const alignField = decorated ? buildTrialField(court, paint, map) : undefined;
+  const boundary = villageGround(map);
+  const edges = new WinterMesh(project);
+  for (const [i, a] of boundary.entries()) {
+    const b = boundary[(i + 1) % boundary.length]!;
+    if (decorated) {
+      edges.quad([a.x, a.y, .019], [b.x, b.y, .019], [b.x * .993, b.y * .987, .019],
+        [a.x * .993, a.y * .987, .019], 0x9da9c7, 0xcdd7ec);
+    } else edges.triangle([0, 0, 0], [a.x, a.y, 0], [b.x, b.y, 0], snowballCoverColors.ground);
+  }
+  for (const opening of layout ? [] : map.openings) {
+    const [a, b, c, d] = snowballOpeningFootprint(opening).map(({ x, y }): Point => [x, y, .035]);
+    edges.quad(a!, b!, c!, d!, snowballCoverColors.doorway);
+  }
+  court.add(edges.mesh(winterMaterial(), "packed snow clearing edge"));
+  const lodge = layout ? buildLanternLodge(court, map, project, poses, kit) : undefined;
+  const reveals = lodge ? [] : map.cover.map(prop => {
+    const batch = new WinterMesh(project);
+    const matching = outdoor && SNOW_COVER.find(source => source.kind === prop.kind);
+    if (matching) buildCover(batch, { ...matching, ...prop, kind: matching.kind }, map);
+    else {
+      const crossing = map.vaults.some(vault => vault.id === prop.id);
+      batch.block(prop.x, prop.y, 0, prop.width, prop.depth, prop.height,
+        crossing ? snowballCoverColors.bank : snowballCoverColors.wall, snowballCoverColors.snow);
+    }
+    return addCover(court, prop, batch, poses, paint, Boolean(matching));
+  });
+  const weather = addWeather(court, map);
+  const rings = addWinterRings(court);
+  const tracks = addTracks(court);
+  return (frame: CourtFrame, view?: CourtView) => {
+    const basis = view?.basis ?? STANDARD_CAMERA;
+    alignField?.(basis);
+    weather(frame, view);
+    lodge?.(frame, basis);
+    for (const reveal of reveals) reveal(frame, basis);
+    rings(frame);
+    tracks(frame, basis);
   };
 }

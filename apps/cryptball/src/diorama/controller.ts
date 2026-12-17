@@ -1,3 +1,4 @@
+import type { CompiledSnowballMap } from "../../sim/modes/snowball/maps";
 import { boundedBackingScale } from "@onepage/game-runtime/presentation/camera-math";
 import type { SportId } from "../contract";
 import type { CourtFrame, CourtSurface, CourtView, CreateCourt } from "./types";
@@ -36,6 +37,7 @@ const SLOW_SCORE_LIMIT = 45;
 /** Owns the optional second context. The caller owns frame timing and Pixi. */
 export class CourtController {
   private sport: SportId | null = null;
+  private map?: CompiledSnowballMap;
   private preference: CourtPreference = "auto";
   private attempt?: Attempt;
   private pending?: Attempt;
@@ -60,12 +62,13 @@ export class CourtController {
   get ready() { return !!this.attempt?.surface; }
   get loading() { return this.status === "loading"; }
 
-  select(sport: SportId | null, preference: CourtPreference) {
-    if (this.disposed || this.sport === sport && this.preference === preference) return;
-    const reuse = this.sport === sport && preference !== "classic" &&
+  select(sport: SportId | null, preference: CourtPreference, map?: CompiledSnowballMap) {
+    if (this.disposed || this.sport === sport && this.preference === preference && this.map === map) return;
+    const reuse = this.sport === sport && this.map === map && preference !== "classic" &&
       this.preference !== "classic" && (this.status === "three" || this.status === "loading");
     if (preference !== this.preference) this.fallback = undefined;
     this.sport = sport;
+    this.map = map;
     this.preference = preference;
     if (!reuse) {
       this.retire(sport && this.fallback ? this.fallback : "classic");
@@ -108,8 +111,9 @@ export class CourtController {
   draw(frame: CourtFrame, view: CourtView, sampleTime?: number) {
     const attempt = this.attempt;
     if (!attempt?.surface || !attempt.canvas) return;
-    if (this.sport !== frame.state.sportId) {
-      // A queued frame from the previous sport may arrive during a switch.
+    if (this.sport !== frame.state.sportId ||
+        this.map && frame.state.snowballMap?.digest !== this.map.identity.digest) {
+      // A queued frame from the previous court may arrive during a switch.
       // Leave this surface ready for the first matching observation.
       attempt.canvas.remove();
       this.setStatus("classic");
@@ -186,10 +190,10 @@ export class CourtController {
     this.attempt = attempt;
     this.pending = attempt;
     this.setStatus("loading");
-    void this.loadCourt(attempt, sport);
+    void this.loadCourt(attempt, sport, this.map);
   }
 
-  private async loadCourt(attempt: Attempt, sport: SportId) {
+  private async loadCourt(attempt: Attempt, sport: SportId, map?: CompiledSnowballMap) {
     try {
       const { createCourt } = await this.load();
       if (this.attempt !== attempt) return;
@@ -200,7 +204,7 @@ export class CourtController {
       canvas.addEventListener("webglcontextlost", () => {
         if (this.attempt === attempt) this.retire("unavailable");
       }, { signal: attempt.abort.signal });
-      const surface = await createCourt(canvas, sport, attempt.abort.signal);
+      const surface = await createCourt(canvas, sport, attempt.abort.signal, map);
       if (this.attempt !== attempt) surface.dispose();
       else attempt.surface = surface;
     } catch {

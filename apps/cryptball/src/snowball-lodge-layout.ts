@@ -1,0 +1,73 @@
+import type { CompiledSnowballMap, SnowballCover } from "../sim/modes/snowball/maps";
+import { FIXED } from "../sim/rules";
+import { projectCourt } from "./projection";
+
+export const LODGE_MAP_ID = "lantern-lodge";
+export const OPEN_YARD_MAP_ID = "open-yard";
+export const LODGE_KIT_SCALE = 24;
+export const LODGE_WALL_HEIGHT = 75;
+
+export function lodgeLayout(map: CompiledSnowballMap) {
+  if (map.identity.id !== LODGE_MAP_ID) return;
+  const walls = map.cover.filter(cover => cover.id.startsWith("lodge/"));
+  const north = walls.find(wall => wall.kind.startsWith("lodge.wall-north."));
+  const east = walls.find(wall => wall.kind.startsWith("lodge.wall-east."));
+  const west = map.openings.find(opening => opening.outward.x < 0);
+  const south = map.openings.find(opening => opening.outward.y > 0);
+  if (!north || !east || !west || !south) return;
+  const interior = {
+    west: west.center.x / FIXED + west.depth / FIXED / 2,
+    east: east.x - east.width / 2,
+    north: north.y + north.depth / 2,
+    south: south.center.y / FIXED - south.depth / FIXED / 2,
+  };
+  return { walls, north, openings: [west, south], interior, shell: {
+    west: west.center.x / FIXED, east: east.x, north: north.y, south: south.center.y / FIXED,
+  } };
+}
+
+export function lodgeCoverType(cover: SnowballCover) {
+  if (cover.id.startsWith("lodge/")) return "wall";
+  if (cover.kind.startsWith("lodge.stove.")) return "stove";
+  if (cover.kind.startsWith("village.woodpile")) return "woodpile";
+  if (cover.kind.startsWith("village.trunk")) return "trunk";
+  if (cover.kind.startsWith("village.timber")) return "screen";
+  if (cover.kind.startsWith("village.sled")) return "sled";
+  return "snow";
+}
+
+export function lodgeArtUrl(path: string) {
+  return `${import.meta.env.BASE_URL}assets/snowball-village/${path}`;
+}
+
+export async function lodgeAsset(path: string, signal?: AbortSignal) {
+  const response = await fetch(lodgeArtUrl(path), { signal });
+  if (!response.ok) throw Error(`Lantern Lodge asset ${path} returned ${response.status}`);
+  return response;
+}
+
+export function villageProjection(map: CompiledSnowballMap) {
+  return (x: number, y: number, elevation = 0) => {
+    const point = projectCourt(x, y, "snowball", map);
+    return { x: point.x, y: point.y - elevation };
+  };
+}
+
+export function villageGround(map: CompiledSnowballMap) {
+  return map.boundary.map(({ x, y }) => ({ x: x / FIXED, y: y / FIXED }));
+}
+
+export function lodgeWallSections(prop: SnowballCover) {
+  const across = prop.depth > prop.width;
+  const count = Math.max(1, Math.ceil(Math.max(prop.width, prop.depth) / (LODGE_KIT_SCALE * 1.25)));
+  return Array.from({ length: count }, (_, i) => {
+    const shift = (i + .5) / count - .5;
+    return {
+      ...prop,
+      width: across ? prop.width : prop.width / count,
+      depth: across ? prop.depth / count : prop.depth,
+      x: prop.x + (across ? 0 : prop.width * shift),
+      y: prop.y + (across ? prop.depth * shift : 0),
+    };
+  });
+}

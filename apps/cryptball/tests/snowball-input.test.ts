@@ -4,7 +4,7 @@ import type { CommandFrame } from "../src/contract";
 import { SNOWBALL_FAKE_RESET_TICKS, SNOW_COVER } from "../sim/modes/snowball/spec";
 import type { SnowballMoveEdge } from "../src/snowball-input";
 import { projectCourt, aimHeading } from "../src/projection";
-import { snowballInputState, snowballPointerHeading, SnowballInput, snowballTraversalAction, snowballTraversalCue } from "../src/snowball-input";
+import { snowballInputState, snowballPointerHeading, SnowballInput, snowballSprintHeld, snowballTraversalAction, snowballTraversalCue } from "../src/snowball-input";
 import { CourtTouchControls } from "../src/touch-controls";
 import { InputScheduler } from "../src/online/input-scheduler";
 
@@ -14,6 +14,38 @@ const makeCourt = (sportId: typeof sports[number]) => {
   for (let i = 0; !snowballInputState(session.observe()).live && i < 240; i++) session.step({});
   return session;
 };
+
+it("keeps sprint held across Shift repeats and releases either Shift independently", () => {
+  const keys = new Set(["ShiftLeft"]);
+  keys.add("ShiftLeft");
+  keys.add("ShiftRight");
+  keys.delete("ShiftLeft");
+  expect(snowballSprintHeld(keys, false)).toBe(true);
+  keys.delete("ShiftRight");
+  expect(snowballSprintHeld(keys, false)).toBe(false);
+  keys.add("ShiftLeft");
+  expect(snowballSprintHeld(keys, false)).toBe(true);
+  keys.clear();
+  expect(snowballSprintHeld(keys, false)).toBe(false);
+});
+
+it("takes touch sprint from the outer movement stick while the action thumb throws", () => {
+  const input = new SnowballInput();
+  const touch = new CourtTouchControls(() => ({ strikePressed: true }), held => input.setPrimary("touch", held));
+  touch.setContext({ primary: true, catch: false, revive: false });
+  const keys = new Set<string>();
+  const sprint = () => snowballSprintHeld(keys, false, touch.movementVector);
+  touch.down(1, 60, 90, 0, undefined, "move");
+  touch.movePointer(1, 99, 90, 5);
+  expect(sprint()).toBe(false);
+  touch.movePointer(1, 105, 90, 8);
+  expect(sprint()).toBe(true);
+  touch.down(2, 320, 90, 10, undefined, "action");
+  touch.up(2, 320, 90, 17);
+  expect(sprint()).toBe(true);
+  touch.cancel();
+  expect(sprint()).toBe(false);
+});
 
 describe.each(sports)("%s moving throws", sportId => {
   const canThrowWith = (edge: SnowballMoveEdge) => ({ [edge]: true, moveX: 1 });
