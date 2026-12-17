@@ -1,7 +1,7 @@
 import { placement } from "./catalogue";
 import { deepFreeze } from "./deep-freeze";
 import { YARD_DOCUMENT } from "./documents";
-import { SNOWBALL_CATALOGUE_VERSION, SNOWBALL_MAP_SCHEMA, type MapPoint, type SnowballMapDocument } from "./types";
+import { SNOWBALL_MAP_SCHEMA, type MapPoint, type SnowballMapDocument } from "./types";
 
 const bounds = { halfLength: 600, halfWidth: 288, cornerCut: 56 };
 const scaleYardPoint = ({ x, y }: MapPoint): MapPoint => ({
@@ -11,7 +11,7 @@ const scaleYardPoint = ({ x, y }: MapPoint): MapPoint => ({
 
 export const OPEN_YARD_DOCUMENT = deepFreeze<SnowballMapDocument>({
   ...YARD_DOCUMENT,
-  catalogueVersion: SNOWBALL_CATALOGUE_VERSION,
+  catalogueVersion: 2,
   id: "open-yard",
   bounds,
   royale: Object.fromEntries(Object.entries(YARD_DOCUMENT.royale).map(([count, marks]) => [
@@ -39,7 +39,7 @@ const lodgeRoyale = (indices: readonly number[]) => indices.map(index => ring[in
 
 export const LANTERN_LODGE_DOCUMENT = deepFreeze<SnowballMapDocument>({
   schemaVersion: SNOWBALL_MAP_SCHEMA,
-  catalogueVersion: SNOWBALL_CATALOGUE_VERSION,
+  catalogueVersion: 2,
   id: "lantern-lodge",
   revision: 1,
   theme: "winter",

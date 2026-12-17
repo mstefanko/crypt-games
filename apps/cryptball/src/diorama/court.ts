@@ -2,7 +2,7 @@ import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { observedSnowballMap } from "../snowball-map-view";
 import { loadCourtPaint, loadWinterPaint } from "./court-paint";
 import { LodgeKit } from "./lodge-kit";
-import { LODGE_MAP_ID, OPEN_YARD_MAP_ID } from "../snowball-lodge-layout";
+import { lodgeLayout, OPEN_YARD_MAP_ID, TIMBER_PASS_MAP_ID } from "../snowball-lodge-layout";
 import { addCourtLights } from "./lighting";
 import { addVista, loadVista } from "./vista";
 import { DioramaStage } from "@onepage/game-runtime-three";
@@ -17,12 +17,13 @@ import { createArena } from "./arena";
 export const createCourt: CreateCourt = async (canvas, sport, signal, map = YARD_MAP) => {
   const winter = isSnowballSport(sport);
   // Download first. A cancelled loading screen should never occupy a GL context.
-  const lodge = winter && map.identity.id === LODGE_MAP_ID;
+  const lodge = winter && !!lodgeLayout(map);
+  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
   const useCourtPaint = !winter || map === YARD_MAP || map.identity.id === OPEN_YARD_MAP_ID;
   const painting = lodge ? loadWinterPaint(signal, false) : useCourtPaint ? loadCourtPaint(sport, signal) : undefined;
   const resources = Promise.all([loadVista(winter, signal), painting, winter ? loadRoster(signal) : undefined]);
   // Wait for the optional kit even if a shared dependency fails, so it can be retired.
-  const [common, trial] = await Promise.allSettled([resources, lodge ? LodgeKit.load(signal) : undefined]);
+  const [common, trial] = await Promise.allSettled([resources, lodge ? LodgeKit.load(signal, timber) : undefined]);
   const kit = trial.status === "fulfilled" ? trial.value : undefined;
   let stage: DioramaStage;
   try {
@@ -36,7 +37,7 @@ export const createCourt: CreateCourt = async (canvas, sport, signal, map = YARD
   const [vista, paint, roster] = common.value;
   if (lodge) {
     stage.renderer.localClippingEnabled = true;
-    canvas.dataset.lodgeArt = kit ? "ready" : "fallback";
+    canvas.dataset.lodgeArt = kit && (!timber || kit.has("stall")) ? "ready" : "fallback";
   }
   const { scene, renderer } = stage;
   // Three reports shader link failures through its diagnostic hook rather

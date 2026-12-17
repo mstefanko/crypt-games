@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { cryptballViewport, followCryptballOrigin } from "../src/viewport";
 import { projectCourt, unprojectCourt } from "../src/projection";
+import { createSnowballCameraResolver, projectSnowballCourt, snowballBases } from "../src/snowball-camera";
 import { createCryptballSession, SPORT_IDS } from "../src/session";
 import type { CommandFrame } from "../src/contract";
+import { getSnowballMap } from "../sim/modes/snowball/maps";
 import { SNOW_BODY_RADIUS, SNOW_CLEARING, SNOW_HALF_WIDTH } from "../sim/modes/snowball/spec";
 import { FIXED } from "../sim/rules";
 
@@ -39,6 +41,60 @@ describe("match viewport", () => {
     expect(cryptballViewport(390, 844, "snowball-teams", true).mode).toBe("follow");
     expect(cryptballViewport(390, 844, "snowball-teams", false).mode).toBe("overview");
     expect(cryptballViewport(640, 320, "snowball-teams", true).mode).toBe("overview");
+  });
+
+  it("follows a living Timber Pass target at close range in both rulesets and orientations", () => {
+    const map = getSnowballMap("timber-pass");
+    const basis = snowballBases.Standard;
+    for (const sport of ["snowball", "snowball-teams"] as const) {
+      for (const [width, height] of [[1280, 800], [320, 568], [844, 390]]) {
+        const layout = cryptballViewport(width, height, sport, true, undefined, basis, 1, true, map);
+        const left = projectCourt(-230, 0, sport, map), right = projectCourt(230, 0, sport, map);
+        expect(layout.mode).toBe("follow");
+        expect((right.x - left.x) * layout.scale).toBeCloseTo(width);
+        const center = projectCourt(0, 0, sport, map);
+        const origin = followCryptballOrigin(layout, center);
+        expect(followCryptballOrigin(layout, { x: center.x + 2, y: center.y - 2 }, origin)).toEqual(origin);
+        expect(followCryptballOrigin(layout, right, origin).x).toBeGreaterThan(origin.x);
+      }
+    }
+    const narrow = cryptballViewport(320, 568, "snowball", true, undefined, basis, 1.5, true, map);
+    const left = projectCourt(-180, 0, "snowball", map), right = projectCourt(180, 0, "snowball", map);
+    expect((right.x - left.x) * narrow.scale).toBeCloseTo(320);
+  });
+
+  it("round-trips rotated Timber Pass aim and frames the whole map without a target", () => {
+    const map = getSnowballMap("timber-pass");
+    const { basis, zoom } = createSnowballCameraResolver()({ tilt: 38, rotation: -31, zoom: 150 });
+    const sport = "snowball-teams";
+    const insets = { left: 13, top: 11, right: 8, bottom: 19 };
+    const follow = cryptballViewport(320, 568, sport, true, insets, basis, zoom, true, map);
+    const point = { x: -365, y: 192 };
+    const projected = projectSnowballCourt(basis, point.x, point.y, sport, 0, map);
+    const origin = followCryptballOrigin(follow, projected);
+    const screen = { x: (projected.x - origin.x) * follow.scale, y: (projected.y - origin.y) * follow.scale };
+    expect(screen.x).toBeGreaterThan(insets.left);
+    expect(screen.x).toBeLessThan(320 - insets.right);
+    expect(screen.y).toBeGreaterThan(insets.top);
+    expect(screen.y).toBeLessThan(568 - insets.bottom);
+    const ground = basis.ground(screen.x / follow.scale + origin.x, screen.y / follow.scale + origin.y);
+    const world = unprojectCourt(ground.x, ground.y, sport, map);
+    expect(world.x).toBeCloseTo(point.x, 10);
+    expect(world.y).toBeCloseTo(point.y, 10);
+
+    for (const [width, height] of [[320, 568], [1280, 800]]) {
+      const overview = cryptballViewport(width, height, sport, false, insets, basis, zoom, false, map);
+      const normal = cryptballViewport(width, height, sport, false, insets, basis, 1, false, map);
+      expect(overview).toMatchObject({ mode: "overview", scale: normal.scale, overview: normal.overview });
+      expect(cryptballViewport(width, height, sport, false, insets, basis, 0.75, false, map).scale).toBe(normal.scale);
+      for (const { x, y } of map.boundary) {
+        const p = projectSnowballCourt(basis, x / FIXED, y / FIXED, sport, 0, map);
+        expect((p.x - overview.overview.x) * overview.scale).toBeGreaterThan(insets.left);
+        expect((p.x - overview.overview.x) * overview.scale).toBeLessThan(width - insets.right);
+        expect((p.y - overview.overview.y) * overview.scale).toBeGreaterThan(insets.top);
+        expect((p.y - overview.overview.y) * overview.scale).toBeLessThan(height - insets.bottom);
+      }
+    }
   });
 
   it("keeps the clearing in the overview and lets portrait follow reach either flank", () => {

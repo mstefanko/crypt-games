@@ -84,7 +84,7 @@ describe("trusted Snowball maps", () => {
       { placements: Array.from({ length: 65 }, () => first) },
       { bounds: { ...C_LITE_DOCUMENT.bounds, halfWidth: 289 } },
       { royale: { 2: [{ x: 88, y: -88 }, { x: 20, y: 0 }] } },
-      { catalogueVersion: 3 },
+      { catalogueVersion: 4 },
     ]) expect(() => compileSnowballMap({ ...C_LITE_DOCUMENT, ...bad })).toThrow("Invalid Snowball map");
   });
 });

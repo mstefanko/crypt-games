@@ -55,7 +55,15 @@ async function launch(page: Page, id: SnowballMapId | undefined, sportId: string
   expect(observed).toMatchObject({ sportId, mode });
   expect(observed.snowballMap).toEqual(id && getSnowballMap(id).identity);
   expect(observed).toMatchObject({ build: BUILD, protocol: PROTOCOL, seed });
-  if (id) expect(observed.roster).toHaveLength(8);
+  if (id === "timber-pass") {
+    expect(observed.snowballConcealment).toBe(true);
+    expect(observed.roster.some(player => player.id === observed.controlledId)).toBe(true);
+    await expect(page.locator("#stage canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "follow");
+    await expect(page.locator('#mode-hud > [role="status"]')).toContainText(/^(Spruce Ridge|Market|Frozen Run) ·/);
+  } else if (id) {
+    expect(observed.snowballConcealment).toBeFalsy();
+    expect(observed.roster).toHaveLength(8);
+  }
   if (evidence) {
     await writeFile(artifact(`${evidence}.json`), JSON.stringify({ url: page.url(), ...observed }, null, 2) + "\n");
     await page.screenshot({ path: artifact(`${evidence}.png`) });
@@ -67,12 +75,13 @@ test("Solo Royale selects Expanded Yard by keyboard and keeps the map through pa
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(trialURL);
   await button(page, "Single player").click();
-  await expect(picker(page).getByRole("radio")).toHaveCount(3);
+  await expect(picker(page).getByRole("radio")).toHaveCount(4);
   await expect(mapChoice(page, "Yard")).toBeChecked();
   await mapChoice(page, "Yard").focus();
   await page.keyboard.press("ArrowLeft");
-  await expect(mapChoice(page, "Lantern Lodge")).toBeFocused();
-  await expect(mapChoice(page, "Lantern Lodge")).toBeChecked();
+  await expect(mapChoice(page, "Timber Pass")).toBeFocused();
+  await expect(mapChoice(page, "Timber Pass")).toBeChecked();
+  await expect(mapChoice(page, "Timber Pass")).toHaveAccessibleDescription("Concealment on");
   await page.keyboard.press("ArrowRight");
   await expect(mapChoice(page, "Yard")).toBeChecked();
   await page.keyboard.press("ArrowDown");
@@ -112,6 +121,20 @@ test("Teams Practice preserves the selected Lodge through ruleset changes and su
   await launch(page, "yard", "snowball", "practice");
 });
 
+for (const { entry, teams } of [{ entry: "Single player", teams: false }, { entry: "Practice", teams: true }]) {
+  test(`Timber Pass uses concealment and its district cue in ${teams ? "Teams Practice" : "Solo Royale"}`, async ({ page }) => {
+    await page.goto(trialURL);
+    await button(page, entry).click();
+    await mapChoice(page, "Timber Pass").check();
+    if (teams) await button(page, "Teams").click();
+    await expect(mapChoice(page, "Timber Pass")).toBeChecked();
+    await button(page, "Begin").click();
+    await launch(page, "timber-pass", teams ? "snowball-teams" : "snowball", teams ? "practice" : "match");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#overlay")).toContainText(/Timber Pass · (Spruce Ridge|Market|Frozen Run)/);
+  });
+}
+
 test("a standard controller enters local setup, changes maps, backs out and launches Teams", async ({ page }) => {
   await page.addInitScript(() => {
     const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
@@ -139,9 +162,9 @@ test("a standard controller enters local setup, changes maps, backs out and laun
     if (!await page.locator(".snow-character-select :focus").count()) break;
     await press(up);
   }
-  await expect(mapChoice(page, "Lantern Lodge")).toBeFocused();
+  await expect(mapChoice(page, "Timber Pass")).toBeFocused();
   await press(a);
-  await expect(mapChoice(page, "Lantern Lodge")).toBeChecked();
+  await expect(mapChoice(page, "Timber Pass")).toBeChecked();
   await press(b);
   await expect(button(page, "Single player")).toBeFocused();
   await press(a);
@@ -172,7 +195,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 844, height: 390 }
       await page.goto(trialURL);
       await button(page, "Single player").tap();
       await button(page, "Teams").tap();
-      const map = mapChoice(page, "Lantern Lodge");
+      const map = mapChoice(page, "Timber Pass");
       await map.scrollIntoViewIfNeeded();
       await expect(map).toBeInViewport({ ratio: 1 });
       await map.tap();
@@ -190,7 +213,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 844, height: 390 }
       await expect(page.locator("#overlay > .eyebrow")).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: artifact(`phone-${viewport.width}-teams-setup.png`) });
       await begin.tap();
-      await launch(page, "lantern-lodge", "snowball-teams", "match", `phone-${viewport.width}-teams-lodge`);
+      await launch(page, "timber-pass", "snowball-teams", "match", `phone-${viewport.width}-teams-timber-pass`);
     });
   });
 }
@@ -228,6 +251,7 @@ test("Royale Practice launches Lantern Lodge in the Three court", async ({ page 
 for (const { label, id, trial } of [
   { label: "Expanded Yard", id: "open-yard", trial: true },
   { label: "Lantern Lodge", id: "lantern-lodge", trial: true },
+  { label: "Timber Pass", id: "timber-pass", trial: true },
   { label: "Yard", id: "yard", trial: false },
 ] as const) {
   test(`Royale Practice results Rematch ${trial ? `keeps ${label} and practice` : "uses the flag-off Yard match baseline"}`, async ({ page }) => {
@@ -241,6 +265,10 @@ for (const { label, id, trial } of [
     await expect.poll(() => page.evaluate(() => __snowballTrialObservation?.phase)).toBe("results");
     const rematch = button(page, "Rematch");
     await expect(rematch).toBeVisible();
+    if (id === "timber-pass") {
+      await expect(page.getByRole("region", { name: "Match details" })).toContainText("Timber Pass");
+      await expect(page.locator("#stage canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
+    }
     await page.screenshot({ path: artifact(`royale-${id}-results.png`) });
     await rematch.click();
     const next = await launch(page, id, "snowball", trial ? "practice" : "match", `royale-${id}-rematch`);
@@ -285,7 +313,7 @@ test("after returning through Title, public matchmaking has no trial fields and 
   }));
   await page.goto(trialURL);
   await button(page, "Single player").click();
-  await mapChoice(page, "Lantern Lodge").click();
+  await mapChoice(page, "Timber Pass").click();
   await page.keyboard.press("Escape");
   await button(page, "Play online").click();
   await expect(picker(page)).toHaveCount(0);
@@ -296,7 +324,7 @@ test("after returning through Title, public matchmaking has no trial fields and 
   await button(page, "Continue").click();
   const body = (await request).postDataJSON();
   expect(body).toMatchObject({ sportId: "snowball", private: false });
-  expect(JSON.stringify(body)).not.toMatch(/snowballTrial|snowballMap|lantern-lodge|open-yard/);
+  expect(JSON.stringify(body)).not.toMatch(/snowballTrial|snowballMap|timber-pass|lantern-lodge|open-yard/);
   await button(page, "Back").click();
   await page.locator('button[data-sport="cryptball"]').click();
   await button(page, "Single player").click();

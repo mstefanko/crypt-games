@@ -1403,7 +1403,7 @@ function snowTeamAI(s: State, humans: Map<string, CommandFrame>) {
       continue;
     }
     const routeWaypoint = steering?.waypoint ?? routeSnowball(p, destination, map);
-    const waypoint = map.identity.id === "lantern-lodge" && canRouteVault && held && chase &&
+    const waypoint = map.openings.some(door => door.id === "lodge/west-door") && canRouteVault && held && chase &&
       !open && !p.slideTicks && !p.slideRecovery && !p.staggerTicks
       ? lodgeTeamWaypoint(p, routeWaypoint, chase, teams[p.team], targets, map, from => {
         if (!opponent) return false;

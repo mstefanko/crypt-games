@@ -1053,9 +1053,12 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
 }
 .snowball-trial-maps {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   width: min(440px, 100%);
   min-width: 0;
+}
+.snowball-trial-setup:has(.snowball-trial-maps input[value="timber-pass"]:checked) > .snow-camera-shortcut {
+  display: none;
 }
 .snowball-trial-maps label {
   position: relative;

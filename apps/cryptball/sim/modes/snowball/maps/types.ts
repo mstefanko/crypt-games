@@ -1,11 +1,11 @@
 export const SNOWBALL_MAP_SCHEMA = 1;
-export const SNOWBALL_CATALOGUE_VERSION = 2;
-export type SnowballCatalogueVersion = 1 | typeof SNOWBALL_CATALOGUE_VERSION;
+export const SNOWBALL_CATALOGUE_VERSION = 3;
+export type SnowballCatalogueVersion = 1 | 2 | typeof SNOWBALL_CATALOGUE_VERSION;
 
 export type MapPoint = Readonly<{ x: number; y: number }>;
 export type MapBounds = Readonly<{ halfLength: number; halfWidth: number; cornerCut: number }>;
 export type QuarterTurn = 0 | 1 | 2 | 3;
-export type SnowballMapId = "yard" | "expanded-yard" | "c-lite" | "open-yard" | "lantern-lodge";
+export type SnowballMapId = "yard" | "expanded-yard" | "c-lite" | "open-yard" | "lantern-lodge" | "timber-pass";
 export type SnowballMapIdentity = Readonly<{
   schemaVersion: typeof SNOWBALL_MAP_SCHEMA;
   catalogueVersion: SnowballCatalogueVersion;

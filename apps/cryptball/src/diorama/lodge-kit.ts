@@ -7,7 +7,8 @@ import type { Point } from "./winter-mesh";
 
 type Vec = readonly [number, number, number];
 const modelIds = ["wall", "window", "door-trim", "floor", "roof", "chimney", "log"] as const;
-type ModelId = typeof modelIds[number];
+const timberModelIds = ["stall", "rock", "pine", "barrel"] as const;
+type ModelId = typeof modelIds[number] | typeof timberModelIds[number];
 type Model = { uri: string; bounds: readonly [Vec, Vec] };
 type Manifest = { models: Record<ModelId, Model>; textures: Record<string, unknown>; textureProfile: string };
 
@@ -38,18 +39,26 @@ export class LodgeKit {
 
   private constructor(private readonly manifest: Manifest, private readonly bitmaps: Map<string, ImageBitmap>) {}
 
-  static async load(signal?: AbortSignal) {
+  static async load(signal?: AbortSignal, timber = false) {
+    if (timber) {
+      const kit = await this.loadManifest("timber-pass.json", [...modelIds, ...timberModelIds], signal);
+      if (kit) return kit;
+    }
+    return this.loadManifest("manifest.json", modelIds, signal);
+  }
+
+  private static async loadManifest(path: string, ids: readonly ModelId[], signal?: AbortSignal) {
     let kit: LodgeKit | undefined;
     try {
-      const manifest: Manifest = await (await lodgeAsset("manifest.json", signal)).json();
+      const manifest: Manifest = await (await lodgeAsset(path, signal)).json();
       if (manifest.textureProfile !== "mobile" || !manifest.textures ||
-          modelIds.some(id => manifest.models?.[id]?.uri !== `models/${id}.glb`))
+          ids.some(id => manifest.models?.[id]?.uri !== `models/${id}.glb`))
         throw Error("Invalid Lodge manifest");
       const bitmaps = new Map<string, ImageBitmap>();
       kit = new LodgeKit(manifest, bitmaps);
       const manager = new LoadingManager().addHandler(/\.webp$/, new KitTextures(bitmaps));
       const loader = new GLTFLoader(manager);
-      const models = modelIds.map(async id =>
+      const models = ids.map(async id =>
         [id, await (await lodgeAsset(manifest.models[id].uri, signal)).arrayBuffer()] as const);
       const textures = Object.keys(manifest.textures).map(async id => {
         if (!/^(?:sRGB|linear)-[a-f0-9]+$/.test(id)) throw Error("Invalid Lodge texture path");
@@ -84,6 +93,8 @@ export class LodgeKit {
       if (signal?.aborted) throw error;
     }
   }
+
+  has(id: ModelId) { return this.models.has(id); }
 
   private dedupeTextures() {
     const shared = new Map<string, Texture>();

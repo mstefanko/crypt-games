@@ -5,7 +5,7 @@ import { DODGE } from "../crypt-dodge/spec";
 import { snowballSoleLift } from "./body-height";
 import { snowballContains } from "./boundary";
 import type { Point } from "./geometry";
-import { getSnowballMap, resolveSnowballMap, type CompiledSnowballMap, type SnowballBlocker } from "./maps";
+import { resolveSnowballMap, type CompiledSnowballMap, type SnowballBlocker } from "./maps";
 import { traversalPath } from "./navigation-geometry";
 import { SNOWBALL_CLOCK_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOW_BODY_RADIUS } from "./spec";
 
@@ -144,15 +144,20 @@ function legalSighting(point: Point, map: CompiledSnowballMap) {
   }));
 }
 
+export function supportsSnowballSight(map: CompiledSnowballMap | undefined) {
+  return map?.identity.id === "lantern-lodge" || map?.identity.id === "timber-pass";
+}
+
 export function validateSnowballConcealment(s: Observation, legacy: boolean) {
   if (!Object.hasOwn(s, "snowballConcealment")) return;
-  const map = getSnowballMap("lantern-lodge");
   const state = s.snowballConcealment;
   const invalid = () => Error("Invalid Snowball concealment checkpoint");
   if (legacy || (s.sportId !== "snowball" && s.sportId !== "snowball-teams") ||
-      s.snowballMap !== map.identity || !record(state) || Object.keys(state).length !== 1 ||
+      !s.snowballMap || !record(state) || Object.keys(state).length !== 1 ||
       !Object.hasOwn(state, "lastSeen") || !record(state.lastSeen))
     throw invalid();
+  const map = resolveSnowballMap(s.snowballMap);
+  if (!supportsSnowballSight(map)) throw invalid();
   const firstLiveTick = s.snowball ? s.tick - (SNOWBALL_CLOCK_TICKS - s.snowball.clock) + 1 :
     s.mode === "match" && s.dodge?.subphase === "live" ? s.tick - (DODGE.roundTicks - s.remainingTicks) + 1 : 1;
   const players = new Map(s.players.map(p => [p.id, p]));

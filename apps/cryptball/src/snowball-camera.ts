@@ -1,5 +1,5 @@
 import { cameraBasis, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
-import { YARD_MAP } from "../sim/modes/snowball/maps";
+import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
 import type { SportId } from "./contract";
 import { projectCourt, screenVectorToWorld, unprojectCourt, VIEW } from "./projection";
 
@@ -78,6 +78,14 @@ export function createSnowballCameraResolver() {
 export function projectSnowballCourt(basis: CameraBasis, x: number, y: number, sport: SportId, lift = 0, map = YARD_MAP) {
   const art = projectCourt(x, y, sport, map);
   return basis.project(art.x, art.y, lift);
+}
+
+/** Measure a ground span along the camera's horizontal axis at the map center. */
+export function snowballProjectedWidth(basis: CameraBasis, span: number, sport: SportId, map: CompiledSnowballMap) {
+  const center = projectSnowballCourt(basis, 0, 0, sport, 0, map);
+  const art = basis.ground(center.x + 1, center.y);
+  const world = unprojectCourt(art.x, art.y, sport, map);
+  return span / Math.hypot(world.x, world.y);
 }
 
 export function snowballScreenDirection(basis: CameraBasis, x: number, y: number, sport: SportId,

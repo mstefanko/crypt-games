@@ -1,5 +1,6 @@
 import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { snowballStandardBlend, snowballVistaRear } from "../snowball-camera";
+import { TIMBER_PASS_MAP_ID } from "../snowball-lodge-layout";
 import { Vector3 } from "three";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { paintingAdjustment, paintingVertex } from "./winter-painting";
@@ -120,7 +121,7 @@ function surface(paint?: Texture, map = YARD_MAP) {
   return {
     field,
     align(basis: CameraBasis) {
-      standardSnow.value = snowballStandardBlend(basis);
+      standardSnow.value = map.identity.id === TIMBER_PASS_MAP_ID ? 0 : snowballStandardBlend(basis);
       screenUp.value.fromArray(basis.up);
       snowSeam.value = basis.offsetY - snowballVistaRear(basis, map) + 1;
     },
@@ -386,7 +387,7 @@ export function buildWinterYard(group: Group, paint?: WinterPaint) {
 export function buildTrialField(group: Group, paint: WinterPaint | undefined, map: typeof YARD_MAP) {
   const { field, align } = surface(paint?.snow, map);
   group.add(field);
-  if (paint) {
+  if (paint && map.identity.id !== TIMBER_PASS_MAP_ID) {
     const grove = new WinterMesh(([x, y, h]) => {
       const foot = projectCourt(x, y, "snowball", map);
       return [foot.x, h * LIFT_SCALE, foot.y * DEPTH_SCALE];

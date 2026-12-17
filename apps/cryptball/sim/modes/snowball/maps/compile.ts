@@ -7,7 +7,7 @@ import { deepFreeze } from "./deep-freeze";
 import { mergeSnowballNavigationWalls } from "./navigation-solids";
 import { snowballMapSha256 } from "./sha256";
 import {
-  SNOWBALL_CATALOGUE_VERSION, SNOWBALL_MAP_SCHEMA, type CompiledSnowballMap,
+  SNOWBALL_MAP_SCHEMA, type CompiledSnowballMap,
   type MapBounds, type MapPlacement, type MapPoint, type QuarterTurn,
   type SnowballBlocker, type SnowballCover, type SnowballMapDocument, type SnowballMapIdentity, type SnowballOpening,
 } from "./types";
@@ -42,11 +42,6 @@ function id(value: unknown) {
   return value;
 }
 
-function point(value: unknown): MapPoint {
-  const { x, y } = record(value, ["x", "y"]);
-  return { x: integer(x, -600, 600), y: integer(y, -288, 288) };
-}
-
 function array<T>(value: unknown, min: number, max: number, read: (value: unknown) => T) {
   if (!Array.isArray(value) || value.length < min || value.length > max) invalid("array bounds");
   return Array.from(value, read);
@@ -74,15 +69,21 @@ export function compileSnowballMap(value: unknown): CompiledSnowballMap {
     "schemaVersion", "catalogueVersion", "id", "revision", "theme", "bounds", "royale", "teams", "placements",
   ]);
   const { schemaVersion, catalogueVersion, theme } = raw;
-  if (schemaVersion !== SNOWBALL_MAP_SCHEMA || (catalogueVersion !== 1 && catalogueVersion !== SNOWBALL_CATALOGUE_VERSION) ||
+  if (schemaVersion !== SNOWBALL_MAP_SCHEMA || (catalogueVersion !== 1 && catalogueVersion !== 2 && catalogueVersion !== 3) ||
       theme !== "winter") invalid("unsupported schema, catalogue or theme");
   const version = catalogueVersion;
+  const maxLength = version === 3 ? 960 : 600;
+  const maxWidth = version === 3 ? 540 : 288;
+  function point(value: unknown): MapPoint {
+    const { x, y } = record(value, ["x", "y"]);
+    return { x: integer(x, -maxLength, maxLength), y: integer(y, -maxWidth, maxWidth) };
+  }
   const mapId = id(raw.id);
   const revision = integer(raw.revision, 1, 0x7fffffff);
   const inputBounds = record(raw.bounds, ["halfLength", "halfWidth", "cornerCut"]);
   const authoredBounds = {
-    halfLength: integer(inputBounds.halfLength, 80, 600),
-    halfWidth: integer(inputBounds.halfWidth, 80, 288),
+    halfLength: integer(inputBounds.halfLength, 80, maxLength),
+    halfWidth: integer(inputBounds.halfWidth, 80, maxWidth),
     cornerCut: integer(inputBounds.cornerCut, 0, 64),
   };
   const bounds = {

@@ -94,7 +94,15 @@ const v2 = deepFreeze<Readonly<Record<string, Leaf | Compound>>>({
   "village.drift-porch.v2": { width: 36, depth: 15, height: 16, vault: { ticks: 20 } },
 });
 
-const catalogues = { 1: v1, 2: v2 } as const;
+const v3 = deepFreeze<Readonly<Record<string, Leaf | Compound>>>({
+  ...v2,
+  "timber.ridge.v3": { width: 72, depth: 20, height: 24 },
+  "timber.rock.v3": { width: 44, depth: 30, height: 42 },
+  "timber.pine.v3": { width: 22, depth: 20, height: 40 },
+  "timber.stall.v3": { width: 45, depth: 28, height: 36 },
+});
+
+const catalogues = { 1: v1, 2: v2, 3: v3 } as const;
 
 export function snowballCatalogueEntry(key: string, version: SnowballCatalogueVersion = SNOWBALL_CATALOGUE_VERSION) {
   const entries = catalogues[version];

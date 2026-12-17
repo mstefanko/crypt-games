@@ -12,21 +12,34 @@ const FALLBACK_ANCHOR_RADIUS = 4;
 const FALLBACK_RASTER_ANCHORS = (2 * FALLBACK_ANCHOR_RADIUS + 1) ** 2;
 const RASTER_ANCHORS = (2 * ANCHOR_RADIUS + 1) ** 2;
 const SMOOTH_LOOKAHEAD = 4;
-export const SNOWBALL_NAVIGATION_LIMITS = Object.freeze({
-  rasterCells: 1024,
-  samples: 256,
-  edgeTests: 4 * 1024 + RASTER_ANCHORS * 256 + 128,
-  anchorTests: RASTER_ANCHORS + FALLBACK_RASTER_ANCHORS + 2 * 256,
-  expansions: 1024 + 256,
-  relaxations: 2 * (4 * 1024 + RASTER_ANCHORS * 256 + 128),
-  landmarks: 4,
-});
+const MAX_V3_RASTER_CELLS = 2304;
+const MAX_SAMPLES = 256;
+
+function navigationBudget(rasterCells: number) {
+  const edgeTests = RASTER_NEIGHBORS.length * rasterCells + RASTER_ANCHORS * MAX_SAMPLES + 128;
+  const expansions = rasterCells + MAX_SAMPLES;
+  return Object.freeze({
+    rasterCells,
+    samples: MAX_SAMPLES,
+    edgeTests,
+    anchorTests: RASTER_ANCHORS + FALLBACK_RASTER_ANCHORS + 2 * MAX_SAMPLES,
+    expansions,
+    relaxations: 2 * edgeTests,
+    landmarks: 4,
+    // Costs are integers. Reserving a power of two for the node keeps both
+    // the combined score exact and the stable node ID as the tie-break.
+    heapStride: 2 ** Math.ceil(Math.log2(expansions)),
+  });
+}
+
+export const SNOWBALL_NAVIGATION_LIMITS = navigationBudget(1024);
 
 type Edge = { to: number; cost: number; vault?: string };
 type Node = { point: MapPoint; edges: Edge[] };
 type Anchor = { node: number; cost: number };
 type Graph = {
   blockers: readonly SnowballBlocker[];
+  budget: ReturnType<typeof navigationBudget>;
   limits: ReturnType<typeof snowballClearingLimits>;
   columns: number;
   rows: number;
@@ -98,10 +111,13 @@ export function prepareSnowballNavigation(map: CompiledSnowballMap, blockers: re
   const rows = Math.floor(2 * limits.y / STEP) + 1;
   const rasterCells = rows * columns;
   const samples = 2 * (map.openings.length + map.vaults.length);
-  if (rasterCells > SNOWBALL_NAVIGATION_LIMITS.rasterCells || samples > SNOWBALL_NAVIGATION_LIMITS.samples)
+  const v3 = map.identity.catalogueVersion === 3;
+  const rasterLimit = v3 ? MAX_V3_RASTER_CELLS : SNOWBALL_NAVIGATION_LIMITS.rasterCells;
+  if (rasterCells > rasterLimit || samples > MAX_SAMPLES)
     invalid("navigation capacity");
   const g: Graph = {
-    blockers, limits, columns, rows, x: -Math.floor((columns - 1) * STEP / 2), y: -Math.floor((rows - 1) * STEP / 2),
+    blockers, budget: v3 ? navigationBudget(rasterCells) : SNOWBALL_NAVIGATION_LIMITS,
+    limits, columns, rows, x: -Math.floor((columns - 1) * STEP / 2), y: -Math.floor((rows - 1) * STEP / 2),
     nodes: Array.from({ length: rasterCells }),
     buckets: Array.from({ length: rasterCells }, () => []),
     walkRegions: new Int16Array(), vaultRegions: new Int16Array(), landmarks: [],
@@ -113,7 +129,7 @@ export function prepareSnowballNavigation(map: CompiledSnowballMap, blockers: re
     g.nodes[from]!.edges.push({ to, cost, vault });
   }
   function testEdge() {
-    if (++g.stats.edgeTests > SNOWBALL_NAVIGATION_LIMITS.edgeTests) invalid("navigation edge budget");
+    if (++g.stats.edgeTests > g.budget.edgeTests) invalid("navigation edge budget");
   }
   function walk(a: number, b: number) {
     const start = g.nodes[a]?.point, end = g.nodes[b]?.point;
@@ -249,11 +265,6 @@ function landmarkDistances(g: Graph, start: number) {
 
 export type ModularRoute = { waypoint: MapPoint; vault?: { id: string; moveY: number } };
 
-// Scores are integer fixed-point costs. Map and search limits keep the
-// combined key exactly representable, with the stable node id as the tie-break.
-const ROUTE_HEAP_STRIDE = 2 ** Math.ceil(Math.log2(SNOWBALL_NAVIGATION_LIMITS.expansions));
-const routeHeapNode = (key: number) => key & (ROUTE_HEAP_STRIDE - 1);
-
 class RouteScratch {
   readonly costs: Float64Array;
   readonly goalCosts: Float64Array;
@@ -265,6 +276,7 @@ class RouteScratch {
   readonly toward: Float64Array;
   readonly away: Float64Array;
   private readonly heap: Float64Array;
+  private readonly heapStride: number;
   private readonly positions: Int16Array;
   size = 0;
 
@@ -280,6 +292,7 @@ class RouteScratch {
     this.toward = new Float64Array(g.landmarks.length);
     this.away = new Float64Array(g.landmarks.length);
     this.heap = new Float64Array(length);
+    this.heapStride = g.budget.heapStride;
     this.positions = new Int16Array(length);
   }
 
@@ -307,7 +320,7 @@ class RouteScratch {
     this.costs[node] = cost;
     this.parents[node] = parent;
     this.viaVault[node] = vault;
-    const key = (cost + this.heuristics[node]) * ROUTE_HEAP_STRIDE + node;
+    const key = (cost + this.heuristics[node]) * this.heapStride + node;
     // A decrease replaces the stale entry for this node and keeps every live tie unchanged.
     let index = this.positions[node];
     if (index < 0) index = this.size++;
@@ -316,16 +329,20 @@ class RouteScratch {
       const parentKey = this.heap[parentIndex];
       if (key >= parentKey) break;
       this.heap[index] = parentKey;
-      this.positions[routeHeapNode(parentKey)] = index;
+      this.positions[this.nodeForKey(parentKey)] = index;
       index = parentIndex;
     }
     this.heap[index] = key;
     this.positions[node] = index;
   }
 
+  nodeForKey(key: number) {
+    return key & (this.heapStride - 1);
+  }
+
   pop() {
     const first = this.heap[0];
-    const node = routeHeapNode(first);
+    const node = this.nodeForKey(first);
     this.positions[node] = -1;
     const last = this.heap[--this.size];
     if (!this.size) return first;
@@ -335,11 +352,11 @@ class RouteScratch {
       const childKey = this.heap[child];
       if (childKey >= last) break;
       this.heap[index] = childKey;
-      this.positions[routeHeapNode(childKey)] = index;
+      this.positions[this.nodeForKey(childKey)] = index;
       index = child;
     }
     this.heap[index] = last;
-    this.positions[routeHeapNode(last)] = index;
+    this.positions[this.nodeForKey(last)] = index;
     return first;
   }
 }
@@ -407,11 +424,12 @@ export function routeSnowballModular(
 
   let best = Infinity, end = -1, expanded = 0, relaxed = 0;
   const { costs, goalCosts, parents, viaVault, path } = scratch;
+  const { heapStride, expansions, relaxations } = g.budget;
   while (scratch.size) {
     const key = scratch.pop();
-    const node = routeHeapNode(key);
-    if (key >= best * ROUTE_HEAP_STRIDE) break;
-    if (++expanded > SNOWBALL_NAVIGATION_LIMITS.expansions) return { waypoint: start };
+    const node = scratch.nodeForKey(key);
+    if (key >= best * heapStride) break;
+    if (++expanded > expansions) return { waypoint: start };
     const cost = costs[node];
     const total = cost + goalCosts[node];
     if (total < best) {
@@ -419,7 +437,7 @@ export function routeSnowballModular(
       end = node;
     }
     for (const { to, cost: travel, vault } of g.nodes[node]!.edges) {
-      if (++relaxed > SNOWBALL_NAVIGATION_LIMITS.relaxations) return { waypoint: start };
+      if (++relaxed > relaxations) return { waypoint: start };
       if (vault && !allowVaults) continue;
       const next = cost + travel;
       if (next < costs[to]) scratch.enqueue(g, goal, to, next, node, vault);

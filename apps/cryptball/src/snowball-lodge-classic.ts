@@ -3,7 +3,8 @@ import { ImageSource, MeshSimple } from "pixi.js";
 import type { CompiledSnowballMap, SnowballCover } from "../sim/modes/snowball/maps";
 import { FIXED } from "../sim/rules";
 import { snowballCoverFootprint, snowballOpeningFootprint } from "./snowball-map-view";
-import { lodgeAsset, lodgeCoverType, lodgeLayout, villageProjection } from "./snowball-lodge-layout";
+import { lodgeAsset, lodgeCoverType, lodgeLayout, timberCoverType, villageProjection } from "./snowball-lodge-layout";
+import { paintTimberCover, type TimberVertex } from "./snowball-lodge-timber";
 
 type Point = { x: number; y: number };
 type Corner = readonly [x: number, y: number, lift: number];
@@ -15,6 +16,16 @@ function graphics(parent: Container) {
   const result = parent.addChild(new Graphics());
   result.context.batchMode = "batch";
   return result;
+}
+
+export function classicTimberFace(g: Graphics, project: ReturnType<typeof villageProjection>,
+  vertices: readonly TimberVertex[], color: number, origin: Point = { x: 0, y: 0 }, cull = false) {
+  const projected = vertices.map(([x, y, lift]) => project(x, y, lift));
+  if (cull && projected.reduce((area, a, i) => {
+    const b = projected[(i + 1) % projected.length]!;
+    return area + a.x * b.y - a.y * b.x;
+  }, 0) <= 0) return;
+  g.poly(projected.flatMap(p => [p.x - origin.x, p.y - origin.y])).fill(color);
 }
 
 const woodUv = new Float32Array([.04, .33, .93, .33, .93, .54, .04, .54]);
@@ -137,6 +148,7 @@ export class ClassicLodgeArt {
 
   cover(parent: Container, prop: SnowballCover, origin: Point, crossing: boolean) {
     const style = lodgeCoverType(prop);
+    const timber = timberCoverType(prop);
     const floor = snowballCoverFootprint(prop);
     const rearWall = prop.id === "lodge/north" || prop.id === "lodge/east";
     const height = rearWall ? Math.max(52, prop.height) : prop.height;
@@ -159,13 +171,15 @@ export class ClassicLodgeArt {
       face(side, shade, swatch);
       face(2, shade, swatch);
       this.face(parent, origin, corners, 0xa097ae, style === "wall" ? "wood" : "brick");
-    } else if (style !== "snow" && style !== "trunk" && style !== "sled") {
+    } else if (!timber && style !== "snow" && style !== "trunk" && style !== "sled") {
       face(side, 0x928091, "wood");
       face(2, 0xb38c82, "wood");
       this.face(parent, origin, corners, 0xbea5b6, "wood");
     }
     const g = graphics(parent);
-    if (style === "wall") {
+    if (timber) {
+      paintTimberCover(prop, (vertices, color) => classicTimberFace(g, this.project, vertices, color, origin, true));
+    } else if (style === "wall") {
       const a = prop.width > prop.depth ? floor[3]! : floor[1]!;
       const b = floor[2]!;
       const line = (t: number, lift: number) => this.project(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, lift);

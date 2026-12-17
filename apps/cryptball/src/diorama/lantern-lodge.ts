@@ -5,7 +5,8 @@ import type { CompiledSnowballMap, SnowballCover } from "../../sim/modes/snowbal
 import { SNOW_TEAM_BALL_LIMIT } from "../../sim/modes/crypt-dodge/spec";
 import { SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS } from "../../sim/modes/snowball/spec";
 import { FIXED } from "../../sim/rules";
-import { lodgeCoverType, lodgeLayout, lodgeWallSections, LODGE_WALL_HEIGHT } from "../snowball-lodge-layout";
+import { lodgeCoverType, lodgeLayout, lodgeWallSections, LODGE_WALL_HEIGHT, timberCoverType, TIMBER_PASS_MAP_ID } from "../snowball-lodge-layout";
+import { paintTimberCover, paintTimberFir, paintTimberGround, timberEdgeFirs } from "../snowball-lodge-timber";
 import { snowballOpeningFootprint } from "../snowball-map-view";
 import { ballCentre } from "./athlete-ball";
 import type { LodgeKit } from "./lodge-kit";
@@ -31,6 +32,37 @@ function kitFinish(material: MeshStandardMaterial) {
     material.emissiveIntensity = .55;
     material.color.set(0x845b47);
   }
+}
+
+function timberFinish(material: MeshStandardMaterial) {
+  switch (material.name) {
+    case "Snow": material.color.setHex(0xd3e2ef); break;
+    case "Green": material.color.setHex(0x567c74); break;
+    case "Rock": material.color.setHex(0x768299); break;
+    case "MI_Banner": material.color.setHex(0xf2bc94); break;
+    default: material.color.multiplyScalar(.78);
+  }
+}
+
+function meshFaces(mesh: WinterMesh) {
+  return (points: readonly Point[], color: number) => {
+    for (let i = 2; i < points.length; i++) mesh.triangle(points[0]!, points[i - 1]!, points[i]!, color);
+  };
+}
+
+function timberGround(group: Group, map: CompiledSnowballMap, project: Project, kit?: LodgeKit) {
+  const ground = new WinterMesh(project);
+  paintTimberGround(map, meshFaces(ground));
+  group.add(ground.mesh(winterMaterial(), "Timber Pass trails and frozen creek"));
+  const trees = new Group();
+  group.add(trees);
+  const fallback = new WinterMesh(project);
+  for (const fir of timberEdgeFirs(map)) {
+    if (kit?.has("pine")) kit.place(trees, "pine", fir, project, timberFinish);
+    else paintTimberFir(meshFaces(fallback), fir);
+  }
+  if (kit?.has("pine")) kit.batch(trees);
+  else trees.add(fallback.mesh(winterMaterial(), "spruce clusters beyond the snow edge"));
 }
 
 const maskLimit = SNOWBALL_SEATS + Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT);
@@ -181,7 +213,7 @@ function lodgeWall(court: Group, prop: SnowballCover, project: Project, kit?: Lo
   });
 }
 
-function snowCover(mesh: WinterMesh, prop: SnowballCover, crossing: boolean) {
+function snowCover(mesh: WinterMesh, prop: SnowballCover, crossing: boolean, timber: boolean) {
   const { x, y, width, depth, height } = prop;
   const points = Array.from({ length: 12 }, (_, i) => {
     const a = i * Math.PI / 6;
@@ -198,21 +230,35 @@ function snowCover(mesh: WinterMesh, prop: SnowballCover, crossing: boolean) {
     mesh.triangle(rings[3]![j]!, rings[3]![k]!, [x, y, height], 0xe9e9f4);
   }
   if (crossing) {
-    const side = width < depth;
+    const side = !timber && width < depth;
     const a: Point = side ? [x - width * .16, y, height + .08] : [x, y - depth * .16, height + .08];
     const b: Point = side ? [x + width * .16, y, height + .08] : [x, y + depth * .16, height + .08];
     mesh.beam(a, b, Math.min(width, depth) * .13, Math.min(width, depth) * .13, 6, [0x8caad0, 0xb8d6e8]);
   }
 }
 
-function outsideCover(group: Group, prop: SnowballCover, project: Project, crossing: boolean, kit?: LodgeKit) {
+function outsideCover(group: Group, prop: SnowballCover, project: Project, crossing: boolean, timber: boolean, kit?: LodgeKit) {
   const style = lodgeCoverType(prop);
+  const timberStyle = timberCoverType(prop);
   const { x, y, width, depth, height } = prop;
   const mesh = new WinterMesh(project);
   if (style !== "stove") {
     mesh.block(x, y, .03, width, depth, .48, 0x9daac7, 0xb7c4de, .2);
   }
-  if (style === "snow") snowCover(mesh, prop, crossing);
+  if (timberStyle) {
+    const model = timberStyle !== "ridge" && kit?.has(timberStyle) ? timberStyle : undefined;
+    paintTimberCover(prop, meshFaces(mesh), !!model);
+    if (model && kit) {
+      const rotated = model === "stall" && width < depth;
+      kit.place(group, model, { ...prop, angle: rotated ? Math.PI / 2 : 0 }, project, timberFinish);
+      if (model === "stall" && kit.has("barrel")) {
+        kit.place(group, "barrel", {
+          x: x - width * .25, y: y + depth * .16, width: width * .15, depth: depth * .22,
+          base: height * .55, height: height * .17,
+        }, project, timberFinish);
+      }
+    }
+  } else if (style === "snow") snowCover(mesh, prop, crossing, timber);
   else if (style === "sled") {
     for (const sign of [-1, 1]) {
       const offset = sign * depth * .36;
@@ -282,17 +328,19 @@ function outsideCover(group: Group, prop: SnowballCover, project: Project, cross
 export function buildLanternLodge(court: Group, map: CompiledSnowballMap, project: Project,
   poses: ReadonlyMap<string, PoseBounds>, kit?: LodgeKit) {
   const layout = lodgeLayout(map)!;
+  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
   const fixed = new Group();
   fixed.name = "Lantern Lodge floor and paths";
   court.add(fixed);
   kit?.attach(court);
+  if (timber) timberGround(fixed, map, project, kit);
   roomFloor(fixed, project, layout, kit);
   const updates = map.cover.flatMap(prop => {
     if (lodgeCoverType(prop) === "wall") return lodgeWall(court, prop, project, kit);
     const group = new Group();
     group.name = prop.id;
     court.add(group);
-    outsideCover(group, prop, project, map.vaults.some(vault => vault.id === prop.id), kit);
+    outsideCover(group, prop, project, map.vaults.some(vault => vault.id === prop.id), timber, kit);
     return [cutaway(group)];
   });
 

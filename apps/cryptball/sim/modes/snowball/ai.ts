@@ -1,3 +1,4 @@
+import { TIMBER_PASS_SITES } from "./maps/timber-pass";
 import { YARD_MAP, type CompiledSnowballMap, type SnowballCover } from "./maps";
 import type { CommandFrame, Player, State } from "../../contract";
 import { aimHeading, FIXED as F, length, normalized, RULES } from "../../rules";
@@ -33,8 +34,69 @@ const RETREAT_RANGE = 32 * F;
 const SEARCH_LEG_TICKS = 240;
 const searchLandmarks = new WeakMap<CompiledSnowballMap, Point[]>();
 
-/** D-only search through public clearing and doorway landmarks. */
+// Use the public survivor order so even two remaining Royale seats from the
+// same half of the starting roster patrol in opposite directions.
+export function passRoyaleSlot(snow: NonNullable<State["snowball"]>, id: string) {
+  const rank = snow.activeIds.filter(key => snow.athletes[key].health > 0).indexOf(id);
+  return Math.floor(rank / 2) + (rank % 2) * 4;
+}
+
+// Measure each directed walk once. The lodge exit and switchbacks can make
+// the actual route much longer than the distance between landmarks.
+const legLengths = new Map<number, number>();
+function passLegLength(map: CompiledSnowballMap, from: number, to: number) {
+  const sites = TIMBER_PASS_SITES;
+  const key = from * sites.length + to;
+  const cached = legLengths.get(key);
+  if (cached !== undefined) return cached;
+  let current = { x: sites[from].x * F, y: sites[from].y * F };
+  const goal = { x: sites[to].x * F, y: sites[to].y * F };
+  let distance = 0;
+  for (let i = 0; i < 96 && (current.x !== goal.x || current.y !== goal.y); i++) {
+    const next = routeSnowball(current, goal, map);
+    if (next.x === current.x && next.y === current.y) break;
+    distance += length(next.x - current.x, next.y - current.y);
+    current = next;
+  }
+  distance += length(goal.x - current.x, goal.y - current.y);
+  legLengths.set(key, distance);
+  return distance;
+}
+
+// A time-based circuit keeps the search reproducible after a checkpoint.
+// Opposing seats traverse it in reverse so they can meet between landmarks.
+function passCircuit(map: CompiledSnowballMap, slot: number) {
+  const sites = TIMBER_PASS_SITES;
+  const direction = slot < 4 ? 1 : -1;
+  const offset = Math.floor(slot * sites.length / 8);
+  const at = (step: number) => (offset + direction * step + sites.length) % sites.length;
+  const stops: { until: number; goal: Point }[] = [];
+  let period = 0;
+  for (let step = 0; step < sites.length; step++) {
+    const b = sites[at(step + 1)];
+    const distance = passLegLength(map, at(step), at(step + 1));
+    // Leave time to rejoin the circuit after a chase and look around.
+    const duration = Math.max(2 * RULES.hz, Math.ceil(distance * RULES.hz * 4 / (3 * RULES.runSpeed)) + 30);
+    period += duration;
+    stops.push({ until: period, goal: { x: b.x * F, y: b.y * F } });
+  }
+  return { stops, period };
+}
+
+const circuits = new Map<number, ReturnType<typeof passCircuit>>();
+function passSearchGoal(map: CompiledSnowballMap, tick: number, slot: number) {
+  let route = circuits.get(slot);
+  if (!route) {
+    route = passCircuit(map, slot);
+    circuits.set(slot, route);
+  }
+  const elapsed = (tick + slot * 13) % route.period;
+  return route.stops.find(stop => elapsed < stop.until)!.goal;
+}
+
+/** Search only public landmarks when last-seen memory expires. */
 export function snowballSearchGoal(map: CompiledSnowballMap, tick: number, slot: number) {
+  if (map.identity.id === "timber-pass") return passSearchGoal(map, tick, slot);
   let landmarks = searchLandmarks.get(map);
   if (!landmarks) {
     const approaches = map.openings.flatMap(({ center, depth, outward }) =>
@@ -116,7 +178,7 @@ export function snowballBot(s: State, p: Player, map: CompiledSnowballMap): Snow
     if (a.primaryHeld) return { strikeReleased: true };
     if (a.phase === "empty") return { strikePressed: true };
     const goal = lastSeenSnowballOpponent(s, p, a.targetId) ??
-      snowballSearchGoal(map, s.tick, snow.activeIds.indexOf(p.id));
+      snowballSearchGoal(map, s.tick, map.identity.id === "timber-pass" ? passRoyaleSlot(snow, p.id) : snow.activeIds.indexOf(p.id));
     return snowballModularBotSteering(p, goal, s.tick, map);
   }
   let target = (visible ?? s.players).find((q) => q.id === a.targetId && snow.athletes[q.id].health);

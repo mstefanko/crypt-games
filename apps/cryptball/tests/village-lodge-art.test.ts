@@ -54,10 +54,13 @@ describe("Lantern Lodge presentation", () => {
   });
 
   it("stages only calibrated runtime pieces and their referenced WebPs", () => {
-    const manifest = JSON.parse(read("manifest.json").toString("utf8"));
+    const lodge = JSON.parse(read("manifest.json").toString("utf8"));
+    const manifest = JSON.parse(read("timber-pass.json").toString("utf8"));
     const classic = JSON.parse(read("classic.json").toString("utf8"));
     expect(manifest.textureProfile).toBe("mobile");
-    expect(Object.keys(manifest.models).sort()).toEqual(["chimney", "door-trim", "floor", "log", "roof", "wall", "window"]);
+    expect(Object.keys(lodge.models).sort()).toEqual(["chimney", "door-trim", "floor", "log", "roof", "wall", "window"]);
+    expect(manifest).toMatchObject({ models: lodge.models, textures: lodge.textures, textureProfile: lodge.textureProfile });
+    expect(Object.keys(manifest.models).sort()).toEqual([...Object.keys(lodge.models), "barrel", "pine", "rock", "stall"].sort());
     const texturePaths = new Set<string>();
     for (const model of Object.values(manifest.models) as { uri: string; sha256: string; textures: string[] }[]) {
       const bytes = read(model.uri);

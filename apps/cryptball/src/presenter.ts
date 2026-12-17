@@ -1,6 +1,6 @@
 import { snowballConcealmentViewer, snowballProjectileVisible, snowballSourceVisible, snowballFriendlySource, snowballViewEvents } from "./snowball-concealment";
 import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
-import { LODGE_MAP_ID } from "./snowball-lodge-layout";
+import { lodgeLayout } from "./snowball-lodge-layout";
 import { observedSnowballMap } from "./snowball-map-view";
 import { DEPTH_SCALE, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { transformSpriteSocket } from "@onepage/game-runtime/presentation/sprite-transform";
@@ -726,7 +726,7 @@ export class CryptballPresenter {
     await this.loadSport(sport);
     if (this.disposed) return;
     const map = observedSnowballMap(observation);
-    if (map?.identity.id === LODGE_MAP_ID && map !== this.snowballMap) this.replaceWinter(map);
+    if (map && map !== this.snowballMap && lodgeLayout(map)) this.replaceWinter(map);
     const atlases = [this.atlas];
     if (!isSnowballSport(sport)) atlases.push(this.bannerAtlas);
     // Hockey recovery and Dodge/Guardian movement also use sports poses.

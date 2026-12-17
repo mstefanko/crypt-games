@@ -7,6 +7,13 @@ import type { CryptballEvent, Observation } from "./contract";
 import { observedSnowballMap } from "./snowball-map-view";
 
 export const CONCEALMENT_LABEL = "Trial D · Concealment";
+export const TIMBER_PASS_LABEL = "Timber Pass";
+
+export function timberPassArea(yFixed: number) {
+  if (yFixed < -90 * FIXED) return "Spruce Ridge";
+  if (yFixed > 90 * FIXED) return "Frozen Run";
+  return "Market";
+}
 
 /** A dead or absent local player watches the full match. The player view
  * otherwise stays active through pauses and camera changes. */

@@ -1,7 +1,7 @@
 import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import {
-  SNOWBALL_STANDARD_FRAME_BOTTOM, SNOWBALL_STANDARD_FRAME_TOP, snowballClearingBounds, snowballFrame,
+  SNOWBALL_STANDARD_FRAME_BOTTOM, SNOWBALL_STANDARD_FRAME_TOP, snowballClearingBounds, snowballFrame, snowballProjectedWidth,
 } from "./snowball-camera";
 import { boundedBackingScale, followCameraAxis } from "@onepage/game-runtime/presentation/camera-math";
 import { VIEW } from "./projection";
@@ -37,6 +37,8 @@ export type ViewportPoint = { x: number; y: number };
 export type ViewportRect = ViewportPoint & { width: number; height: number };
 export type ViewportInsets = { top: number; right: number; bottom: number; left: number };
 export const SNOWBALL_READABLE_SCALE = 1.16;
+const TIMBER_PASS_FOLLOW_SPAN = 460;
+const TIMBER_PASS_MIN_SPAN = 360;
 const MIN_CROP_FOR_FOLLOW = 10;
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -52,7 +54,9 @@ export function cryptballViewport(
   const safeWidth = Math.max(1, width - safeLeft - insets.right);
   const safeHeight = Math.max(1, height - safeTop - insets.bottom);
   const winter = sport === "snowball" || sport === "snowball-teams";
-  const magnified = winter && followMagnification && zoom > 1;
+  const timberPass = winter && map?.identity.id === "timber-pass" ? map : undefined;
+  const timberFollow = !!timberPass && follow;
+  const magnified = winter && !timberPass && followMagnification && zoom > 1;
   const modular = map !== undefined && map !== YARD_MAP;
   const clearing = winter && (!basis.standard || magnified || modular) ? snowballClearingBounds(basis, map) : undefined;
   const top = SPORT_FRAME_TOP[sport];
@@ -65,8 +69,12 @@ export function cryptballViewport(
   const cropped = (scale: number) => arena.width - safeWidth / scale > MIN_CROP_FOR_FOLLOW ||
     followHeight - safeHeight / scale > MIN_CROP_FOR_FOLLOW;
   const canFollow = sport === "snowball" || (sport === "snowball-teams" && safeHeight > safeWidth);
-  const readableFollow = follow && canFollow && cropped(SNOWBALL_READABLE_SCALE);
-  const scale = (readableFollow ? SNOWBALL_READABLE_SCALE : fit) * (winter && !followMagnification ? Math.min(1, zoom) : zoom);
+  const readableFollow = !timberPass && follow && canFollow && cropped(SNOWBALL_READABLE_SCALE);
+  let scale = (readableFollow ? SNOWBALL_READABLE_SCALE : fit) * (winter && !followMagnification ? Math.min(1, zoom) : zoom);
+  if (timberPass) {
+    const span = Math.max(TIMBER_PASS_MIN_SPAN, TIMBER_PASS_FOLLOW_SPAN / zoom);
+    scale = timberFollow ? safeWidth / snowballProjectedWidth(basis, span, sport, timberPass) : fit;
+  }
   let magnifiedFollow = false;
   if (clearing && magnified) {
     const centerX = arena.x + arena.width / 2, centerY = arena.y + arena.height / 2;
@@ -74,7 +82,7 @@ export function cryptballViewport(
     const halfHeight = Math.max(clearing.bottom - centerY, centerY - clearing.top);
     magnifiedFollow = 2 * halfWidth * scale > safeWidth || 2 * halfHeight * scale > safeHeight;
   }
-  const mode = (readableFollow && cropped(scale)) || magnifiedFollow ? "follow" : "overview";
+  const mode = timberFollow || (readableFollow && cropped(scale)) || magnifiedFollow ? "follow" : "overview";
   const size = { width: width / scale, height: height / scale };
   const backingScale = boundedBackingScale(size.width, size.height, 1, 1280, 960);
   // Center the tactical band slightly above the middle of a tall view to leave
@@ -93,7 +101,7 @@ export function cryptballViewport(
     y: snap(arena.y + (arena.height - focus.height) / 2 - focus.y),
   };
   function limits(start: number, extent: number, safeStart: number, safeSize: number, center: number) {
-    return extent - safeSize > (magnifiedFollow ? 0 : MIN_CROP_FOR_FOLLOW)
+    return extent - safeSize > (timberFollow || magnifiedFollow ? 0 : MIN_CROP_FOR_FOLLOW)
       ? { min: snap(start - safeStart), max: snap(start + extent - safeStart - safeSize) }
       : { min: center, max: center };
   }

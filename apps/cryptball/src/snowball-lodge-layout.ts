@@ -2,18 +2,16 @@ import type { CompiledSnowballMap, SnowballCover } from "../sim/modes/snowball/m
 import { FIXED } from "../sim/rules";
 import { projectCourt } from "./projection";
 
-export const LODGE_MAP_ID = "lantern-lodge";
 export const OPEN_YARD_MAP_ID = "open-yard";
+export const TIMBER_PASS_MAP_ID = "timber-pass";
 export const LODGE_KIT_SCALE = 24;
 export const LODGE_WALL_HEIGHT = 75;
 
 export function lodgeLayout(map: CompiledSnowballMap) {
-  if (map.identity.id !== LODGE_MAP_ID) return;
-  const walls = map.cover.filter(cover => cover.id.startsWith("lodge/"));
-  const north = walls.find(wall => wall.kind.startsWith("lodge.wall-north."));
-  const east = walls.find(wall => wall.kind.startsWith("lodge.wall-east."));
-  const west = map.openings.find(opening => opening.outward.x < 0);
-  const south = map.openings.find(opening => opening.outward.y > 0);
+  const north = map.cover.find(wall => wall.id === "lodge/north" && wall.kind.startsWith("lodge.wall-north."));
+  const east = map.cover.find(wall => wall.id === "lodge/east" && wall.kind.startsWith("lodge.wall-east."));
+  const west = map.openings.find(opening => opening.id === "lodge/west-door" && opening.outward.x < 0);
+  const south = map.openings.find(opening => opening.id === "lodge/south-door" && opening.outward.y > 0);
   if (!north || !east || !west || !south) return;
   const interior = {
     west: west.center.x / FIXED + west.depth / FIXED / 2,
@@ -21,9 +19,19 @@ export function lodgeLayout(map: CompiledSnowballMap) {
     north: north.y + north.depth / 2,
     south: south.center.y / FIXED - south.depth / FIXED / 2,
   };
+  const walls = map.cover.filter(wall => wall.id.startsWith("lodge/"));
   return { walls, north, openings: [west, south], interior, shell: {
     west: west.center.x / FIXED, east: east.x, north: north.y, south: south.center.y / FIXED,
   } };
+}
+
+export function timberCoverType(cover: SnowballCover) {
+  switch (cover.kind) {
+    case "timber.ridge.v3": return "ridge";
+    case "timber.rock.v3": return "rock";
+    case "timber.pine.v3": return "pine";
+    case "timber.stall.v3": return "stall";
+  }
 }
 
 export function lodgeCoverType(cover: SnowballCover) {

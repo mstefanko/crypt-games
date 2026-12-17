@@ -13,7 +13,9 @@ import {
   snowballDiveAvailable, snowballInputState, snowballPointerHeading, SnowballInput, snowballSprintHeld, snowballTraversalAction, snowballTraversalCue,
   type SnowballMoveEdge, type SnowballTraversalCue,
 } from "./snowball-input";
-import { CONCEALMENT_LABEL, snowballConcealmentViewer, snowballPlayerView, snowballViewEvents } from "./snowball-concealment";
+import {
+  CONCEALMENT_LABEL, TIMBER_PASS_LABEL, snowballConcealmentViewer, snowballPlayerView, snowballViewEvents, timberPassArea,
+} from "./snowball-concealment";
 import { SnowballGamepad } from "./snowball-gamepad";
 import { snowballSprinting, snowballTravelAction, snowballTravelHint } from "./snowball-hud";
 import { createMoveHud, moveGuide } from "./move-hud";
@@ -70,6 +72,7 @@ const snowballTrialOptions = [
   ["yard", "Yard"],
   ["open-yard", "Expanded Yard"],
   ["lantern-lodge", "Lantern Lodge"],
+  ["timber-pass", TIMBER_PASS_LABEL],
 ] as const satisfies readonly (readonly [SnowballMapId, string])[];
 type SnowballTrialChoice = typeof snowballTrialOptions[number][0];
 
@@ -1799,7 +1802,8 @@ export async function mountCryptball() {
       const text = document.createElement("span");
       const caption = document.createElement("small");
       caption.id = `snowball-trial-${id}-caption`;
-      caption.textContent = id === "lantern-lodge" && concealmentTrial ? CONCEALMENT_LABEL
+      caption.textContent = id === "timber-pass" ? "Concealment on"
+        : id === "lantern-lodge" && concealmentTrial ? CONCEALMENT_LABEL
         : id === "yard" ? "Default" : "Experimental";
       radio.setAttribute("aria-describedby", caption.id);
       text.append(label, caption);
@@ -2487,12 +2491,14 @@ export async function mountCryptball() {
     if (newGuardian) guardianSeed = (guardianSeed + 0x9e3779b9) >>> 0;
     const trialMap = snowballTrial && isSnowballSport(sportId) && snowballTrialChoice !== "yard"
       ? getLocalSnowballTrialMap(snowballTrialChoice) : undefined;
+    const timberPass = trialMap?.identity.id === "timber-pass";
+    const concealment = timberPass || (trialMap?.identity.id === "lantern-lodge" && concealmentTrial);
     session = createCryptballSession({
       mode, sportId, teamIds: localTeams(), seed: guardianSeed,
       ...(sportId === "snowball-teams" && { snowballTeam: snowballSide }),
       ...(mode === "practice" && sportId === "crypt-guardian" && { guardianPractice }),
       ...(trialMap && { snowballMap: trialMap }),
-      ...(trialMap && snowballTrialChoice === "lantern-lodge" && concealmentTrial && { snowballConcealment: true }),
+      ...(concealment && { snowballConcealment: true }),
     });
     canvas.setAttribute("aria-label", `${sport().label} court`);
     practicePrompt =
@@ -2518,7 +2524,8 @@ export async function mountCryptball() {
     startingReady = false;
     court.beginWarmup();
     menu(mode === "practice" && isSnowballSport(sportId) ? "Opening practice" : "Get ready",
-      observation.snowballConcealment ? `${CONCEALMENT_LABEL} · Lantern Lodge` : "Opening the stadium…", []);
+      timberPass ? TIMBER_PASS_LABEL
+        : observation.snowballConcealment ? `${CONCEALMENT_LABEL} · Lantern Lodge` : "Opening the stadium…", []);
     localMusicMatch++;
     audio.resetMatch();
     observeMusic();
@@ -2544,7 +2551,11 @@ export async function mountCryptball() {
     screen = "pause";
     lifecycle.pause();
     audio.engine.pause();
-    menu("Time out", observation.snowballConcealment ? CONCEALMENT_LABEL : "Your match is paused.", [
+    const timberPass = observation.snowballMap?.id === "timber-pass";
+    const viewer = timberPass ? snowballConcealmentViewer(observation) : undefined;
+    const description = timberPass ? viewer ? `${TIMBER_PASS_LABEL} · ${timberPassArea(viewer.y)}` : TIMBER_PASS_LABEL
+      : observation.snowballConcealment ? CONCEALMENT_LABEL : "Your match is paused.";
+    menu("Time out", description, [
       ["Resume", resume],
       [
         "Restart match",
@@ -2558,7 +2569,7 @@ export async function mountCryptball() {
       ["Settings", () => settings("pause")],
       ["Title", title],
     ]);
-    if (sportId === "snowball-teams")
+    if (sportId === "snowball-teams" && !timberPass)
       overlay.querySelector(".menu-actions")?.before(snowballCameraOption("snowballTeamFollow", true));
     addCameraControl();
     addPauseDetails();
@@ -2898,8 +2909,12 @@ export async function mountCryptball() {
         : !mine ? online?.sittingOut ? "Sitting out this match" : "Watching"
         : !mine.health ? "0/3 HP · Out · spectating"
         : action ? `${mine.health}/3 HP · ${action}` : `${mine.health}/3 HP`;
-      const trialSummary = state.snowballConcealment ? `${CONCEALMENT_LABEL} · ${summary}` : summary;
-      if ((crossingCue || predicted.player?.slideTicks || predicted.player?.slideRecovery) &&
+      const timberPass = state.snowballMap?.id === "timber-pass";
+      const viewer = timberPass ? snowballConcealmentViewer(state) : undefined;
+      const label = timberPass ? viewer ? timberPassArea(viewer.y) : TIMBER_PASS_LABEL
+        : state.snowballConcealment ? CONCEALMENT_LABEL : "";
+      const trialSummary = label ? `${label} · ${summary}` : summary;
+      if ((timberPass || crossingCue || predicted.player?.slideTicks || predicted.player?.slideRecovery) &&
           modeSummary.textContent !== trialSummary) hudGeometry = undefined;
       writeText(modeSummary, trialSummary);
       // Use the same input tick for the release guide and the text prompt.
@@ -2986,7 +3001,7 @@ export async function mountCryptball() {
     if (!snowControls) releaseDuck();
     touchCues.hidden = !touchMode || screen !== "play" || !!online?.spectator;
     game.dataset.sport = state.sportId;
-    if (state.snowballConcealment) game.dataset.snowballTrialArm = "D";
+    if (state.snowballConcealment && state.snowballMap?.id === "lantern-lodge") game.dataset.snowballTrialArm = "D";
     else delete game.dataset.snowballTrialArm;
     game.dataset.spectator = String(!!online?.spectator);
     game.dataset.leftHanded = String(prefs.leftHanded);
@@ -3348,6 +3363,9 @@ export async function mountCryptball() {
     const contestantName = (playerId: string) => playerId === s.controlledId
       ? "You"
       : `Contestant ${Number(playerId.slice(7)) + 1}`;
+    const finish = snow ? snowballFinishLabel(snow) : s.guardian
+      ? `${s.guardian.descriptor.name} · ${s.guardian.hp} HP remains · ${Math.floor(s.guardian.elapsed / 60)} seconds`
+      : `${s.score[0]} — ${s.score[1]}${s.dodge ? " rounds" : ""}`;
     menu(
       snow?.winnerId ? snow.winnerId === s.controlledId ? "You win" : `${contestantName(snow.winnerId)} wins` : s.guardian
         ? s.guardian.outcome === "victory"
@@ -3356,9 +3374,7 @@ export async function mountCryptball() {
         : s.winner === "draw"
           ? "A worthy draw"
           : `${TEAMS[s.teamIds[s.winner === 1 ? 1 : 0]].name} take the crown`,
-      snow ? snowballFinishLabel(snow) : s.guardian
-        ? `${s.guardian.descriptor.name} · ${s.guardian.hp} HP remains · ${Math.floor(s.guardian.elapsed / 60)} seconds`
-        : `${s.score[0]} — ${s.score[1]}${s.dodge ? " rounds" : ""}`,
+      s.snowballMap?.id === "timber-pass" ? `${TIMBER_PASS_LABEL} · ${finish}` : finish,
       [
         [
           s.guardian ? "Retry Guardian" : shuffle ? "Next activity" : "Rematch",
@@ -3740,13 +3756,14 @@ export async function mountCryptball() {
       screen === "settings" && returnScreen === "pause";
   }
   function wantsFollow(state: typeof observation) {
+    if (state.snowballMap?.id === "timber-pass") return !online;
     return (!online || online.hasLocalControl) && (state.sportId === "snowball" ? !prefs.snowballOverview :
       state.sportId === "snowball-teams" && prefs.snowballTeamFollow);
   }
   function followPlayer(state: typeof observation) {
     if (!isSnowballSport(state.sportId) || (!wantsFollow(state) && cameraZoom <= 1) ||
       state.phase === "results" || ["results", "finishing"].includes(screen) ||
-      online && (online.spectator || online.status !== "joined") ||
+      online && (state.snowballMap?.id === "timber-pass" || online.spectator || online.status !== "joined") ||
       !(state.snowball?.athletes[state.controlledId]?.health ?? state.dodge?.athletes[state.controlledId]?.lives)) return;
     return state.players.find(player => player.id === state.controlledId);
   }

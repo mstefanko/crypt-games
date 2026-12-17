@@ -11,8 +11,9 @@ import { TilingSprite } from "pixi.js";
 import type { WinterContact } from "./snowball-visuals";
 import { paintClassicBanks, paintClassicCrossing, paintClassicLamps } from "./winter-arena-art";
 import type { ViewportRect } from "./viewport";
-import { ClassicLodgeArt } from "./snowball-lodge-classic";
-import { OPEN_YARD_MAP_ID, lodgeCoverType, lodgeLayout, lodgeWallSections, villageGround } from "./snowball-lodge-layout";
+import { ClassicLodgeArt, classicTimberFace } from "./snowball-lodge-classic";
+import { OPEN_YARD_MAP_ID, TIMBER_PASS_MAP_ID, lodgeCoverType, lodgeLayout, lodgeWallSections, villageGround, villageProjection } from "./snowball-lodge-layout";
+import { paintTimberFir, paintTimberGround, timberEdgeFirs } from "./snowball-lodge-timber";
 
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
 export const WINTER_SIDE_COLORS = [0x175875, 0x932f49] as const;
@@ -236,11 +237,12 @@ export class WinterArena {
     });
     const layout = lodgeLayout(this.map);
     const expanded = this.map.identity.id === OPEN_YARD_MAP_ID;
+    const timber = this.map.identity.id === TIMBER_PASS_MAP_ID;
     const decorated = expanded || !!layout;
     const boundary = villageGround(this.map);
     ground.poly(polygon(boundary)).fill({ color: snowballCoverColors.ground, alpha: decorated ? .51 : 1 })
       .stroke({ color: decorated ? 0x8a96b9 : snowballCoverColors.edge, width: 2 });
-    for (let i = 0; decorated && i < 38; i++) {
+    for (let i = 0; decorated && !timber && i < 38; i++) {
       const y = -116 + ((i * 67) % 234);
       const x = -257 + ((i * 123) % 513);
       const p = projectCourt(x, y, "snowball", this.map);
@@ -249,10 +251,18 @@ export class WinterArena {
     }
     const east = this.map.bounds.halfLength / 256, rear = -this.map.bounds.halfWidth / 256;
     const borderTrees = [[-17, -13, .9], [-2, -9, .65], [22, 15, 1.1], [26, 39, 1.35]] as const;
-    for (const [offset, depth, size] of decorated ? borderTrees : []) {
+    for (const [offset, depth, size] of decorated && !timber ? borderTrees : []) {
       for (const side of [-1, 1]) {
         const p = projectCourt(side * (east + offset), rear + depth, "snowball", this.map);
         this.add(this.backdrop, "woodland-balsam-fir", p.x, p.y).scale.set(size);
+      }
+    }
+    if (timber) {
+      const project = villageProjection(this.map);
+      paintTimberGround(this.map, (vertices, color) => classicTimberFace(ground, project, vertices, color));
+      const trees = this.backdrop.addChild(createWinterGraphics());
+      for (const fir of timberEdgeFirs(this.map)) {
+        paintTimberFir((vertices, color) => classicTimberFace(trees, project, vertices, color, undefined, true), fir);
       }
     }
     if (layout) this.lodge = new ClassicLodgeArt(this.map, this.backdrop);

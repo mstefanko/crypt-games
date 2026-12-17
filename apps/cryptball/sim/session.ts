@@ -11,7 +11,7 @@ export { COURT, ROSTER, TUNING, SPEC_VERSION } from "./spec";
 import { matchConfig, type MatchConfig } from "./spec";
 import { CHECKPOINT_VERSION } from "./contract";
 import { validateCheckpoint } from "./checkpoint";
-import { expireSnowballSightings } from "./modes/snowball/vision";
+import { expireSnowballSightings, supportsSnowballSight } from "./modes/snowball/vision";
 import { DeterministicRandom } from "@onepage/game-simulation/random";
 import { validateTick } from "@onepage/game-simulation/tick-deadline";
 import type {
@@ -106,8 +106,8 @@ export function createInitialState(
       resolveSnowballMap(snowballMap.identity) !== snowballMap))
     throw Error("Unsupported Snowball map for sport");
   const map = isSnowballSport(sportId) ? snowballMap ?? YARD_MAP : undefined;
-  if (typeof snowballConcealment !== "boolean" || (snowballConcealment && map?.identity.id !== "lantern-lodge"))
-    throw Error("Snowball concealment requires Lantern Lodge");
+  if (typeof snowballConcealment !== "boolean" || (snowballConcealment && !supportsSnowballSight(map)))
+    throw Error("Snowball concealment requires Lantern Lodge or Timber Pass");
   if (map && !(sportId === "snowball" ? map.royale[roster.length] : map.teams[roster.length / 2]))
     throw Error("Unsupported Snowball roster for map");
   const localTeam = snowballTeam ?? 0;
@@ -474,7 +474,7 @@ export function createCryptballSession(
     snowballTeam?: Team;
     /** Trusted compiled map for headless Snowball or Snowball Teams. Defaults to Yard. */
     snowballMap?: CompiledSnowballMap;
-    /** Opt into the local Lantern Lodge visibility trial. */
+    /** Opt into the local Snowball visibility trial. */
     snowballConcealment?: boolean;
     guardianPractice?: { weapon?: GuardianWeapon; immortal?: boolean };
   } = {},

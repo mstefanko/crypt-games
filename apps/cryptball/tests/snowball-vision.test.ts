@@ -374,9 +374,9 @@ describe.each(sports)("%s concealment authority", sport => {
   });
 });
 
-it("requires Snowball on Lantern Lodge for the local flag", () => {
+it("rejects the local sight flag outside supported Snowball maps", () => {
   for (const sportId of ["snowball", "snowball-teams", "cryptball"] as const) {
-    expect(() => createCryptballSession({ sportId, snowballConcealment: true })).toThrow("requires Lantern Lodge");
+    expect(() => createCryptballSession({ sportId, snowballConcealment: true })).toThrow("requires Lantern Lodge or Timber Pass");
   }
 });
 
