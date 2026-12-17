@@ -92,10 +92,17 @@ const { metafile: client } = await build({
   }],
 });
 assert((await stat(courtEntry + ".ts")).isFile(), "The match court module must exist");
+// Classic and 3D use the same projection math to keep input and overlays aligned.
+const cameraMath = "packages/game-runtime-three/src/camera-basis.ts";
 let courtImports = 0;
 for (const [path, input] of Object.entries(client.inputs)) {
+  if (path === cameraMath) {
+    assert.equal(input.imports.length, 0, "Shared camera math must remain dependency-free");
+    continue;
+  }
   assert(!isThreeDependency(path), `The match court boundary was bypassed by ${path}`);
   for (const dependency of input.imports) {
+    if (dependency.path === cameraMath && !dependency.external) continue;
     assert(!isThreeDependency(dependency.path), `The match court boundary was bypassed by ${dependency.path}`);
     if (dependency.path === courtEntry) courtImports++;
   }
