@@ -38,14 +38,24 @@ export class SnowballGamepad {
     return result;
   }
 
-  sampleMenu() {
+  private nextMenuRepeat = 0;
+
+  sampleMenu(repeatSlider = false) {
     const { frames: [frame] } = this.poll();
     if (!frame) return;
+    const left = gamepadButtonAction(frame, 14), right = gamepadButtonAction(frame, 15);
+    const now = performance.now();
+    const repeat = repeatSlider && this.nextMenuRepeat > 0 && now >= this.nextMenuRepeat;
+    if (!repeatSlider || (!left.held && !right.held)) this.nextMenuRepeat = 0;
+    else if (left.pressed || right.pressed) this.nextMenuRepeat = now + 350;
+    else if (repeat) this.nextMenuRepeat = now + 60;
     return {
       back: gamepadButtonAction(frame, 1, START).pressed,
       select: gamepadButtonAction(frame, PRIMARY).pressed,
-      previous: gamepadButtonAction(frame, 12, 14).pressed,
-      next: gamepadButtonAction(frame, 13, 15).pressed,
+      previous: gamepadButtonAction(frame, 12).pressed,
+      next: gamepadButtonAction(frame, 13).pressed,
+      left: left.pressed || repeat && left.held,
+      right: right.pressed || repeat && right.held,
     };
   }
 

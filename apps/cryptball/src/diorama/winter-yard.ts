@@ -1,4 +1,4 @@
-import { snowballVistaRear } from "../snowball-camera";
+import { snowballStandardBlend, snowballVistaRear } from "../snowball-camera";
 import { Vector3 } from "three";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { paintingAdjustment, paintingVertex } from "./winter-painting";
@@ -73,23 +73,23 @@ function surface(paint?: Texture) {
   material.map = paint ?? null;
   // The first seven art units of snow overlap the distant treeline in haze.
   material.transparent = material.forceSinglePass = true;
-  const standardSnow = { value: true };
+  const standardSnow = { value: 1 };
   const screenUp = { value: new Vector3() };
   const snowSeam = { value: 0 };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, { standardSnow, screenUp, snowSeam });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>
-        uniform bool standardSnow;
+        uniform float standardSnow;
         uniform vec3 screenUp;
         uniform float snowSeam;
         varying float snowDepth;
         varying vec2 snowPoint;`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         snowPoint = vec2(position.x, position.z / ${DEPTH_SCALE});
-        snowDepth = standardSnow ? snowPoint.y - 119. : snowSeam - dot(screenUp, position);`);
+        snowDepth = mix(snowSeam - dot(screenUp, position), snowPoint.y - 119., standardSnow);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform bool standardSnow;\nvarying float snowDepth;\nvarying vec2 snowPoint;")
+      .replace("#include <common>", "#include <common>\nuniform float standardSnow;\nvarying float snowDepth;\nvarying vec2 snowPoint;")
       .replace("#include <map_fragment>", `
         #ifdef USE_MAP
           vec3 snow = texture2D(map, vMapUv).rgb;
@@ -100,10 +100,10 @@ function surface(paint?: Texture) {
       .replace("#include <color_fragment>", `#include <color_fragment>
         if (snowDepth <= 0.) discard;
         diffuseColor.a *= smoothstep(0., 10., snowDepth);
-        if (!standardSnow) {
+        if (standardSnow < 1.) {
           float apron = 1. - smoothstep(25., 119., snowPoint.y);
           float wind = sin(snowPoint.x * .023 + snowPoint.y * .038) * cos(snowPoint.y * .066 - snowPoint.x * .012);
-          diffuseColor.rgb *= 1. + apron * wind * .1;
+          diffuseColor.rgb *= 1. + apron * wind * .1 * (1. - standardSnow);
         }`);
   };
   const field = terrain.mesh(material, "alpine snowfield");
@@ -117,7 +117,7 @@ function surface(paint?: Texture) {
   return {
     field,
     align(basis: CameraBasis) {
-      standardSnow.value = basis.standard;
+      standardSnow.value = snowballStandardBlend(basis);
       screenUp.value.fromArray(basis.up);
       snowSeam.value = basis.offsetY - snowballVistaRear(basis) + 1;
     },

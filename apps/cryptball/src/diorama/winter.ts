@@ -13,6 +13,7 @@ import { buildCover } from "./winter-cover";
 import { adjustPainting, cabinChimney, paintingAdjustment, paintingVertex } from "./winter-painting";
 import { winterPoint, WinterMesh } from "./winter-mesh";
 import { ballCentre } from "./athlete-ball";
+import { snowballStandardBlend } from "../snowball-camera";
 import { addWinterRings } from "./winter-rings";
 import { addSteam, addTracks } from "./winter-motion";
 import { buildWinterYard, winterMaterial } from "./winter-yard";
@@ -123,6 +124,7 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
   const anchors = mesh.geometry.getAttribute("paintAnchor");
   const point = new Vector3();
   let previousBasis: CameraBasis | undefined;
+  let standardBlend = 1;
   let left: number, top: number, right: number, bottom: number, closest: number;
 
   function updateBasis(basis: CameraBasis) {
@@ -134,6 +136,7 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
     maskAxis.value.set(-basis.right[2], 0, basis.right[0]);
     offset.value.set(basis.offsetX, basis.offsetY, 0);
     standard.value = basis.standard;
+    standardBlend = snowballStandardBlend(basis);
     if (basis.standard) recessRay.value.set(0, LIFT_SCALE, DEPTH_SCALE);
     else recessRay.value.fromArray(basis.depth).multiplyScalar(Math.hypot(LIFT_SCALE, DEPTH_SCALE));
     paintingAdjustment(basis, adjustment.value);
@@ -175,13 +178,12 @@ function addCover(group: Group, prop: (typeof SNOW_COVER)[number], poses: Readon
     for (const ball of frame.balls) {
       if (ball.holderId !== null || ball.alpha <= .08) continue;
       const radius = ball.radius + 3;
-      if (basis.standard) {
-        mask(ball.x, ball.y - ball.lift, radius, radius, (ball.y + .45) * DEPTH_SCALE);
-      } else {
-        ballCentre(ball, frame.state.sportId, point);
-        const projected = basis.projectWorld(point.x, point.y, point.z);
-        mask(projected.x, projected.y, radius, radius, point.dot(maskAxis.value) + .45 * DEPTH_SCALE);
-      }
+      ballCentre(ball, frame.state.sportId, point);
+      // Preserve the authored Standard mask height and approach the
+      // rendered ball centre as the camera tilts or turns away.
+      point.y += (ball.lift * LIFT_SCALE - point.y) * standardBlend;
+      const projected = basis.projectWorld(point.x, point.y, point.z);
+      mask(projected.x, projected.y, radius, radius, point.dot(maskAxis.value) + .45 * DEPTH_SCALE);
     }
   };
 }

@@ -390,6 +390,11 @@ test("Snowball friends keep their appearance and get independent player and spec
   const host = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });
   const guest = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  let viewerSocket: import("@playwright/test").WebSocketRoute | undefined;
+  await viewer.routeWebSocket(url => url.port === "2568", socket => {
+    socket.connectToServer();
+    viewerSocket = socket;
+  });
   await viewer.addInitScript(() => {
     if (!localStorage.getItem("cryptball-preferences"))
       localStorage.setItem("cryptball-preferences", JSON.stringify({ renderer: "three", snowballCamera: "Cinematic" }));
@@ -471,6 +476,15 @@ test("Snowball friends keep their appearance and get independent player and spec
     await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
     await guest.getByRole("button", { name: "Return to play", exact: true }).click();
     await expect(guest.locator("canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "follow");
+    await viewer.getByRole("button", { name: "Pause game" }).click();
+    await viewer.getByRole("button", { name: "Adjust camera", exact: true }).click();
+    const rotation = viewer.getByRole("slider", { name: "Rotate" });
+    await rotation.press("End");
+    await expect(viewerCourt).toHaveAttribute("data-camera-preset", "Custom");
+    await viewerSocket!.close({ code: 4001, reason: "Connection too slow" });
+    await expect(rotation).toHaveCount(0);
+    expect(await viewer.evaluate(() => JSON.parse(localStorage.getItem("cryptball-preferences")!)))
+      .not.toHaveProperty("snowballCustomCamera");
   } finally {
     await Promise.all([host, guest, viewer].map(page => page.close()));
   }
@@ -573,6 +587,10 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
   const rooms: import("@colyseus/sdk").Room[] = [];
   const host = await browser.newPage();
   const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await viewer.addInitScript(() => {
+    if (!localStorage.getItem("cryptball-preferences"))
+      localStorage.setItem("cryptball-preferences", JSON.stringify({ renderer: "three", snowballCamera: "Cinematic" }));
+  });
   const errors: string[] = [];
   for (const page of [host, viewer]) page.on("pageerror", error => errors.push(error.message));
   const capture = (page: Page, filename: string) => captureSpectatorEvidence(page, info, filename);
@@ -682,7 +700,19 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
     await expect(hostSummary).toContainText("4 watching");
     await capture(host, "05-live-player-desktop.png");
 
+    const court = viewer.locator("#stage > canvas:not([data-diorama])");
+    await expect(court).toHaveAttribute("data-camera-preset", "Cinematic");
+    await summary.click();
+    await viewer.getByRole("button", { name: "Pause game" }).click();
+    await viewer.getByRole("button", { name: "Adjust camera", exact: true }).click();
+    const tilt = viewer.getByRole("slider", { name: "Tilt" });
+    await tilt.press("End");
+    await expect(court).toHaveAttribute("data-camera-preset", "Custom");
     await expect(results).toBeVisible({ timeout: 105_000 });
+    await expect(tilt).toHaveCount(0);
+    await expect(court).toHaveAttribute("data-camera-preset", "Cinematic");
+    expect(await viewer.evaluate(() => JSON.parse(localStorage.getItem("cryptball-preferences")!)))
+      .not.toHaveProperty("snowballCustomCamera");
     const resultRoster = results.locator(".victory-live");
     await expect(resultRoster).toContainText("4 watching");
     await expect(resultRoster.getByRole("listitem").filter({ hasText: "Maple" })).toContainText("Queued #3");
@@ -704,6 +734,7 @@ test("twelve Snowball friends see the live queue and a browser watcher takes the
     await expect.poll(() => lobby?.epoch, { timeout: 20_000 }).toBe(2);
     await expect(game).toHaveAttribute("data-spectator", "false");
     await expect(game).toHaveAttribute("data-controlled-id", /^player-\d$/);
+    await viewer.getByRole("button", { name: "Return to play", exact: true }).click();
     await expect(game).toHaveAttribute("data-phase", "play", { timeout: 20_000 });
     await expect(viewer.locator("#overlay")).toBeHidden({ timeout: 20_000 });
     await expect(summary).toContainText("4 watching");

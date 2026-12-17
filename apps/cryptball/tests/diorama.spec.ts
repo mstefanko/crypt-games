@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { build } from "esbuild";
 import { sportPlayerCount } from "../sim/sports-spec";
 import { aimHeading } from "../src/projection";
-import { projectSnowballCourt, SNOWBALL_CAMERAS, snowballBases, type SnowballCamera } from "../src/snowball-camera";
+import { projectSnowballCourt, SNOWBALL_CAMERAS, snowballBases, type SnowballPreset } from "../src/snowball-camera";
 
 const hud = "canvas:not([data-diorama])";
 const world = "canvas[data-diorama]";
@@ -81,7 +81,7 @@ async function clearComposite(page: Page) {
   }
 }
 
-async function aimAcrossCourt(page: Page, preset: SnowballCamera = "Standard", teams = false) {
+async function aimAcrossCourt(page: Page, preset: SnowballPreset = "Standard", teams = false) {
   const game = page.locator("#game");
   const player = await game.evaluate(el => ({
     x: Number(el.dataset.playerX) / 256,
@@ -291,12 +291,187 @@ test("Snowball gamepad navigates the pause camera control without throwing on re
   await setButton(0, true);
   await expect(button(page, "Camera: Tactical")).toBeFocused();
   await setButton(0, false);
+  await setButton(14, true);
+  await expect(button(page, "Adjust camera")).toBeFocused();
+  await setButton(14, false);
+  await setButton(0, true);
+  await expect(page.getByRole("slider", { name: "Tilt" })).toBeFocused();
+  await setButton(0, false);
+  await setButton(13, true);
+  const rotate = page.getByRole("slider", { name: "Rotate" });
+  await expect(rotate).toBeFocused();
+  await setButton(13, false);
+  await setButton(14, true);
+  await expect(rotate).toHaveValue("-1");
+  await setButton(14, false);
+  await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Custom");
+  await setButton(1, true);
+  await expect(button(page, "Adjust camera")).toBeFocused();
+  await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Tactical");
+  await setButton(1, false);
+  await playingNeutralFrame(page);
   await setButton(1, true);
   await expect(button(page, "Resume")).toBeHidden();
   await setButton(1, false);
   await playing(page);
   await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Tactical");
   await expect(page.locator("#game")).toHaveAttribute("data-controlled-action", "ready");
+});
+
+test("Snowball Teams previews, saves and resets Custom across pause and reload", async ({ page }, info) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("cryptball-preferences"))
+      localStorage.setItem("cryptball-preferences", JSON.stringify({ snowballCamera: "Cinematic" }));
+  });
+  const edit = button(page, "Adjust camera");
+  const tilt = page.getByRole("slider", { name: "Tilt" });
+  const rotate = page.getByRole("slider", { name: "Rotate" });
+  const zoom = page.getByRole("slider", { name: "Zoom" });
+  const canvas = page.locator(hud);
+  const scale = async () => Number(await canvas.getAttribute("data-camera-scale"));
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("cryptball-preferences")!));
+  await page.goto("/games/cryptball/?sport=snowball&renderer=three");
+  await begin(page, true);
+  await registered(page);
+  await page.keyboard.press("Escape");
+  const openingScale = await scale();
+  await edit.click();
+  await expect(tilt).toBeFocused();
+  await expect(tilt).toHaveValue("38");
+  await expect(rotate).toHaveValue("0");
+  await expect(zoom).toHaveValue("100");
+  await button(page, "Done").click();
+  expect(await stored()).not.toHaveProperty("snowballCustomCamera");
+
+  await edit.click();
+  await zoom.press("End");
+  await expect(zoom).toHaveAttribute("aria-valuetext", "150%");
+  await expect(canvas).toHaveAttribute("data-camera-mode", "follow");
+  expect(await scale()).toBeCloseTo(openingScale * 1.5);
+  const before = await stored();
+  expect(before.snowballCamera).toBe("Cinematic");
+  expect(before).not.toHaveProperty("snowballCustomCamera");
+  await page.keyboard.press("v");
+  expect(await stored()).toEqual(before);
+  await button(page, "Done").click();
+  expect(await stored()).toMatchObject({
+    snowballCamera: "Custom", snowballCustomCamera: { tilt: 38, rotation: 0, zoom: 150, source: "Cinematic" },
+  });
+  await button(page, "Resume").click();
+  await aimAcrossCourt(page, "Cinematic", true);
+
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("v");
+  await expect(button(page, "Camera: Standard")).toBeVisible();
+  await edit.click();
+  await button(page, "Reset").click();
+  await button(page, "Done").click();
+  expect((await stored()).snowballCustomCamera.zoom).toBe(150);
+  for (const name of ["Tactical", "Cinematic", "Isometric", "Custom"]) {
+    await page.locator("#snowball-camera").click();
+    await expect(button(page, `Camera: ${name}`)).toBeVisible();
+  }
+  await edit.click();
+  await tilt.press("Home");
+  await rotate.press("Home");
+  await zoom.press("Home");
+  await expect(zoom).toHaveAttribute("aria-valuetext", "75%");
+  await expect.poll(scale).toBeLessThan(openingScale);
+  await registered(page);
+  await clearComposite(page);
+  const cadence = await rotate.evaluate(async (slider: HTMLInputElement) => {
+    const sample = async (dragging: boolean) => {
+      const intervals = [];
+      let previous = await new Promise<number>(requestAnimationFrame);
+      for (let i = 1; i <= 32; i++) {
+        if (dragging) {
+          slider.valueAsNumber = Math.round(-45 + 90 * i / 32);
+          slider.dispatchEvent(new Event("input"));
+        }
+        const now = await new Promise<number>(requestAnimationFrame);
+        intervals.push(now - previous);
+        previous = now;
+      }
+      intervals.sort((a, b) => a - b);
+      return { medianMs: intervals[15], p95Ms: intervals[30] };
+    };
+    return { idle: await sample(false), dragging: await sample(true) };
+  });
+  await info.attach("Teams camera frame intervals", { body: JSON.stringify(cadence), contentType: "application/json" });
+  await expect(rotate).toHaveValue("45");
+  await registered(page);
+  await clearComposite(page);
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeFocused();
+  await expect.poll(scale).toBeCloseTo(openingScale * 1.5);
+  expect(await stored()).toMatchObject({
+    snowballCustomCamera: { tilt: 38, rotation: 0, zoom: 150, source: "Cinematic" },
+  });
+
+  await page.reload();
+  await begin(page, true);
+  await expect(canvas).toHaveAttribute("data-camera-preset", "Custom");
+  await page.keyboard.press("Escape");
+  await edit.click();
+  await expect(zoom).toHaveValue("150");
+  await rotate.press("End");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(edit).toBeFocused();
+  await expect(rotate).toHaveCount(0);
+  await edit.click();
+  await expect(rotate).toHaveValue("0");
+  await button(page, "Reset").click();
+  await expect(zoom).toHaveValue("100");
+  await button(page, "Cancel").click();
+  await edit.click();
+  await expect(zoom).toHaveValue("150");
+  await button(page, "Reset").click();
+  await button(page, "Done").click();
+  await expect(button(page, "Camera: Cinematic")).toBeVisible();
+  expect(await stored()).not.toHaveProperty("snowballCustomCamera");
+});
+
+test("Snowball renderer loss discards a camera preview and retains the saved view", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("cryptball-preferences", JSON.stringify({
+    snowballCamera: "Custom", snowballCustomCamera: { tilt: 52, rotation: 0, zoom: 85, source: "Standard" },
+  })));
+  await page.goto("/games/cryptball/?sport=snowball&renderer=three");
+  await begin(page);
+  await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Custom");
+  await page.keyboard.press("Escape");
+  await button(page, "Adjust camera").click();
+  await page.getByRole("slider", { name: "Zoom" }).press("End");
+  await page.locator(world).evaluate((el: HTMLCanvasElement) =>
+    el.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
+  await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Standard");
+  await expect(page.getByRole("slider", { name: "Tilt" })).toHaveCount(0);
+  await expect(button(page, "Resume")).toBeFocused();
+  await button(page, "Retry 3D").click();
+  await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Custom");
+  await button(page, "Adjust camera").click();
+  await expect(page.getByRole("slider", { name: "Zoom" })).toHaveValue("85");
+});
+
+test.describe("Snowball camera on touch phones", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("adjusts the native range in portrait without resuming the match", async ({ page }) => {
+    await page.goto("/games/cryptball/?sport=snowball&renderer=three");
+    await button(page, "Practice").tap();
+    await button(page, "Begin").tap();
+    await button(page, "Continue in portrait").tap();
+    await playing(page);
+    await page.getByRole("button", { name: "Pause game" }).tap();
+    await button(page, "Adjust camera").tap();
+    const slider = page.getByRole("slider", { name: "Zoom" });
+    const bounds = await slider.boundingBox();
+    if (!bounds) throw new Error("Zoom slider was outside the portrait view");
+    await page.touchscreen.tap(bounds.x + bounds.width * .9, bounds.y + bounds.height / 2);
+    await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(130);
+    await button(page, "Done").tap();
+    await expect(button(page, "Resume")).toBeVisible();
+    await expect(page.locator(hud)).toHaveAttribute("data-camera-preset", "Custom");
+  });
 });
 
 function playingNeutralFrame(page: Page) {

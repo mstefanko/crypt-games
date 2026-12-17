@@ -1,26 +1,78 @@
 import { cameraBasis, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { SNOW_CLEARING } from "../sim/modes/snowball/spec";
 import type { SportId } from "./contract";
-import { projectCourt, screenVectorToWorld, unprojectCourt } from "./projection";
+import { projectCourt, screenVectorToWorld, unprojectCourt, VIEW } from "./projection";
 
 export const SNOWBALL_CAMERAS = ["Standard", "Tactical", "Cinematic", "Isometric"] as const;
-export type SnowballCamera = (typeof SNOWBALL_CAMERAS)[number];
+export type SnowballPreset = (typeof SNOWBALL_CAMERAS)[number];
+export type SnowballCamera = SnowballPreset | "Custom";
 
-export function snowballCameraPreference(value: unknown): SnowballCamera {
+export const snowballCameraControls = {
+  tilt: { label: "Tilt", min: 30, max: 70, unit: "°" },
+  rotation: { label: "Rotate", min: -45, max: 45, unit: "°" },
+  zoom: { label: "Zoom", min: 75, max: 150, unit: "%" },
+} as const;
+export type SnowballCameraValues = Readonly<Record<keyof typeof snowballCameraControls, number>>;
+export type CustomSnowballCamera = SnowballCameraValues & Readonly<{ source: SnowballPreset }>;
+
+function validSetting(value: unknown, { min, max }: { min: number; max: number }): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+export function customSnowballCameraPreference(value: unknown): CustomSnowballCamera | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { tilt, rotation, zoom, source } = value as Partial<Record<keyof CustomSnowballCamera, unknown>>;
+  const preset = SNOWBALL_CAMERAS.find(name => name === source);
+  if (preset && validSetting(tilt, snowballCameraControls.tilt) &&
+      validSetting(rotation, snowballCameraControls.rotation) && validSetting(zoom, snowballCameraControls.zoom))
+    return { tilt, rotation, zoom, source: preset };
+}
+
+export function snowballCameraPreference(value: unknown, custom?: CustomSnowballCamera): SnowballCamera {
+  if (value === "Custom" && custom) return value;
   return SNOWBALL_CAMERAS.find(name => name === value) ?? "Standard";
 }
 
-export function nextSnowballCamera(current: SnowballCamera): SnowballCamera {
+export function nextSnowballCamera(current: SnowballCamera, custom?: CustomSnowballCamera): SnowballCamera {
+  if (current === "Isometric" && custom) return "Custom";
+  if (current === "Custom") return "Standard";
   return SNOWBALL_CAMERAS[(SNOWBALL_CAMERAS.indexOf(current) + 1) % SNOWBALL_CAMERAS.length]!;
 }
 
+export const snowballPresetValues = {
+  Standard: { tilt: 52, rotation: 0, zoom: 100 },
+  Tactical: { tilt: 68, rotation: 0, zoom: 100 },
+  Cinematic: { tilt: 38, rotation: 0, zoom: 100 },
+  Isometric: { tilt: 45, rotation: 35, zoom: 100 },
+} as const satisfies Record<SnowballPreset, SnowballCameraValues>;
+
 const pivot = projectCourt(0, 0, "snowball");
+function basisForAngles({ tilt, rotation }: SnowballCameraValues) {
+  return cameraBasis(tilt, rotation, pivot.x, pivot.y);
+}
+
 export const snowballBases = Object.freeze({
   Standard: STANDARD_CAMERA,
-  Tactical: cameraBasis(68, 0, pivot.x, pivot.y),
-  Cinematic: cameraBasis(38, 0, pivot.x, pivot.y),
-  Isometric: cameraBasis(45, 35, pivot.x, pivot.y),
+  Tactical: basisForAngles(snowballPresetValues.Tactical),
+  Cinematic: basisForAngles(snowballPresetValues.Cinematic),
+  Isometric: basisForAngles(snowballPresetValues.Isometric),
 });
+
+export function createSnowballCameraResolver() {
+  let angles: SnowballCameraValues = snowballPresetValues.Standard;
+  let basis = STANDARD_CAMERA;
+  return (values: SnowballCameraValues) => {
+    if (angles.tilt !== values.tilt || angles.rotation !== values.rotation) {
+      const preset = SNOWBALL_CAMERAS.find(name => {
+        const p = snowballPresetValues[name];
+        return p.tilt === values.tilt && p.rotation === values.rotation;
+      });
+      basis = preset ? snowballBases[preset] : basisForAngles(values);
+      angles = values;
+    }
+    return { basis, zoom: values.zoom / 100 };
+  };
+}
 
 export function projectSnowballCourt(basis: CameraBasis, x: number, y: number, sport: SportId, lift = 0) {
   const art = projectCourt(x, y, sport);
@@ -38,20 +90,42 @@ export function snowballScreenDirection(basis: CameraBasis, x: number, y: number
   return length > 1e-9 ? { x: dx / length, y: dy / length } : { x: 0, y: 0 };
 }
 
-function clearingInView(basis: CameraBasis) {
-  return SNOW_CLEARING.map(p => projectSnowballCourt(basis, p.x, p.y, "snowball"));
+const clearing = SNOW_CLEARING.map(p => projectCourt(p.x, p.y, "snowball"));
+export function snowballClearingBounds(basis: CameraBasis) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const point of clearing) {
+    const p = basis.project(point.x, point.y);
+    left = Math.min(left, p.x);
+    top = Math.min(top, p.y);
+    right = Math.max(right, p.x);
+    bottom = Math.max(bottom, p.y);
+  }
+  return { left, top, right, bottom };
+}
+
+/** Blend the authored Standard framing into the projected clearing near its angles. */
+export function snowballStandardBlend(basis: CameraBasis) {
+  const distance = Math.min(1, Math.hypot(basis.pitch - STANDARD_CAMERA.pitch, basis.turn) / (12 * Math.PI / 180));
+  return 1 - distance * distance * (3 - 2 * distance);
+}
+
+function mix(value: number, standard: number, weight: number) {
+  return value + (standard - value) * weight;
 }
 
 export function snowballVistaRear(basis: CameraBasis) {
-  return basis.standard ? 120 : Math.min(...clearingInView(basis).map(p => p.y)) - 14;
+  return basis.standard ? 120 : mix(snowballClearingBounds(basis).top - 14, 120, snowballStandardBlend(basis));
 }
 
-export function snowballFrame(basis: CameraBasis) {
-  const points = clearingInView(basis);
+export const SNOWBALL_STANDARD_FRAME_TOP = 25;
+export const SNOWBALL_STANDARD_FRAME_BOTTOM = 368;
+
+export function snowballFrame(basis: CameraBasis, bounds = snowballClearingBounds(basis)) {
+  const weight = snowballStandardBlend(basis);
   // Room for labels and jumping athletes at the far edge, plus foreground controls.
-  const left = Math.min(...points.map(p => p.x)) - 44;
-  const right = Math.max(...points.map(p => p.x)) + 44;
-  const top = Math.min(...points.map(p => p.y)) - Math.max(68, 72 * basis.liftScale);
-  const bottom = Math.max(...points.map(p => p.y)) + 52;
+  const left = mix(bounds.left - 44, 0, weight);
+  const right = mix(bounds.right + 44, VIEW.width, weight);
+  const top = mix(bounds.top - Math.max(68, 72 * basis.liftScale), SNOWBALL_STANDARD_FRAME_TOP, weight);
+  const bottom = mix(bounds.bottom + 52, SNOWBALL_STANDARD_FRAME_BOTTOM, weight);
   return { x: left, y: top, width: right - left, height: bottom - top };
 }

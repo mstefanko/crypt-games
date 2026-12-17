@@ -1,4 +1,5 @@
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
+import { snowballStandardBlend } from "../snowball-camera";
 import {
   Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, MeshBasicMaterial, Object3D,
   PlaneGeometry, type Group,
@@ -148,9 +149,11 @@ export function addWeather(yard: Group): (frame: CourtFrame, view?: CourtView) =
       // Snap the repeating field's span to broad bands so camera pans keep the
       // flakes in world space. The extra border keeps wraps beyond the crop.
       const margin = 12;
+      const rearMargin = 100 * (1 - snowballStandardBlend(basis));
       const corners = basis.standard ? undefined : [
         basis.ground(view.x, view.y), basis.ground(view.x + view.width, view.y),
-        basis.ground(view.x, view.y + view.height + 100), basis.ground(view.x + view.width, view.y + view.height + 100),
+        basis.ground(view.x, view.y + view.height + rearMargin),
+        basis.ground(view.x + view.width, view.y + view.height + rearMargin),
       ];
       const xmin = corners ? Math.min(...corners.map(p => p.x)) : view.x;
       const ymin = corners ? Math.min(...corners.map(p => p.y)) : view.y;

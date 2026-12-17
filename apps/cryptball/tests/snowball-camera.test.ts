@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { SNOW_CLEARING } from "../sim/modes/snowball/spec";
 import { projectCourt, screenVectorToWorld, unprojectCourt } from "../src/projection";
 import {
-  nextSnowballCamera, projectSnowballCourt, SNOWBALL_CAMERAS, snowballBases,
-  snowballCameraPreference, snowballScreenDirection,
+  createSnowballCameraResolver, customSnowballCameraPreference, nextSnowballCamera,
+  projectSnowballCourt, SNOWBALL_CAMERAS, snowballBases, snowballCameraPreference,
+  snowballFrame, snowballPresetValues, snowballScreenDirection, snowballVistaRear,
 } from "../src/snowball-camera";
 import { cryptballViewport, followCryptballOrigin } from "../src/viewport";
 
@@ -16,6 +17,79 @@ describe("Snowball cameras", () => {
       expect(nextSnowballCamera(preset)).toBe(SNOWBALL_CAMERAS[(i + 1) % 4]);
       expect(Object.isFrozen(snowballBases[preset])).toBe(true);
       expect(Object.isFrozen(snowballBases[preset].up)).toBe(true);
+    }
+  });
+
+  it("admits Custom only with a valid record and cycles back to Standard", () => {
+    const valid = { tilt: 30, rotation: -45, zoom: 150, source: "Standard" };
+    for (const value of [null, [], {}, { ...valid, source: "Custom" }, { ...valid, tilt: 29 },
+      { ...valid, tilt: 71 }, { ...valid, rotation: -46 }, { ...valid, rotation: 46 },
+      { ...valid, rotation: .5 }, { ...valid, zoom: 74 }, { ...valid, zoom: 151 },
+      { ...valid, zoom: "100" }, { ...valid, zoom: NaN }, { ...valid, zoom: Infinity }]) {
+      const custom = customSnowballCameraPreference(value);
+      expect(custom).toBeUndefined();
+      expect(snowballCameraPreference("Custom", custom)).toBe("Standard");
+      expect(nextSnowballCamera("Isometric", custom)).toBe("Standard");
+    }
+    const custom = customSnowballCameraPreference({ ...valid, unused: true });
+    expect(custom).toEqual(valid);
+    expect(customSnowballCameraPreference({ tilt: 70, rotation: 45, zoom: 75, source: "Isometric" }))
+      .toBeDefined();
+    expect(snowballCameraPreference("Custom", custom)).toBe("Custom");
+    expect(snowballCameraPreference("Tactical", custom)).toBe("Tactical");
+    expect(nextSnowballCamera("Isometric", custom)).toBe("Custom");
+    expect(nextSnowballCamera("Custom", custom)).toBe("Standard");
+  });
+
+  it("shares preset bases and only rebuilds for changed angles", () => {
+    const resolve = createSnowballCameraResolver();
+    for (const preset of SNOWBALL_CAMERAS) {
+      expect(resolve(snowballPresetValues[preset])).toEqual({ basis: snowballBases[preset], zoom: 1 });
+      expect(resolve({ ...snowballPresetValues[preset], zoom: 75 }).basis).toBe(snowballBases[preset]);
+    }
+    const custom = { tilt: 64, rotation: -23, zoom: 100 };
+    const { basis } = resolve(custom);
+    expect(resolve({ ...custom, zoom: 150 })).toEqual({ basis, zoom: 1.5 });
+    expect(resolve({ ...custom, zoom: 150 }).basis).toBe(basis);
+    expect(resolve({ ...custom, tilt: 65 }).basis).not.toBe(basis);
+  });
+
+  it("keeps framing and the snow seam continuous across Standard's angles", () => {
+    const resolve = createSnowballCameraResolver();
+    const standard = snowballFrame(snowballBases.Standard);
+    expect(standard).toEqual({ x: 0, y: 25, width: 640, height: 343 });
+    for (const [tilt, rotation] of [[51, 0], [52, 0], [53, 0], [52, -1], [52, 1]]) {
+      const { basis } = resolve({ tilt, rotation, zoom: 100 });
+      expect(Math.abs(snowballVistaRear(basis) - 120)).toBeLessThan(2);
+      const frame = snowballFrame(basis);
+      for (const key of ["x", "y", "width", "height"] as const)
+        expect(Math.abs(frame[key] - standard[key])).toBeLessThan(3);
+    }
+  });
+
+  it("uses the magnified team viewport for a CSS pointer and ground round trip", () => {
+    const resolve = createSnowballCameraResolver();
+    const { basis, zoom } = resolve({ tilt: 30, rotation: -45, zoom: 150 });
+    const sport = "snowball-teams";
+    const insets = { left: 14, right: 8, top: 20, bottom: 35 };
+    const base = cryptballViewport(1280, 800, sport, false, insets, basis);
+    expect(cryptballViewport(1280, 800, sport, false, insets, basis, 1, true)).toEqual(base);
+    const layout = cryptballViewport(1280, 800, sport, false, insets, basis, zoom, true);
+    expect(layout.mode).toBe("follow");
+    expect(layout.scale).toBeCloseTo(base.scale * 1.5);
+    expect(cryptballViewport(1280, 800, sport, false, insets, basis, zoom, false)).toMatchObject({ mode: "overview", scale: base.scale });
+    for (const point of [...SNOW_CLEARING, { x: 0, y: 0 }]) {
+      const art = projectSnowballCourt(basis, point.x, point.y, sport);
+      const origin = followCryptballOrigin(layout, art);
+      const x = (art.x - origin.x) * layout.scale, y = (art.y - origin.y) * layout.scale;
+      expect(x).toBeGreaterThan(insets.left);
+      expect(y).toBeGreaterThan(insets.top);
+      expect(x).toBeLessThan(1280 - insets.right);
+      expect(y).toBeLessThan(800 - insets.bottom);
+      const ground = basis.ground(x / layout.scale + origin.x, y / layout.scale + origin.y);
+      const world = unprojectCourt(ground.x, ground.y, sport);
+      expect(world.x).toBeCloseTo(point.x, 10);
+      expect(world.y).toBeCloseTo(point.y, 10);
     }
   });
 

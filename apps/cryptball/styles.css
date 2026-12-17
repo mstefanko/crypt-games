@@ -1502,6 +1502,52 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   z-index: 2;
 }
 #game[data-surface="match"]:has(#hud[hidden]) #overlay { top: var(--play-top); }
+#game[data-surface="match"] #overlay.editing-snowball-camera {
+  max-width: none;
+  align-items: flex-end;
+  justify-content: end;
+  background: transparent;
+  padding: clamp(6px, 2vw, 18px);
+}
+#overlay.editing-snowball-camera > :not(.snowball-camera-editor) { display: none; }
+#game:has(#overlay.editing-snowball-camera) #friends-panel { display: none; }
+.snowball-camera-editor {
+  display: grid;
+  gap: 6px;
+  width: min(300px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 12px;
+  background: #17212d;
+  border: 2px solid #877b62;
+  box-shadow: 0 4px 16px #0008;
+  text-align: left;
+  color: #fff0d3;
+  font: 14px/1.2 system-ui, sans-serif;
+}
+.snowball-camera-editor h2 { font-size: 18px; }
+.snowball-camera-editor > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.snowball-camera-editor input {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 26px;
+  margin: 0;
+  accent-color: #7de9d9;
+  touch-action: none;
+}
+.snowball-camera-editor input:focus-visible { outline: 2px solid #fff0d3; }
+.snowball-camera-editor footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.snowball-camera-editor button { min-height: 36px; }
+@media (orientation: portrait) {
+  #game[data-surface="match"] #overlay.editing-snowball-camera { align-items: center; }
+}
+@media (pointer: coarse) {
+  .snowball-camera-editor :is(input, button) { min-height: 44px; }
+}
 #game[data-surface="match"] #overlay.victory-mode { max-width: 1180px; }
 #game[data-surface="match"]:has(#friends-panel:not([hidden])) :is(#overlay.victory-mode, #overlay.friends-results) {
   bottom: calc(var(--play-bottom) + 49px);
