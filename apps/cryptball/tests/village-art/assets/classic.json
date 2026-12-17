@@ -1,0 +1,705 @@
+{
+  "clips": {
+    "winter.captain.ember.idle.E": [
+      "winter.captain.ember.pose0.E"
+    ],
+    "winter.cowboy.ember.idle.E": [
+      "winter.cowboy.ember.pose0.E"
+    ],
+    "winter.gentleman.ivory.idle.E": [
+      "winter.gentleman.ivory.pose0.E"
+    ],
+    "winter.groundskeeper.ivory.idle.E": [
+      "winter.groundskeeper.ivory.pose0.E"
+    ],
+    "winter.keeper.ember.idle.E": [
+      "winter.keeper.ember.pose0.E"
+    ],
+    "winter.keeper.ember.run.E": [
+      "winter.keeper.ember.pose1.E",
+      "winter.keeper.ember.pose12.E",
+      "winter.keeper.ember.pose13.E",
+      "winter.keeper.ember.pose2.E",
+      "winter.keeper.ember.pose14.E",
+      "winter.keeper.ember.pose15.E"
+    ],
+    "winter.knight.silver.idle.E": [
+      "winter.knight.silver.pose0.E"
+    ],
+    "winter.knight.silver.run.E": [
+      "winter.knight.silver.pose1.E",
+      "winter.knight.silver.pose12.E",
+      "winter.knight.silver.pose13.E",
+      "winter.knight.silver.pose2.E",
+      "winter.knight.silver.pose14.E",
+      "winter.knight.silver.pose15.E"
+    ],
+    "winter.pilot.silver.idle.E": [
+      "winter.pilot.silver.pose0.E"
+    ],
+    "winter.witch.rose.idle.E": [
+      "winter.witch.rose.pose0.E"
+    ]
+  },
+  "frames": {
+    "winter.captain.ember.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 20,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 20,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 23
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 12,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 23,
+      "x": 256,
+      "y": 192
+    },
+    "winter.cowboy.ember.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 22,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 22,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 26
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 12,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 26,
+      "x": 0,
+      "y": 192
+    },
+    "winter.gentleman.ivory.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 19,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 19,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 22
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 10,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 22,
+      "x": 128,
+      "y": 192
+    },
+    "winter.groundskeeper.ivory.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 19,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 19,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 22
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 12,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 22,
+      "x": 256,
+      "y": 128
+    },
+    "winter.keeper.ember.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 14,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 14,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 17
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 10,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 17,
+      "x": 128,
+      "y": 64
+    },
+    "winter.keeper.ember.pose1.E": {
+      "anchors": {
+        "hand": {
+          "x": 26,
+          "y": 22
+        },
+        "heldProjectile": {
+          "x": 26,
+          "y": 20
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 31
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 16,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 31,
+      "x": 192,
+      "y": 64
+    },
+    "winter.keeper.ember.pose12.E": {
+      "anchors": {
+        "hand": {
+          "x": 21,
+          "y": 20
+        },
+        "heldProjectile": {
+          "x": 21,
+          "y": 18
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 41,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 41,
+        "width": 27
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 16,
+        "y": 41
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 27,
+      "x": 256,
+      "y": 64
+    },
+    "winter.keeper.ember.pose13.E": {
+      "anchors": {
+        "hand": {
+          "x": 25,
+          "y": 19
+        },
+        "heldProjectile": {
+          "x": 25,
+          "y": 17
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 29
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 14,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 29,
+      "x": 0,
+      "y": 128
+    },
+    "winter.keeper.ember.pose14.E": {
+      "anchors": {
+        "hand": {
+          "x": 22,
+          "y": 20
+        },
+        "heldProjectile": {
+          "x": 22,
+          "y": 18
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 41,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 41,
+        "width": 29
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 17,
+        "y": 41
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 29,
+      "x": 128,
+      "y": 128
+    },
+    "winter.keeper.ember.pose15.E": {
+      "anchors": {
+        "hand": {
+          "x": 25,
+          "y": 18
+        },
+        "heldProjectile": {
+          "x": 25,
+          "y": 16
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 29
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 14,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 29,
+      "x": 192,
+      "y": 128
+    },
+    "winter.keeper.ember.pose2.E": {
+      "anchors": {
+        "hand": {
+          "x": 27,
+          "y": 22
+        },
+        "heldProjectile": {
+          "x": 27,
+          "y": 20
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 32
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 18,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 32,
+      "x": 64,
+      "y": 128
+    },
+    "winter.knight.silver.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 15,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 15,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 18
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 9,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 18,
+      "x": 0,
+      "y": 0
+    },
+    "winter.knight.silver.pose1.E": {
+      "anchors": {
+        "hand": {
+          "x": 23,
+          "y": 22
+        },
+        "heldProjectile": {
+          "x": 23,
+          "y": 20
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 27
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 14,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 27,
+      "x": 64,
+      "y": 0
+    },
+    "winter.knight.silver.pose12.E": {
+      "anchors": {
+        "hand": {
+          "x": 20,
+          "y": 20
+        },
+        "heldProjectile": {
+          "x": 20,
+          "y": 18
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 41,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 41,
+        "width": 26
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 14,
+        "y": 41
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 26,
+      "x": 128,
+      "y": 0
+    },
+    "winter.knight.silver.pose13.E": {
+      "anchors": {
+        "hand": {
+          "x": 24,
+          "y": 19
+        },
+        "heldProjectile": {
+          "x": 24,
+          "y": 17
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 28
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 14,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 28,
+      "x": 192,
+      "y": 0
+    },
+    "winter.knight.silver.pose14.E": {
+      "anchors": {
+        "hand": {
+          "x": 20,
+          "y": 20
+        },
+        "heldProjectile": {
+          "x": 20,
+          "y": 18
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 41,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 41,
+        "width": 26
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 16,
+        "y": 41
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 26,
+      "x": 0,
+      "y": 64
+    },
+    "winter.knight.silver.pose15.E": {
+      "anchors": {
+        "hand": {
+          "x": 24,
+          "y": 18
+        },
+        "heldProjectile": {
+          "x": 24,
+          "y": 16
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 28
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 12,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 28,
+      "x": 64,
+      "y": 64
+    },
+    "winter.knight.silver.pose2.E": {
+      "anchors": {
+        "hand": {
+          "x": 24,
+          "y": 22
+        },
+        "heldProjectile": {
+          "x": 24,
+          "y": 20
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 42,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 42,
+        "width": 28
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 12,
+        "y": 42
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 28,
+      "x": 256,
+      "y": 0
+    },
+    "winter.pilot.silver.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 18,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 18,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 21
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 10,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 21,
+      "x": 64,
+      "y": 192
+    },
+    "winter.witch.rose.pose0.E": {
+      "anchors": {
+        "hand": {
+          "x": 22,
+          "y": 28
+        },
+        "heldProjectile": {
+          "x": 22,
+          "y": 26
+        }
+      },
+      "duration": 0.08333333333333333,
+      "height": 44,
+      "mirrorable": false,
+      "originalSize": {
+        "height": 44,
+        "width": 26
+      },
+      "pageId": "0",
+      "pivot": {
+        "x": 12,
+        "y": 44
+      },
+      "trim": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 26,
+      "x": 192,
+      "y": 192
+    }
+  },
+  "image": "classic.webp",
+  "settings": {
+    "cell": [
+      64,
+      64
+    ],
+    "columns": 5,
+    "cwebp": [
+      "-lossless",
+      "-z",
+      "6",
+      "-metadata",
+      "none"
+    ]
+  },
+  "sha256": "5fde344a9d7363f7d3eb95337075b8f24ced13cd5a9569597484ee39bfd96723",
+  "source": {
+    "license": "apps/cryptball/public/assets/snowball/LICENSES.txt",
+    "licenseFileSha256": "dd3417bd033e559d2bd41947fa5b7827efa261706206e7f31e5232c44b4ecce8",
+    "manifestSha256": "68be63a5aefa65be76c1c12f75b397932dba71756b99a52c60003d874acd2d8d",
+    "pages": {
+      "page-0.png": "c5cebb594b0f447f350e5fa6fc46ce44b85f259828ab7078da7253bce9a0ff36",
+      "page-1.png": "8393b8e8e89781594d93095573ae73667cabfca69c34b3378084e023ea7dae22",
+      "page-11.png": "f1556336f3b08323b2ae1ad5f431d35b63bb5d0102676fe5e970f450545773f8",
+      "page-12.png": "006764a86f530960f253be9f27a8cb2af10a5d94070e0963a4cf9357ffced6c9",
+      "page-13.png": "a1ac8462baab33a614c3c470d29b195b53328ea06f57380ef508ca9dca8867d1",
+      "page-2.png": "26f5b668d6ca85e6afaf8c5156cc7f6ee253c0aa16de9296a73ed9ea1a467729",
+      "page-3.png": "3be857d790f447fa4a47151d3349029c0cf9876a9f6a4df47be6958bc87381f7",
+      "page-6.png": "3a40fe1a943935b8611c4c3c39388f7f792166610441d452b4876a0ce54d71a7",
+      "page-7.png": "ac3338c28ee44515a06843545d163af3adef0c0be6e1d86c3031a47679b39664"
+    },
+    "recipe": "snowball-v5"
+  },
+  "tools": {
+    "cwebp": "1.6.0",
+    "magick": "Version: ImageMagick 7.1.2-35 Q16-HDRI aarch64 acaf7e418:20261031 https://imagemagick.org",
+    "python": "3.13.18"
+  },
+  "version": 2
+}

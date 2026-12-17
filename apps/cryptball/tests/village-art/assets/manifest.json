@@ -1,0 +1,1181 @@
+{
+  "assets": {
+    "balcony": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -1.0000003576278687,
+          -0.10508717596530914,
+          0.8979700207710266
+        ],
+        [
+          1.0000003576278687,
+          1.1247994899749756,
+          1.1042530536651611
+        ]
+      ],
+      "bytes": 10756,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "ae0ae715f8667e2101242f145f366a91dbba2a5f383dfc0f8fc6bf0b2232d99f",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Balcony_Cross_Straight.gltf",
+      "sourceSha256": "4a7f10317c672de0309fea51d1911e5df6d61b6c5ab08093389b8588cf8826c9",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp"
+      ],
+      "triangles": 132,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/balcony.glb"
+    },
+    "barrel": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.34901556372642517,
+          0.003436744213104248,
+          -0.349015474319458
+        ],
+        [
+          0.3490154445171356,
+          0.9013950824737549,
+          0.3490155041217804
+        ]
+      ],
+      "bytes": 60756,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "677a490ec93aa57f9a2cf79feb528cc3e209d8ff6073251c96adaf1275008f51",
+      "source": "Medieval/Fantasy Props MegaKit[Standard] - June 2025/Exports/glTF/Barrel.gltf",
+      "sourceSha256": "cececb2da345addb21567e3ce1b30a9da071b689bcec59d85cd7a4446f531e87",
+      "textures": [
+        "textures/linear-3340c4cc47ff06d5.webp",
+        "textures/sRGB-075fbc9ec2fabc15.webp",
+        "textures/linear-7bf417e82baf3137.webp",
+        "textures/linear-ab7315c864c9a9e6.webp",
+        "textures/sRGB-50422bbda9661eff.webp",
+        "textures/linear-7407bccfc39ca74e.webp"
+      ],
+      "triangles": 824,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/barrel.glb"
+    },
+    "chimney": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.5000000596046448,
+          5.960464477539063e-08,
+          -0.5000000596046448
+        ],
+        [
+          0.4457784593105316,
+          3.177875280380249,
+          0.5000000596046448
+        ]
+      ],
+      "bytes": 23744,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "24e2c697a31d2b9be4e6ed07e0f44ff0fd9899d4db394fce8b8ab1a10f9a0493",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Prop_Chimney.gltf",
+      "sourceSha256": "eeda2bd328baa49ce2260b2df1f0280db4ebc3752fa784371b2da5752697c3ba",
+      "textures": [
+        "textures/linear-f93f82f7e69aa0bf.webp",
+        "textures/sRGB-aa571cd612091a8f.webp",
+        "textures/linear-5287dd9a4e9fb742.webp",
+        "textures/linear-6349f1fb3eed9985.webp",
+        "textures/sRGB-5515f57e61767838.webp",
+        "textures/linear-981e7a4f8e311974.webp"
+      ],
+      "triangles": 618,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/chimney.glb"
+    },
+    "door-trim": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.7862095236778259,
+          -0.008544828742742538,
+          -0.24328981339931488
+        ],
+        [
+          0.7877825498580933,
+          2.3037145137786865,
+          0.14516234397888184
+        ]
+      ],
+      "bytes": 5696,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "b09cc52d0ddef45384727b09c2030021ed5a7fb32fd98b60c657f3816323f8dd",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/DoorFrame_Flat_WoodDark.gltf",
+      "sourceSha256": "e12b923833fe91ba7c26c3984b0d7860a498bc955f6092b2af9fc0f3012105c6",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp"
+      ],
+      "triangles": 56,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/door-trim.glb"
+    },
+    "doorway": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -1.0000001192092896,
+          0,
+          -0.3140353262424469
+        ],
+        [
+          1,
+          3.1226887702941895,
+          0.0924467146396637
+        ]
+      ],
+      "bytes": 11728,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "1c68b30c5f5ed17a8492cbd40af20350cbba707b1c869885d69efa28afc12265",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Wall_Plaster_Door_Flat.gltf",
+      "sourceSha256": "d2bf9bd8bb88068c79ec6c2bcb0915b0dfc94341f02d9612a4d97da9583e75b3",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp",
+        "textures/linear-8b9617b561466cce.webp",
+        "textures/sRGB-98547ca83888307e.webp",
+        "textures/linear-7be9d64a6154ba12.webp",
+        "textures/linear-f93f82f7e69aa0bf.webp",
+        "textures/sRGB-aa571cd612091a8f.webp",
+        "textures/linear-5287dd9a4e9fb742.webp"
+      ],
+      "triangles": 92,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/doorway.glb"
+    },
+    "floor": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -1,
+          -0.010000384412705898,
+          -1
+        ],
+        [
+          1,
+          0.009999990463256836,
+          1
+        ]
+      ],
+      "bytes": 4060,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "5503a4696dffcb7a5a82e90360df8e59fefbd134d3e996f0ab13a392ec3926d8",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Floor_WoodDark.gltf",
+      "sourceSha256": "2ee57724a06289164fee75ad62eb770f7f8cc9cb1b51c041da477c086775cd8d",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp"
+      ],
+      "triangles": 32,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/floor.glb"
+    },
+    "gable": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -4.254717826843262,
+          -0.13180209696292877,
+          -0.33496370911598206
+        ],
+        [
+          4.256076812744141,
+          5.314065933227539,
+          0.794139564037323
+        ]
+      ],
+      "bytes": 25052,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "9613f26f2ecfa51e7fdf723fe81a618f7ad5775ee5040d88599b7748450c0969",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Roof_Front_Brick8.gltf",
+      "sourceSha256": "ecd3588791a7b3b5ebf93b2bcd611aae714bf1cd695ec86c32a939a86bce8590",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp",
+        "textures/linear-8b9617b561466cce.webp",
+        "textures/sRGB-98547ca83888307e.webp",
+        "textures/linear-7be9d64a6154ba12.webp"
+      ],
+      "triangles": 364,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/gable.glb"
+    },
+    "lantern": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.1786707192659378,
+          0.08183755725622177,
+          -0.05097728595137596
+        ],
+        [
+          0.178670734167099,
+          1.4188451766967773,
+          1.2513371706008911
+        ]
+      ],
+      "bytes": 121924,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "d71e45517c8be2f23516be047950c6c88c2c00e50abdf2d23f1da76042edbfe0",
+      "source": "Medieval/Fantasy Props MegaKit[Standard] - June 2025/Exports/glTF/Lantern_Wall.gltf",
+      "sourceSha256": "9e7623e1d3a16f9212ff7cb41c939746435187f0071bd94849ee7bc6a59785a2",
+      "textures": [
+        "textures/linear-ab7315c864c9a9e6.webp",
+        "textures/sRGB-50422bbda9661eff.webp",
+        "textures/linear-7407bccfc39ca74e.webp"
+      ],
+      "triangles": 2822,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/lantern.glb"
+    },
+    "log": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.36890560388565063,
+          1.0069272082802172e-09,
+          -1.1737016439437866
+        ],
+        [
+          0.2578077018260956,
+          0.584153413772583,
+          1.3208131790161133
+        ]
+      ],
+      "bytes": 21652,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "Y rebased to ground"
+      },
+      "sha256": "ff2a7a36a9722292ef182528cdb6d220f7733a055d5e577b9df9f85f4f883d7a",
+      "source": "Nature/Ultimate Nature Pack - Jun 2019/FBX/WoodLog_Snow.fbx",
+      "sourceSha256": "2afbbcea0a7a7215939a227a0e8914cf2a1b010695b86a4792c7ec9731b57d41",
+      "textures": [],
+      "triangles": 280,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/log.glb"
+    },
+    "pine": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.9351301789283752,
+          9.486466012731398e-08,
+          -0.8308250904083252
+        ],
+        [
+          1.021031141281128,
+          2.7000272274017334,
+          0.9845377206802368
+        ]
+      ],
+      "bytes": 139636,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "Y rebased to ground"
+      },
+      "sha256": "1d8a341da2cf051d1971c875e4952c113231e92e6a78a0fe91e8c54ac8bff5c3",
+      "source": "Nature/Ultimate Nature Pack - Jun 2019/FBX/PineTree_Snow_1.fbx",
+      "sourceSha256": "e962d8fb1ddfa3405835d0a66101641f06bc90d2c83d96e04921478cf732d6c9",
+      "textures": [],
+      "triangles": 1910,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/pine.glb"
+    },
+    "rock": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.18483154475688934,
+          5.042945172561986e-09,
+          -0.2248542457818985
+        ],
+        [
+          0.3004913032054901,
+          0.9838743805885315,
+          0.24189390242099762
+        ]
+      ],
+      "bytes": 8840,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "Y rebased to ground"
+      },
+      "sha256": "62a65b1e165031a23c5ccb3284192218dc724742d89555106b1d244a1922a425",
+      "source": "Nature/Ultimate Nature Pack - Jun 2019/FBX/Rock_Snow_1.fbx",
+      "sourceSha256": "a30ea6ca4fab632fdcb107ee9fcffef427e5341bbc54479e7f10fd5635449fa2",
+      "textures": [],
+      "triangles": 102,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/rock.glb"
+    },
+    "roof": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -4.975997447967529,
+          -0.7799561023712158,
+          -5.08474063873291
+        ],
+        [
+          4.975997447967529,
+          6.001367092132568,
+          5.247446537017822
+        ]
+      ],
+      "bytes": 198960,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "6dc33ce9d2ff7345fe22cf8b4733f13d1e124da3c9f2ec5c22754553f6caf8ad",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Roof_RoundTiles_8x8.gltf",
+      "sourceSha256": "9c345408d676cc1dd25b17e44f29bb2bd7c64a3ab9ae1659eafbcb529534693f",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp",
+        "textures/linear-e8cf202fbc1ec36c.webp",
+        "textures/sRGB-acf388ebd1a97346.webp",
+        "textures/linear-02c5cdbb6768de6a.webp"
+      ],
+      "triangles": 3888,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/roof.glb"
+    },
+    "stair": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -1.000000238418579,
+          -0.20368799567222595,
+          -1.0772459506988525
+        ],
+        [
+          1.000000238418579,
+          0.9999998807907104,
+          1.00067138671875
+        ]
+      ],
+      "bytes": 7380,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "3251dde8e0d768fb2f16f735b6a0dab99f539d2700030426ee9e9b08be5ca1ad",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Stairs_Exterior_Straight.gltf",
+      "sourceSha256": "6fc0e396d3441eb06d451690bb50244b047f8d73e9d1ff61c429fb5c46e9e3c7",
+      "textures": [
+        "textures/linear-f93f82f7e69aa0bf.webp",
+        "textures/sRGB-aa571cd612091a8f.webp",
+        "textures/linear-5287dd9a4e9fb742.webp",
+        "textures/linear-6349f1fb3eed9985.webp",
+        "textures/sRGB-5515f57e61767838.webp",
+        "textures/linear-981e7a4f8e311974.webp"
+      ],
+      "triangles": 62,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/stair.glb"
+    },
+    "stall": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.9224295020103455,
+          -0.0048178937286138535,
+          -0.4607115387916565
+        ],
+        [
+          0.9224295020103455,
+          2.6223647594451904,
+          0.47154372930526733
+        ]
+      ],
+      "bytes": 93800,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "ec64318c0f8ed1a7a3caf2730b95408ab1f7e24f02f23dfdecf0ffe2b23bd3b1",
+      "source": "Medieval/Fantasy Props MegaKit[Standard] - June 2025/Exports/glTF/Stall_Empty.gltf",
+      "sourceSha256": "b0e6b4f6cb6b9dc0b35d92eceb89ebc27addac167fe56fe38cfc77e3afd62af9",
+      "textures": [
+        "textures/linear-ab7315c864c9a9e6.webp",
+        "textures/sRGB-50422bbda9661eff.webp",
+        "textures/linear-7407bccfc39ca74e.webp",
+        "textures/linear-3340c4cc47ff06d5.webp",
+        "textures/sRGB-075fbc9ec2fabc15.webp",
+        "textures/linear-7bf417e82baf3137.webp",
+        "textures/linear-e91a490f94bc0070.webp",
+        "textures/sRGB-c4d0e14506e05cc5.webp",
+        "textures/linear-9bdaa0d1be8c393b.webp"
+      ],
+      "triangles": 1496,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/stall.glb"
+    },
+    "stool": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.23761053383350372,
+          -0.0064485399052500725,
+          -0.2376105636358261
+        ],
+        [
+          0.23699752986431122,
+          0.5822744369506836,
+          0.23699752986431122
+        ]
+      ],
+      "bytes": 13520,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "eb4414863efb2de3dcf305c7e6bcaeece2fd19dd0d2ee725fc987554b2c18ad9",
+      "source": "Medieval/Fantasy Props MegaKit[Standard] - June 2025/Exports/glTF/Stool.gltf",
+      "sourceSha256": "55a111d97463adb71a59eddb8bbee777c5743e66a58403b06e869cc35e4da670",
+      "textures": [
+        "textures/linear-3340c4cc47ff06d5.webp",
+        "textures/sRGB-075fbc9ec2fabc15.webp",
+        "textures/linear-7bf417e82baf3137.webp"
+      ],
+      "triangles": 152,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/stool.glb"
+    },
+    "wall": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -1.0000001192092896,
+          -0.0020958781242370605,
+          -0.3140353262424469
+        ],
+        [
+          1,
+          3.1226887702941895,
+          0.0924467146396637
+        ]
+      ],
+      "bytes": 9352,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "e29ef0815371518e459d21d7bd86051150f1a31ac5fd2857d5cf7f5d9efd2576",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Wall_Plaster_Straight.gltf",
+      "sourceSha256": "3bef920cbba4d124df4ca401439d893e0569f88f56049239e3480a04008fd0ac",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp",
+        "textures/linear-8b9617b561466cce.webp",
+        "textures/sRGB-98547ca83888307e.webp",
+        "textures/linear-7be9d64a6154ba12.webp"
+      ],
+      "triangles": 86,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/wall.glb"
+    },
+    "window": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -0.8041191101074219,
+          0.94417804479599,
+          -0.26658084988594055
+        ],
+        [
+          0.8041172027587891,
+          2.5242888927459717,
+          0.4168574810028076
+        ]
+      ],
+      "bytes": 13948,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "cd3b525e4751f7cad15ac46b59dffc772e861ecf1c6b7814710c917e959d9f47",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Window_Wide_Flat1.gltf",
+      "sourceSha256": "28b91e0693bac3763248c72497f234085fccb646f1adee505dc87c62b5ad8403",
+      "textures": [
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp"
+      ],
+      "triangles": 160,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/window.glb"
+    },
+    "window-wall": {
+      "author": "Quaternius",
+      "bounds": [
+        [
+          -1.0000001192092896,
+          0,
+          -0.3140353262424469
+        ],
+        [
+          1,
+          3.1226887702941895,
+          0.0924467146396637
+        ]
+      ],
+      "bytes": 10324,
+      "license": "CC0-1.0",
+      "pivot": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "policy": "authored node origin"
+      },
+      "sha256": "ebc63885d302e503add1208d3e8ed47185b0414485d516f08996c7b112709b52",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/glTF/Wall_Plaster_Window_Wide_Flat.gltf",
+      "sourceSha256": "548aab2c01d593a744a9704511068e5485d84bee6f722c50e071cf866aa2ba62",
+      "textures": [
+        "textures/linear-8b9617b561466cce.webp",
+        "textures/sRGB-98547ca83888307e.webp",
+        "textures/linear-7be9d64a6154ba12.webp",
+        "textures/linear-6349f1fb3eed9985.webp",
+        "textures/sRGB-5515f57e61767838.webp",
+        "textures/linear-981e7a4f8e311974.webp",
+        "textures/linear-5847623e4ed6c206.webp",
+        "textures/sRGB-a59f410b07a9bc5f.webp",
+        "textures/linear-e888464fd4199d45.webp"
+      ],
+      "triangles": 96,
+      "unit": "metre",
+      "upAxis": "+Y",
+      "uri": "models/window-wall.glb"
+    }
+  },
+  "licenses": {
+    "Medieval/Fantasy Props MegaKit[Standard] - June 2025": {
+      "identifier": "CC0-1.0",
+      "sha256": "edad12240087a33e08fc031e4e66c2b2b4b2a6d4f086339bde04f741b385fbda",
+      "source": "Medieval/Fantasy Props MegaKit[Standard] - June 2025/License_Standard.txt"
+    },
+    "Medieval/Medieval Village MegaKit[Standard] - Jan 2025": {
+      "identifier": "CC0-1.0",
+      "sha256": "ec6fd5004514cb0515a7dc1065f474644d31698861597b32e1745945ffec71de",
+      "source": "Medieval/Medieval Village MegaKit[Standard] - Jan 2025/License_Standard.txt"
+    },
+    "Nature/Ultimate Nature Pack - Jun 2019": {
+      "identifier": "CC0-1.0",
+      "sha256": "83d8959f9fc56353ed571fbe2dc52e4bcd64508e2399501cd45ac2ce3df0bf8c",
+      "source": "Nature/Ultimate Nature Pack - Jun 2019/License.txt"
+    },
+    "archive": {
+      "identifier": "CC0-1.0",
+      "sha256": "4a59bef3ed7b24f27049c9059ed25421ddf123c37c5f2bf4c13b40c4735d9d57",
+      "source": "License.txt"
+    }
+  },
+  "ownership": "One presentation owner per scene. Shared by clones/instances and disposed once.",
+  "profiles": {
+    "full": 480,
+    "mobile": 256
+  },
+  "settings": {
+    "cwebp": {
+      "linear": [
+        "-lossless",
+        "-z",
+        "6"
+      ],
+      "sRGB": [
+        "-q",
+        "83",
+        "-sharp_yuv"
+      ]
+    },
+    "metadata": "none",
+    "nature": "FBXLoader, world transform, ground rebase, centimetres to metres",
+    "resize": "fit without enlargement",
+    "winding": "Preserve glTF indices and FBX loader order; reject reflected FBX transforms"
+  },
+  "textures": {
+    "linear-02c5cdbb6768de6a": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 54600,
+          "height": 480,
+          "sha256": "c43f76eb3a2cc30e083f21c2dc1f5e92d52a2694852f0fba9f5b68b9368b805a",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 18560,
+          "height": 256,
+          "sha256": "5b54c68704c3ed8d2e64d9a9b4436679867d7e0d5d682741952b6f7d77e7baa2",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-02c5cdbb6768de6a.webp"
+    },
+    "linear-3340c4cc47ff06d5": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 171450,
+          "height": 480,
+          "sha256": "662e4e5c9f045cb6245c3d4f0d78b8a706b4c925e9b1e3aeffc93b64d18f7c98",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 58948,
+          "height": 256,
+          "sha256": "9a6d73c2e86a260837693703166e7fd8f273c05975a427f3432c8516451645e2",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-3340c4cc47ff06d5.webp"
+    },
+    "linear-5287dd9a4e9fb742": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 68226,
+          "height": 480,
+          "sha256": "23a645364c697ac4efa7b630516479e1da26bdbafb218337dfc0536d95c2a429",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 23108,
+          "height": 256,
+          "sha256": "27c27acc134256d2a08b053e3a7b54ce20343fc2867cdb17cb681ed7e1d8fb42",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-5287dd9a4e9fb742.webp"
+    },
+    "linear-5847623e4ed6c206": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 220934,
+          "height": 480,
+          "sha256": "b945d16ac2d2430a08d1bb76a7d2c038f1b8aa5ab29760ea041b767223b8fc33",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 75658,
+          "height": 256,
+          "sha256": "1f165e523d67c816ec7f7ca2640848a10ec6ad9f66a8141755ccdd449afd31c8",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-5847623e4ed6c206.webp"
+    },
+    "linear-6349f1fb3eed9985": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 276264,
+          "height": 480,
+          "sha256": "2541e03917b0aac1d4ef7941d3630884762c5596190c101b78f975efcb723611",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 88156,
+          "height": 256,
+          "sha256": "147d4f14921cd7e79d01926144e3f421ea9abbfe2c67726b3c261a6cc7883663",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-6349f1fb3eed9985.webp"
+    },
+    "linear-7407bccfc39ca74e": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 122850,
+          "height": 480,
+          "sha256": "2e0f134ab73bbe629c82bcfbd6ae85dc33095eab8614164d4a8bb7be775dc273",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 44342,
+          "height": 256,
+          "sha256": "221f851c131551600620d865f52861fb7df0eba529fa74bd48e1e2c5194029a7",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-7407bccfc39ca74e.webp"
+    },
+    "linear-7be9d64a6154ba12": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 94512,
+          "height": 480,
+          "sha256": "5ceb813300f5684024115b632a5f6739142999d5e7473ef5d235136cb9bc7d83",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 29892,
+          "height": 256,
+          "sha256": "1fcd717232fb288544b3a9c99f19cba8f350b8463ff37fc03f7fd3b1855bd6c9",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-7be9d64a6154ba12.webp"
+    },
+    "linear-7bf417e82baf3137": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 118516,
+          "height": 480,
+          "sha256": "4308a5f70155202693ce0f134a8523b1287f8614716c1a66892972f665088461",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 40756,
+          "height": 256,
+          "sha256": "a5e0291cba6768a8978ecf3c652f3c1a7d11066959ba9a110f481c3fcbb968f7",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-7bf417e82baf3137.webp"
+    },
+    "linear-8b9617b561466cce": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 195556,
+          "height": 480,
+          "sha256": "4f0cc9be95ed0051473e7801e4f803c56fc4ad2796d6b7756e479aa6076a70b1",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 57268,
+          "height": 256,
+          "sha256": "5798d9aad8dc5d09a1d241cf887c5e94bcb244e01f21e759f31cf170df871dfa",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-8b9617b561466cce.webp"
+    },
+    "linear-981e7a4f8e311974": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 33702,
+          "height": 480,
+          "sha256": "aecc4d5b6fb40e0384fd657303955d6693b440295a1d3ffcc1eba56dcdc42dc2",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 13046,
+          "height": 256,
+          "sha256": "0864f36c3268bbd0f104c9a2f40fbe3b90731bed98a07ef4e0117bdfe8b9f66c",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-981e7a4f8e311974.webp"
+    },
+    "linear-9bdaa0d1be8c393b": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 32604,
+          "height": 480,
+          "sha256": "30735cf8c3a5e15c743fe1404c16d68653fa5763d3f961116565a751d9c22e79",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 11918,
+          "height": 256,
+          "sha256": "a53a71646a44c5443c69c72b84137132a61058e42101534aeaf05fb04d8a1427",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-9bdaa0d1be8c393b.webp"
+    },
+    "linear-ab7315c864c9a9e6": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 212080,
+          "height": 480,
+          "sha256": "c41e456e4dc9be5ce222be8944692bdccd7621d3fe37bc1929fc7eecb54f3314",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 74328,
+          "height": 256,
+          "sha256": "9333bf02765a301d3996dbe3060ceaaee1c5cb86c03cb41c71a9127d9d2bd603",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-ab7315c864c9a9e6.webp"
+    },
+    "linear-e888464fd4199d45": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 87190,
+          "height": 480,
+          "sha256": "bd1dac2beb3b9c644c95c82d4a883e63b78d94adb4eb932f7ffc32de4434137c",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 29238,
+          "height": 256,
+          "sha256": "78b4e5b03e07af6787e4446a390c84f18d3336727d8fa036dfa34e77127ce6e1",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-e888464fd4199d45.webp"
+    },
+    "linear-e8cf202fbc1ec36c": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 120508,
+          "height": 480,
+          "sha256": "a340bbef3a774ba8e898e2276f114060ccfedc8f7323a5b4cc5c70d9a976eb2d",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 42176,
+          "height": 256,
+          "sha256": "14be377eb8156f3383d57cd8fbc15247f6b9669401d09e06e6d922e660a97b87",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-e8cf202fbc1ec36c.webp"
+    },
+    "linear-e91a490f94bc0070": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 170984,
+          "height": 480,
+          "sha256": "d56c08f50f458de056ab7421a5a7d808267ea92ae49d03a16c8dab0120d21594",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 48232,
+          "height": 256,
+          "sha256": "2ae113adfc0c794688eb2de6312e4ec0114fbb576dffa5cde39d4e4b273e148b",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-e91a490f94bc0070.webp"
+    },
+    "linear-f93f82f7e69aa0bf": {
+      "colorSpace": "linear",
+      "profiles": {
+        "full": {
+          "bytes": 233138,
+          "height": 480,
+          "sha256": "f20ae0e2d90646b2a4d3037eea471d9a0ba042ae714614c9bab6994d10c2c033",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 79462,
+          "height": 256,
+          "sha256": "a7d42951e58a70df186f637a06d41ef66926f455419b0a391b3cdf9ce09703ca",
+          "width": 256
+        }
+      },
+      "uri": "textures/linear-f93f82f7e69aa0bf.webp"
+    },
+    "sRGB-075fbc9ec2fabc15": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 20236,
+          "height": 480,
+          "sha256": "f3c4222d2d918ba67c983fe9bd8e1cb074f99013b7bd495a4447c638e0cf6349",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 8222,
+          "height": 256,
+          "sha256": "ef96c4345f4fbb8eab563d06f4f75ef83a7be1172765966d4840c54713fb6ad7",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-075fbc9ec2fabc15.webp"
+    },
+    "sRGB-50422bbda9661eff": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 16150,
+          "height": 480,
+          "sha256": "c3e27f41e03215332a9e420de4a6219405d32a66bf3e0dac25402df0e567c43e",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 7100,
+          "height": 256,
+          "sha256": "29e8f80053977c0bb851a4b1cb5a8bd2143f0646cf871418672099fe891e4bbc",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-50422bbda9661eff.webp"
+    },
+    "sRGB-5515f57e61767838": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 14996,
+          "height": 480,
+          "sha256": "ee009e1f7216c49e782b3747a283b78efe1a60dddabc7206d40a03bd42aa8aca",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 7072,
+          "height": 256,
+          "sha256": "a646766346068cdd5584522ff017e8bef7d23297d2e47f44885ca8a86281be0a",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-5515f57e61767838.webp"
+    },
+    "sRGB-98547ca83888307e": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 4912,
+          "height": 480,
+          "sha256": "5b757c79b1a4d4d4721b738704b7f9d30e77c89fc188ad7343931c7f797de3e4",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 1856,
+          "height": 256,
+          "sha256": "54bfff09fb1a64606bb96820a981fd21f22da7929eedc0f9b75c37ec43fef14e",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-98547ca83888307e.webp"
+    },
+    "sRGB-a59f410b07a9bc5f": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 19494,
+          "height": 480,
+          "sha256": "88ae6683c7053994042f39aaf3164312e252de2089640fc27283eaec614b12b9",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 7130,
+          "height": 256,
+          "sha256": "09d3679777406f41d1d2038abff19795189355b99031fc55267e03ed8365a79f",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-a59f410b07a9bc5f.webp"
+    },
+    "sRGB-aa571cd612091a8f": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 14180,
+          "height": 480,
+          "sha256": "523810c44af3bc9457bbf314cf546913dc9ddd405ef79c8f0ff76788cbe3f7b8",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 6724,
+          "height": 256,
+          "sha256": "5efa0a7cb42132df695d2deeffea2f7f9b2bacea00a7ac638b5a0d3dd340ed06",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-aa571cd612091a8f.webp"
+    },
+    "sRGB-acf388ebd1a97346": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 12458,
+          "height": 480,
+          "sha256": "3f6343af9f63c2c96f5515893a96d27df2ce8e170cf4acc02bc539674bcbf633",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 5432,
+          "height": 256,
+          "sha256": "57cd016ba7d0a4db76e44ae0359e14bd0a14b02b6ef9436f0ba62d68cd9628a4",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-acf388ebd1a97346.webp"
+    },
+    "sRGB-c4d0e14506e05cc5": {
+      "colorSpace": "sRGB",
+      "profiles": {
+        "full": {
+          "bytes": 16236,
+          "height": 480,
+          "sha256": "fcb80fdeddee5174d852083ebe3e87c7a60e7fc811d996efe78bb5e976677ed7",
+          "width": 480
+        },
+        "mobile": {
+          "bytes": 8018,
+          "height": 256,
+          "sha256": "2ebe14056ed555a2eb8cd04b1640db907ba778ac1d38faf0e2ee553a0f1f75e5",
+          "width": 256
+        }
+      },
+      "uri": "textures/sRGB-c4d0e14506e05cc5.webp"
+    }
+  },
+  "tools": {
+    "cwebp": "1.6.0",
+    "node": "v24.22.3",
+    "python": "3.13.18",
+    "three": "187"
+  },
+  "unusedSourceImages": {},
+  "version": 2
+}

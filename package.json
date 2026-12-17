@@ -16,6 +16,7 @@
     "dev:cryptball": "vite --config vite.cryptball.config.ts --host 127.0.0.1",
     "build:cryptball": "node apps/cryptball-server/identity.mjs && vite build --config vite.cryptball.config.ts",
     "test:cryptball": "vitest run --config vitest.cryptball.config.ts",
+    "test:cryptball:village-art": "node --test apps/cryptball/tests/village-art/layout.test.mjs",
     "test:cryptball:browser": "playwright test --config playwright.cryptball.config.ts",
     "assets:cryptball": "node scripts/game-assets/import-cryptball-team-icons.mjs && node scripts/game-assets/import-cryptball-banners.mjs && .venv-assets/bin/python scripts/game-assets/import-cryptball-polished.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-sports.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-balls.py && .venv-assets/bin/python scripts/game-assets/import-cryptball-hockey.py && .venv-assets/bin/python scripts/game-assets/import-snowball.py && .venv-assets/bin/python scripts/game-assets/export-snowball-previews.py",
     "test:cryptball:network-benchmark": "CRYPTBALL_BENCHMARK=1 vitest run --config vitest.cryptball-network.config.ts apps/cryptball/tests/online-benchmark.test.ts",
