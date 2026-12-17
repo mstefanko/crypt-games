@@ -1,6 +1,6 @@
 import type { CompiledSnowballMap, SnowballCover } from "../sim/modes/snowball/maps";
 import { FIXED } from "../sim/rules";
-import { projectCourt } from "./projection";
+import { projectCourt, snowballGroundLift } from "./projection";
 
 export const OPEN_YARD_MAP_ID = "open-yard";
 export const TIMBER_PASS_MAP_ID = "timber-pass";
@@ -57,7 +57,7 @@ export async function lodgeAsset(path: string, signal?: AbortSignal) {
 export function villageProjection(map: CompiledSnowballMap) {
   return (x: number, y: number, elevation = 0) => {
     const point = projectCourt(x, y, "snowball", map);
-    return { x: point.x, y: point.y - elevation };
+    return { x: point.x, y: point.y - snowballGroundLift(x, y, map) - elevation };
   };
 }
 

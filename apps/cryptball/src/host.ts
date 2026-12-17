@@ -1,7 +1,7 @@
 import { observedSnowballMap } from "./snowball-map-view";
 import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
 import {
-  createSnowballCameraResolver, customSnowballCameraPreference, nextSnowballCamera, projectSnowballCourt,
+  createSnowballCameraResolver, customSnowballCameraPreference, nextSnowballCamera, projectSnowballCourt, snowballPointerGround,
   snowballCameraPreference, snowballPresetValues, snowballScreenDirection, type CustomSnowballCamera, type SnowballCamera,
 } from "./snowball-camera";
 import { snowballCameraEditor } from "./snowball-camera-editor";
@@ -1802,7 +1802,7 @@ export async function mountCryptball() {
       const text = document.createElement("span");
       const caption = document.createElement("small");
       caption.id = `snowball-trial-${id}-caption`;
-      caption.textContent = id === "timber-pass" ? "Concealment on"
+      caption.textContent = id === "timber-pass" ? "Walkable hills"
         : id === "lantern-lodge" && concealmentTrial ? CONCEALMENT_LABEL
         : id === "yard" ? "Default" : "Experimental";
       radio.setAttribute("aria-describedby", caption.id);
@@ -3262,7 +3262,7 @@ export async function mountCryptball() {
           (p.y - bounds.top) * stage.height / bounds.height,
         ), p => {
           const snapped = presenter.snowballAimPoint(p);
-          return cameraBasis.ground(snapped.x, snapped.y);
+          return snowballPointerGround(cameraBasis, snapped.x, snapped.y, sportId, map);
         }, map);
       }, player.heading);
       if (aim === undefined && magnitude > SNOWBALL_DEAD_ZONE) aim = aimHeading(move.x, move.y);

@@ -3,6 +3,7 @@ import { Matrix4, Vector3, type Scene } from "three";
 import { isSnowballSport } from "../../sim/sports-spec";
 import { DODGE } from "../../sim/modes/crypt-dodge/spec";
 import { snowballFriendlySource } from "../snowball-concealment";
+import { observedSnowballMap } from "../snowball-map-view";
 import type { Player } from "../contract";
 import { AthleteBatch } from "./athlete-batch";
 import { AthleteEffects, loadAthleteAtlas, type AthleteAtlas } from "./athlete-effects";
@@ -13,6 +14,7 @@ import { AthleteRig } from "./athlete-rig";
 import type { AlpineRoster } from "./alpine-roster";
 import { SNOWBALL_VICTORY_LAST_FRAME, SNOWBALL_VICTORY_RAISE_FRAME } from "./snowball-reactions";
 import type { CourtActor, CourtBall, CourtFrame } from "./types";
+import { timberArtLift } from "./timber-relief";
 
 const identity = new Matrix4();
 
@@ -38,6 +40,7 @@ export async function createAthletes(
     const { state: s, reduced, tick } = frame;
     const { sportId } = s;
     const winter = isSnowballSport(sportId);
+    const ground = timberArtLift(observedSnowballMap(s));
     const currentGeneration = `${sportId}:${s.mode}:${s.phase}:${s.score[0]}:${s.score[1]}:${s.dodge?.round ?? ""}:${s.dodge?.drawnRounds ?? ""}:${s.volley?.rally ?? ""}`;
     if (currentGeneration !== generation || tick < lastTick) {
       projectiles.reset();
@@ -83,7 +86,8 @@ export async function createAthletes(
         if (!bounds) poses.set(actor.id, bounds = new PoseBounds());
         batch.bounds = bounds.reset(basis);
       }
-      rig.draw(result?.actor ?? actor, sportId, tick, reduced, holding, won, player, ball && winter ? ball.radius * HELD_SNOWBALL_SCALE : 0);
+      rig.draw(result?.actor ?? actor, sportId, tick, reduced, holding, won, player,
+        ball && winter ? ball.radius * HELD_SNOWBALL_SCALE : 0, ground);
       if (ball) batch.bounds?.held(rig.socket, ball.radius);
       batch.bounds = undefined;
       if (holding) {
@@ -96,7 +100,7 @@ export async function createAthletes(
       // silhouette can occlude it normally even when the feet are airborne.
       const low = actor.clip.includes("slide") || actor.clip.startsWith("knockdown") || actor.clip.startsWith("dive");
       effects.shadow(actor.x, actor.y, low ? 25 : winter ? 21 : 24, low ? 29 : 18,
-        actor.lift, (winter ? .45 : .56) * actor.alpha, winter);
+        actor.lift, (winter ? .45 : .56) * actor.alpha, winter, ground);
 
       if (athleteHasFullCharge(sportId, player, fullChargeTicks(sportId))) {
         accent.copy(holding ? rig.socket : rig.hand);

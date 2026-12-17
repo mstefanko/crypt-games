@@ -1,7 +1,8 @@
+import { TIMBER_PEAK, timberGround } from "../sim/modes/snowball/terrain";
 import { cameraBasis, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
 import type { SportId } from "./contract";
-import { projectCourt, screenVectorToWorld, unprojectCourt, VIEW } from "./projection";
+import { projectCourt, screenVectorToWorld, snowballGroundLift, unprojectCourt, VIEW } from "./projection";
 
 export const SNOWBALL_CAMERAS = ["Standard", "Tactical", "Cinematic", "Isometric"] as const;
 export type SnowballPreset = (typeof SNOWBALL_CAMERAS)[number];
@@ -77,7 +78,25 @@ export function createSnowballCameraResolver() {
 
 export function projectSnowballCourt(basis: CameraBasis, x: number, y: number, sport: SportId, lift = 0, map = YARD_MAP) {
   const art = projectCourt(x, y, sport, map);
-  return basis.project(art.x, art.y, lift);
+  return basis.project(art.x, art.y, lift + snowballGroundLift(x, y, map));
+}
+
+/** Intersect a pointer ray with the raised snow before converting court art
+ * to world coordinates. The steepest slope stays below the lowest camera tilt. */
+export function snowballPointerGround(basis: CameraBasis, x: number, y: number, sport: SportId, map = YARD_MAP) {
+  const flat = basis.ground(x, y);
+  if (map.identity.id !== "timber-pass") return flat;
+  const point = unprojectCourt(flat.x, flat.y, sport, map);
+  if (!timberGround(point.x, point.y)) return flat;
+  let low = 0, high = TIMBER_PEAK;
+  for (let i = 0; i < 14; i++) {
+    const lift = (low + high) / 2;
+    const art = basis.ground(x, y + lift * basis.liftScale);
+    const world = unprojectCourt(art.x, art.y, sport, map);
+    if (lift < timberGround(world.x, world.y)) low = lift;
+    else high = lift;
+  }
+  return basis.ground(x, y + (low + high) / 2 * basis.liftScale);
 }
 
 /** Measure a ground span along the camera's horizontal axis at the map center. */
@@ -91,7 +110,9 @@ export function snowballProjectedWidth(basis: CameraBasis, span: number, sport: 
 export function snowballScreenDirection(basis: CameraBasis, x: number, y: number, sport: SportId,
   player?: Readonly<{ x: number; y: number }>, map = YARD_MAP) {
   if (basis.standard || !player) return screenVectorToWorld(x, y, sport, map);
-  const screen = projectSnowballCourt(basis, player.x / 256, player.y / 256, sport, 0, map);
+  // Direction vectors use a plane through the player, independent of elevation.
+  const foot = projectCourt(player.x / 256, player.y / 256, sport, map);
+  const screen = basis.project(foot.x, foot.y);
   const art = basis.ground(screen.x + x, screen.y + y);
   const world = unprojectCourt(art.x, art.y, sport, map);
   const dx = world.x - player.x / 256, dy = world.y - player.y / 256;
@@ -101,12 +122,17 @@ export function snowballScreenDirection(basis: CameraBasis, x: number, y: number
 
 export function snowballClearingBounds(basis: CameraBasis, map = YARD_MAP) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  for (const point of map.boundary) {
-    const p = projectSnowballCourt(basis, point.x / 256, point.y / 256, "snowball", 0, map);
+  function include(x: number, y: number) {
+    const p = projectSnowballCourt(basis, x, y, "snowball", 0, map);
     left = Math.min(left, p.x);
     top = Math.min(top, p.y);
     right = Math.max(right, p.x);
     bottom = Math.max(bottom, p.y);
+  }
+  for (const point of map.boundary) include(point.x / 256, point.y / 256);
+  // The shoulders of Spruce Ridge rise higher than the rear corners.
+  if (map.identity.id === "timber-pass") {
+    for (const x of [-310, -220, 220, 310]) include(x, -map.bounds.halfWidth / 256);
   }
   return { left, top, right, bottom };
 }

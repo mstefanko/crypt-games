@@ -9,7 +9,9 @@ import {
   DoubleSide, Float32BufferAttribute, MeshBasicMaterial, type Group, type Texture,
 } from "three";
 import { SNOW_COVER } from "../../sim/modes/snowball/spec";
-import { projectCourt } from "../projection";
+import { projectCourt, unprojectCourt } from "../projection";
+import { timberGround } from "../../sim/modes/snowball/terrain";
+import { slopeSnow } from "./timber-relief";
 import { clearingBanks, TRAIL_LAMPS, trailBulb } from "../winter-clearing";
 import { addWinterLanterns } from "./winter-lanterns";
 import type { WinterPaint } from "./court-paint";
@@ -55,18 +57,46 @@ function snowAt(x: number, y: number) {
 
 function surface(paint?: Texture, map = YARD_MAP) {
   const terrain = new WinterMesh();
+  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
   // Snow bands are already in art space. Bypass the tapered court mapping,
   // whose inverse becomes singular far beyond the playable rear edge.
-  const snowPlane = ([x, y]: Point): Point => [x, 0, y * DEPTH_SCALE];
+  const snowPlane = ([x, y, lift]: Point): Point => [x, lift * LIFT_SCALE, y * DEPTH_SCALE];
   // Fill beyond the original rear edge when the view turns across the yard.
   // The extra bands use the same plane, snow tint and texture as the clearing.
   const fieldBands = [-300, -155, -30, 60, 95, ...bands];
-  for (let row = 1; row < fieldBands.length; row++) {
-    const a = fieldBands[row - 1]!, b = fieldBands[row]!;
-    for (let i = 1; i < columns.length; i++) {
-      const left = columns[i - 1]!, right = columns[i]!;
-      terrain.shadedQuad([left, a, 0], [right, a, 0], [right, b, 0], [left, b, 0],
-        [snowColor(left, a), snowColor(right, a), snowColor(right, b), snowColor(left, b)], snowPlane);
+  if (timber) {
+    // Keep the apron in art space and subdivide only where there is relief.
+    const west = projectCourt(-520, -90, "snowball", map);
+    const east = projectCourt(520, -90, "snowball", map);
+    const grid = (a: number, b: number) => {
+      const segments = Math.ceil((b - a) / 5);
+      return Array.from({ length: segments + 1 }, (_, i) => a + (b - a) * i / segments);
+    };
+    const xSamples = [...new Set([...columns, ...grid(west.x, east.x)])].sort((a, b) => a - b);
+    const ySamples = [...new Set([...fieldBands, ...grid(fieldBands[0]!, west.y)])].sort((a, b) => a - b);
+    const rows = ySamples.map(y => xSamples.map(x => {
+      const world = unprojectCourt(x, y, "snowball", map);
+      const color = snowColor(x, y);
+      return {
+        point: [x, y, timberGround(world.x, world.y)] as Point,
+        color: slopeSnow(color, world.x, world.y),
+      };
+    }));
+    for (let row = 1; row < rows.length; row++) {
+      const near = rows[row - 1]!, far = rows[row]!;
+      for (let col = 1; col < xSamples.length; col++) {
+        const a = near[col - 1]!, b = near[col]!, c = far[col]!, d = far[col - 1]!;
+        terrain.shadedQuad(a.point, b.point, c.point, d.point, [a.color, b.color, c.color, d.color], snowPlane);
+      }
+    }
+  } else {
+    for (let row = 1; row < fieldBands.length; row++) {
+      const a = fieldBands[row - 1]!, b = fieldBands[row]!;
+      for (let i = 1; i < columns.length; i++) {
+        const left = columns[i - 1]!, right = columns[i]!;
+        terrain.shadedQuad([left, a, 0], [right, a, 0], [right, b, 0], [left, b, 0],
+          [snowColor(left, a), snowColor(right, a), snowColor(right, b), snowColor(left, b)], snowPlane);
+      }
     }
   }
   if (map === YARD_MAP) {
@@ -121,7 +151,7 @@ function surface(paint?: Texture, map = YARD_MAP) {
   return {
     field,
     align(basis: CameraBasis) {
-      standardSnow.value = map.identity.id === TIMBER_PASS_MAP_ID ? 0 : snowballStandardBlend(basis);
+      standardSnow.value = timber ? 0 : snowballStandardBlend(basis);
       screenUp.value.fromArray(basis.up);
       snowSeam.value = basis.offsetY - snowballVistaRear(basis, map) + 1;
     },

@@ -5,7 +5,7 @@ import {
   Color, DynamicDrawUsage, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
   MeshBasicMaterial, Object3D, Vector3, type Group,
 } from "three";
-import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import { DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
 import type { Player } from "../../sim/contract";
 import { SNOWBALL_CLOCK_TICKS } from "../../sim/modes/snowball/spec";
 import { RULES } from "../../sim/rules";
@@ -17,6 +17,7 @@ import { windTravel } from "./winter-weather";
 import { courtYaw, usesWinterJog } from "./athlete-motion";
 import { sampleWinterJog, winterJogPhase, WINTER_RIG_SCALE } from "./winter-jog";
 import { winterMaterial } from "./winter-yard";
+import { groundMark, type GroundLift } from "./timber-relief";
 
 function instances(mesh: InstancedMesh, count: number) {
   const opacity = new InstancedBufferAttribute(new Float32Array(count), 1);
@@ -130,14 +131,14 @@ function plant(actor: CourtActor, tick: number, player: Player | undefined, prev
   return { step, track, direction, kind: landing ? "landing" : skid ? "skid" : "step" } as const;
 }
 
-export function addTracks(group: Group) {
+export function addTracks(group: Group, ground?: GroundLift) {
   const mesh = printGeometry();
   const opacity = instances(mesh, maximumTracks);
   mesh.name = "snowball boot prints and skids";
   mesh.count = 0;
   mesh.renderOrder = -1;
   group.add(mesh);
-  const powder = addBootPowder(group);
+  const powder = addBootPowder(group, ground);
   const transform = new Object3D();
   const steps = new Map<string, Step>();
   const prints: Track[] = [];
@@ -187,10 +188,10 @@ export function addTracks(group: Group) {
     while (prints.length && tick - prints[0]!.tick >= trackLifetime) prints.shift();
     mesh.count = prints.length;
     prints.forEach((print, i) => {
-      artPoint(print.x, print.y, .075, transform.position);
       transform.rotation.y = print.angle;
       transform.scale.set(print.skid ? 6.2 : 1.86, 1, print.skid ? 2.24 : 1.33);
       transform.updateMatrix();
+      groundMark(transform.matrix, transform.position, print.x, print.y, ground ? .32 : .075, ground);
       mesh.setMatrixAt(i, transform.matrix);
       opacity.setX(i, Math.min(1, (trackLifetime - tick + print.tick) / 56) * (print.skid ? .46 : .54));
     });

@@ -47,7 +47,7 @@ import {
   snowballModularBotSteering, snowballMoveSpeed, snowballTraversal, snowballTraversalShortcut,
   startSnowballMove, startSnowballTraversal, stopSnowballMove, stopSnowballTraversal,
   validSnowballComboTell, validSnowballDiveTiming, validSnowballLaunch, validSnowballTraversal,
-  SNOWBALL_DIVE_DISTANCE, snowballGroundSpeed,
+  SNOWBALL_DIVE_DISTANCE, snowballGroundSpeed, snowballUphillScale,
 } from "../snowball/movement";
 import { resolveSnowballMap, YARD_MAP, type CompiledSnowballMap } from "../snowball/maps";
 import { snowTeamBallLine } from "./snowball";
@@ -654,10 +654,10 @@ function release(
     snowTeamMuzzle(s, p, snowLaunch.muzzle, height);
   }
 }
-function input(s: State, p: Player, c: CommandFrame, bot: boolean) {
+function input(s: State, p: Player, c: CommandFrame, bot: boolean, map?: CompiledSnowballMap) {
   const d = s.dodge!;
   const a = d.athletes[p.id];
-  const snow = snowTeams(s);
+  const snow = !!map;
   const wasDucking = a.ducking;
   const chargeTicks = p.chargeTicks;
   let fake = false;
@@ -697,7 +697,7 @@ function input(s: State, p: Player, c: CommandFrame, bot: boolean) {
   if (snow && (c.slide || c.skid || c.jump) && !c.cancel && !a.pendingThrow && canSnowballDive(p, s.tick)) {
     p.motionOrigin = c.origin ? { ...c.origin } : undefined;
     const crossing = c.slide && (d.subphase === "live" || d.subphase === "sudden-death") &&
-      snowballTraversal(p, x, y, resolveSnowballMap(s.snowballMap));
+      snowballTraversal(p, x, y, map);
     if (crossing) {
       clearSnowTeamInput(s, p);
       a.primaryHeld = !c.strikeReleased && !!(c.strikeHeld || c.strikePressed);
@@ -814,7 +814,8 @@ function input(s: State, p: Player, c: CommandFrame, bot: boolean) {
     v = headingVector(p.slideHeading);
     v = { x: v.x / 65536, y: v.y / 65536 };
     speed = snow ? snowballMoveSpeed(p) : (120 + (180 * p.slideTicks) / 18) * F;
-  } else if (!snow && p.slideRecovery) speed *= 0.4;
+  } else if (map) speed *= snowballUphillScale(p, n, map);
+  else if (p.slideRecovery) speed *= 0.4;
   p.vx = Math.round(v.x * speed);
   p.vy = Math.round(v.y * speed);
   return fake;
@@ -841,9 +842,8 @@ function boundMovement(p: Player, x: number, y: number, map: CompiledSnowballMap
   }
   Object.assign(p, moveSnowballBody({ x, y }, { x: p.x - x, y: p.y - y }, map));
 }
-function movement(s: State, sub: number, botCommands?: Map<string, SnowballCommand>): Path[] {
+function movement(s: State, sub: number, map?: CompiledSnowballMap, botCommands?: Map<string, SnowballCommand>): Path[] {
   const paths: Path[] = [];
-  const map = snowTeams(s) ? resolveSnowballMap(s.snowballMap) : undefined;
   for (const p of s.players) {
     if (!living(s, p)) continue;
     const x = p.x,
@@ -1583,6 +1583,7 @@ export function stepDodge(
 ) {
   const d = s.dodge!;
   const snow = snowTeams(s);
+  const map = snow ? resolveSnowballMap(s.snowballMap) : undefined;
   if (snow) {
     advanceSnowTeamProtection(s);
     for (const p of s.players) p.staggerTicks = Math.max(0, p.staggerTicks - 1);
@@ -1600,11 +1601,11 @@ export function stepDodge(
     if (b) bind(s, b);
     const human = humans.get(p.id);
     const c = human ?? botCommands?.get(p.id) ?? {};
-    if (input(s, p, c, !human)) (fakes ??= new Map()).set(p, c);
+    if (input(s, p, c, !human, map)) (fakes ??= new Map()).set(p, c);
     if (b) save(s, b);
   }
   for (let sub = 0; sub < 4 && s.phase === "play"; sub++) {
-    const paths = movement(s, sub, botCommands);
+    const paths = movement(s, sub, map, botCommands);
     for (const b of d.balls) {
       if (s.phase !== "play") break;
       if (b.retired || (snow && b.mode.state === "dead-loose")) continue;

@@ -81,7 +81,7 @@ test("Solo Royale selects Expanded Yard by keyboard and keeps the map through pa
   await page.keyboard.press("ArrowLeft");
   await expect(mapChoice(page, "Timber Pass")).toBeFocused();
   await expect(mapChoice(page, "Timber Pass")).toBeChecked();
-  await expect(mapChoice(page, "Timber Pass")).toHaveAccessibleDescription("Concealment on");
+  await expect(mapChoice(page, "Timber Pass")).toHaveAccessibleDescription("Walkable hills");
   await page.keyboard.press("ArrowRight");
   await expect(mapChoice(page, "Yard")).toBeChecked();
   await page.keyboard.press("ArrowDown");

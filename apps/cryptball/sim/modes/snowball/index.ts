@@ -21,7 +21,7 @@ import {
   snowballDodgePhase, snowballFlightTicks,
 } from "./spec";
 import {
-  advanceSnowballDive, canSnowballDive, snowballGroundSpeed,
+  advanceSnowballDive, canSnowballDive, snowballGroundSpeed, snowballUphillScale,
   moveSnowballTraversal, snowballComboHeight, snowballComboOpen, snowballMoveSpeed, snowballTraversal,
   startSnowballMove, startSnowballTraversal, stopSnowballMove, stopSnowballTraversal,
 } from "./movement";
@@ -147,7 +147,7 @@ function move(s: State, p: Player, c: SnowballCommand, a: SnowballAthlete, bot: 
     bot, ducking, packing: a.phase === "gather",
     chargeTicks: a.phase === "charge" || startingSprintCharge ? p.chargeTicks : undefined,
     throwing: a.phase === "throw" || ((a.phase === "charge" || !!startingSprintCharge) && !!c.strikeReleased),
-  });
+  }) * snowballUphillScale(p, n, map);
   p.vx = Math.round((direction?.x ?? n.x) * speed);
   p.vy = Math.round((direction?.y ?? n.y) * speed);
   const dx = Math.trunc((p.vx + p.rx) / RULES.hz);

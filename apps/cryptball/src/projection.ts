@@ -2,6 +2,7 @@ import { isSnowballSport } from "../sim/sports-spec";
 import { COURT } from "../sim/spec";
 import type { SportId } from "./contract";
 import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
+import { timberGround } from "../sim/modes/snowball/terrain";
 export { aimHeading } from "./rules";
 /** Registered to arena-empty.png, resized from 1536×1024 to 640×400.
  * Far floor corners (292,338)/(1243,338), near (108,781)/(1430,781).
@@ -58,6 +59,11 @@ export function projectCourt(u: number, v: number, sport?: SportId, map = YARD_M
     y: view.farY + t * (view.nearY - view.farY),
   };
 }
+
+export function snowballGroundLift(x: number, y: number, map = YARD_MAP) {
+  return map.identity.id === "timber-pass" ? timberGround(x, y) : 0;
+}
+
 export function unprojectCourt(x: number, y: number, sport?: SportId, map = YARD_MAP) {
   const { view, halfLength, halfWidth } = courtGeometry(sport, map);
   const t = (y - view.farY) / (view.nearY - view.farY);

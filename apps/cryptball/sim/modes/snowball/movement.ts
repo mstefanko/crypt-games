@@ -5,6 +5,7 @@ import { clampSnowballPoint } from "./boundary";
 import { coverTime, type Point } from "./geometry";
 import { routeSnowballModular } from "./navigation";
 import { TRAVERSAL_EXIT, TRAVERSAL_RECOVERY_TICKS, traversalPath } from "./navigation-geometry";
+import { timberGround } from "./terrain";
 import {
   SNOW_BODY_RADIUS, SNOWBALL_APEX_HEIGHT, SNOWBALL_COMBO_CAP, SNOWBALL_DEAD_ZONE,
   SNOWBALL_DIVE_RECOVERY_TICKS, SNOWBALL_DIVE_REUSE_TICKS, SNOWBALL_DIVE_TICKS,
@@ -49,6 +50,14 @@ export function snowballGroundSpeed(p: Player, pace: GroundPace) {
     return chargedSpeed;
   }
   return target;
+}
+
+/** Sample the grade one world unit ahead in the runner's direction. */
+export function snowballUphillScale(p: Point, direction: Point, map: CompiledSnowballMap) {
+  if (map.identity.id !== "timber-pass") return 1;
+  const x = p.x / F, y = p.y / F;
+  const rise = timberGround(x + direction.x, y + direction.y) - timberGround(x, y);
+  return 1 - Math.min(0.18, Math.max(0, rise) * 0.6);
 }
 
 type Traversal = NonNullable<Player["traverse"]>;

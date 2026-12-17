@@ -24,10 +24,16 @@ export function snowballConcealmentViewer(state: Observation) {
   if (health > 0) return state.players.find(player => player.id === id);
 }
 
+/** Timber Pass uses scene geometry for the player view and sight tests for bots. */
+function snowballSightViewer(state: Observation) {
+  if (state.snowballMap?.id === "timber-pass") return;
+  return snowballConcealmentViewer(state);
+}
+
 /** Build the player view from an authoritative sample, before interpolation.
  * Missing poses also break interpolation on the first frame of reacquisition. */
 export function snowballPlayerView(state: Observation): Observation {
-  const viewer = snowballConcealmentViewer(state);
+  const viewer = snowballSightViewer(state);
   if (!viewer) return state;
   const players = state.players.filter(player => snowballActorVisible(state, viewer.id, player.id));
   const visible = new Set(players.map(player => player.id));
@@ -42,19 +48,19 @@ export function snowballPlayerView(state: Observation): Observation {
 
 /** Self and teammates keep their normal trails and projectile visibility. */
 export function snowballFriendlySource(state: Observation, actorId: string | null | undefined) {
-  const viewer = snowballConcealmentViewer(state);
+  const viewer = snowballSightViewer(state);
   return !viewer || viewer.id === actorId || state.sportId === "snowball-teams" &&
     state.players.some(player => player.id === actorId && player.team === viewer.team);
 }
 
 export function snowballSourceVisible(state: Observation, actorId: string | null | undefined) {
-  return !actorId || !snowballConcealmentViewer(state) || state.players.some(player => player.id === actorId);
+  return !actorId || !snowballSightViewer(state) || state.players.some(player => player.id === actorId);
 }
 
 /** A flight or anonymous surface impact has its own line of sight, distinct
  * from the sight samples for a whole athlete. */
 function snowballPointVisible(state: Observation, point: Point, height: number, impact = false) {
-  const viewer = snowballConcealmentViewer(state);
+  const viewer = snowballSightViewer(state);
   if (!viewer) return true;
   const ducking = state.snowball?.athletes[viewer.id]?.ducking ?? state.dodge?.athletes[viewer.id]?.ducking;
   const eye = (ducking ? SNOWBALL_DUCK_HEIGHT + 2 * FIXED : SNOWBALL_STANDING_HEIGHT + 4 * FIXED) +
@@ -71,7 +77,7 @@ export function snowballProjectileVisible(state: Observation, ownerId: string | 
 }
 
 export function snowballViewEvents(state: Observation, events: readonly CryptballEvent[]) {
-  if (!snowballConcealmentViewer(state)) return events;
+  if (!snowballSightViewer(state)) return events;
   return events.filter(event => {
     if (event.playerId) {
       if (!snowballSourceVisible(state, event.playerId)) return false;

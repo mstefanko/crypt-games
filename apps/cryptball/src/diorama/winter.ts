@@ -23,7 +23,8 @@ import { buildTrialField, buildWinterYard, winterMaterial } from "./winter-yard"
 
 import { buildLanternLodge, lodgeWorldProject } from "./lantern-lodge";
 import type { LodgeKit } from "./lodge-kit";
-import { lodgeLayout, OPEN_YARD_MAP_ID, villageGround } from "../snowball-lodge-layout";
+import { lodgeLayout, OPEN_YARD_MAP_ID, TIMBER_PASS_MAP_ID, villageGround } from "../snowball-lodge-layout";
+import { timberArtLift } from "./timber-relief";
 
 const maskLimit = SNOWBALL_SEATS + Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT);
 const groundDepth = 1 / DEPTH_SCALE;
@@ -232,9 +233,11 @@ function createMapCourt(scene: Scene, poses: ReadonlyMap<string, PoseBounds>, ma
   const project = lodgeWorldProject((x, y) => projectCourt(x, y, "snowball", map));
   const layout = lodgeLayout(map);
   const outdoor = map.identity.id === OPEN_YARD_MAP_ID;
+  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
   const decorated = !!layout || outdoor;
   const alignField = decorated ? buildTrialField(court, paint, map) : undefined;
-  const boundary = villageGround(map);
+  // Timber's packed rim is part of its draped trail mesh.
+  const boundary = timber ? [] : villageGround(map);
   const edges = new WinterMesh(project);
   for (const [i, a] of boundary.entries()) {
     const b = boundary[(i + 1) % boundary.length]!;
@@ -261,8 +264,9 @@ function createMapCourt(scene: Scene, poses: ReadonlyMap<string, PoseBounds>, ma
     return addCover(court, prop, batch, poses, paint, Boolean(matching));
   });
   const weather = addWeather(court, map);
-  const rings = addWinterRings(court);
-  const tracks = addTracks(court);
+  const ground = timberArtLift(map);
+  const rings = addWinterRings(court, ground);
+  const tracks = addTracks(court, ground);
   return (frame: CourtFrame, view?: CourtView) => {
     const basis = view?.basis ?? STANDARD_CAMERA;
     alignField?.(basis);

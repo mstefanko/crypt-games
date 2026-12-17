@@ -8,18 +8,52 @@ import { createCryptballSession } from "../sim/session";
 import { musicIntent } from "../src/audio-music-policy";
 import { SnowballClosePass } from "../src/snowball-close-pass";
 import { FrameInterpolation } from "../src/online/frame-interpolation";
-import { snowballFriendlySource, snowballPlayerView, snowballProjectileVisible, snowballSourceVisible, snowballViewEvents } from "../src/snowball-concealment";
+import { snowballConcealmentViewer, snowballFriendlySource, snowballPlayerView, snowballProjectileVisible, snowballSourceVisible, snowballViewEvents } from "../src/snowball-concealment";
 import { projectSnowballCourt } from "../src/snowball-camera";
 import { incomingSnowballFlight, snowballDuelRival } from "../src/snowball-warning";
-import { fixtureSeed, scriptConcealment, stageConcealment } from "./snowball-concealment-fixtures";
+import { concealmentSeats, fixtureSeed, scriptConcealment, stageConcealment } from "./snowball-concealment-fixtures";
 
 describe.each(["snowball", "snowball-teams"] as const)("%s concealment presentation", sportId => {
-  function start(enabled: boolean) {
+  function start(enabled: boolean, mapId: "lantern-lodge" | "timber-pass" = "lantern-lodge") {
     const session = createCryptballSession({ sportId, seed: fixtureSeed,
-      snowballMap: getSnowballMap("lantern-lodge"), snowballConcealment: enabled });
+      snowballMap: getSnowballMap(mapId), snowballConcealment: enabled });
     while (session.getPhase() === "ready" || session.observe().dodge?.subphase === "countdown") session.step();
     return session;
   }
+
+  test("Timber Pass keeps poses, inventory, and effects behind a sight blocker", () => {
+    const session = start(true, "timber-pass");
+    const { viewer, runner } = concealmentSeats(session);
+    const state = session.observe();
+    const local = state.players.find(p => p.id === viewer)!;
+    const rival = state.players.find(p => p.id === runner)!;
+    Object.assign(local, { x: -157 * F, y: -8 * F });
+    Object.assign(rival, { x: -105 * F, y: -8 * F });
+    const view = snowballPlayerView(state);
+    expect(snowballActorVisible(state, viewer, runner)).toBe(false);
+    expect(snowballConcealmentViewer(view)?.id).toBe(viewer);
+    expect(view).toBe(state);
+    if (sportId === "snowball-teams")
+      expect(view.dodge!.balls.some(ball => ball.mode.holderId === runner)).toBe(true);
+
+    const interpolation = new FrameInterpolation();
+    interpolation.capture(view);
+    const next = snowballPlayerView({ ...state, tick: state.tick + 1, players: state.players.map(p =>
+      p.id === runner ? { ...p, x: p.x + 2 * F } : p) });
+    interpolation.capture(next);
+    expect(interpolation.drawCaptured(next, 16, 0.5).players.find(p => p.id === runner)?.x).toBe(rival.x + F);
+
+    const point = { x: rival.x, y: rival.y };
+    const events = [
+      { ...point, z: 18 * F, tick: state.tick, playerId: runner, type: state.snowball ? "snowball-throw" : "dodge-throw" },
+      { ...point, tick: state.tick, type: state.snowball ? "snowball-splat" : "snow-splat" },
+    ];
+    expect(snowballSourceVisible(view, runner)).toBe(true);
+    expect(snowballFriendlySource(view, runner)).toBe(true);
+    expect(snowballProjectileVisible(view, runner, point, 18 * F)).toBe(true);
+    expect(snowballProjectileVisible(view, null, point, 18 * F)).toBe(true);
+    expect(snowballViewEvents(view, events)).toBe(events);
+  });
 
   test("filters held inventory, actor cues and duel bearing before rendering", () => {
     const session = start(true);

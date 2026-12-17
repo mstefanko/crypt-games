@@ -2,6 +2,7 @@ import { artPoint } from "@onepage/game-runtime-three";
 import { DEPTH_SCALE, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { Box3, Color, Group, Mesh, Plane, Vector3, Vector4, type Material, type MeshStandardMaterial } from "three";
 import type { CompiledSnowballMap, SnowballCover } from "../../sim/modes/snowball/maps";
+import { timberGround } from "../../sim/modes/snowball/terrain";
 import { SNOW_TEAM_BALL_LIMIT } from "../../sim/modes/crypt-dodge/spec";
 import { SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS } from "../../sim/modes/snowball/spec";
 import { FIXED } from "../../sim/rules";
@@ -14,6 +15,7 @@ import type { PoseBounds } from "./pose-bounds";
 import type { CourtFrame } from "./types";
 import { WinterMesh, type Point } from "./winter-mesh";
 import { winterMaterial } from "./winter-yard";
+import { slopeSnow } from "./timber-relief";
 
 type Project = (point: Point) => Point;
 type ScreenBounds = Pick<PoseBounds, "left" | "right" | "top" | "bottom">;
@@ -50,15 +52,32 @@ function meshFaces(mesh: WinterMesh) {
   };
 }
 
-function timberGround(group: Group, map: CompiledSnowballMap, project: Project, kit?: LodgeKit) {
-  const ground = new WinterMesh(project);
-  paintTimberGround(map, meshFaces(ground));
+function timberScenery(group: Group, map: CompiledSnowballMap, project: Project, kit?: LodgeKit) {
+  const ground = new WinterMesh(([x, y, h]) => {
+    const lift = timberGround(x, y);
+    // Separate overlapping trail layers enough to clear the triangulated slope.
+    return project([x, y, lift + h + Math.min(1, lift) * (h - .015) * 28]);
+  });
+  const midpoint = (a: Point, b: Point): Point => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+  const span = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const drape = (a: Point, b: Point, c: Point, color: number) => {
+    if (Math.min(a[1], b[1], c[1]) < -90 && Math.max(span(a, b), span(b, c), span(c, a)) > 8) {
+      const ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
+      drape(a, ab, ca, color); drape(ab, b, bc, color); drape(ca, bc, c, color); drape(ab, bc, ca, color);
+      return;
+    }
+    ground.triangle(a, b, c, slopeSnow(color, a[0], a[1]), slopeSnow(color, b[0], b[1]), slopeSnow(color, c[0], c[1]));
+  };
+  paintTimberGround(map, (points, color) => {
+    for (let i = 2; i < points.length; i++) drape(points[0]!, points[i - 1]!, points[i]!, color);
+  });
   group.add(ground.mesh(winterMaterial(), "Timber Pass trails and frozen creek"));
   const trees = new Group();
   group.add(trees);
-  const fallback = new WinterMesh(project);
+  const grounded: Project = ([x, y, h]) => project([x, y, h + timberGround(x, y)]);
+  const fallback = new WinterMesh(grounded);
   for (const fir of timberEdgeFirs(map)) {
-    if (kit?.has("pine")) kit.place(trees, "pine", fir, project, timberFinish);
+    if (kit?.has("pine")) kit.place(trees, "pine", fir, grounded, timberFinish);
     else paintTimberFir(meshFaces(fallback), fir);
   }
   if (kit?.has("pine")) kit.batch(trees);
@@ -147,12 +166,15 @@ function cutaway(group: Group, clippedBounds?: Box3) {
       cutMasks.value[maskCount.value]!.set((left + right) / 2, (top + bottom) / 2, (right - left) / 2 + 4, (bottom - top) / 2 + 4);
       cutDepths.value[maskCount.value++] = layer;
     };
+    // Opponents and their shots must not punch holes in Timber cover.
+    const timber = frame.state.snowballMap?.id === TIMBER_PASS_MAP_ID;
     for (const actor of frame.actors) {
-      if (actor.alpha <= .08) continue;
+      if (actor.alpha <= .08 || timber && actor.id !== frame.state.controlledId) continue;
       const pose = poses.get(actor.id);
       if (pose && pose.left < pose.right && pose.top < pose.bottom)
         mask(pose, depth(actor.x, actor.y * DEPTH_SCALE));
     }
+    if (timber) return;
     for (const ball of frame.balls) {
       if (ball.holderId || ball.alpha <= .08) continue;
       const center = ballCentre(ball, frame.state.sportId);
@@ -333,14 +355,15 @@ export function buildLanternLodge(court: Group, map: CompiledSnowballMap, projec
   fixed.name = "Lantern Lodge floor and paths";
   court.add(fixed);
   kit?.attach(court);
-  if (timber) timberGround(fixed, map, project, kit);
+  if (timber) timberScenery(fixed, map, project, kit);
   roomFloor(fixed, project, layout, kit);
   const updates = map.cover.flatMap(prop => {
     if (lodgeCoverType(prop) === "wall") return lodgeWall(court, prop, project, kit);
     const group = new Group();
     group.name = prop.id;
     court.add(group);
-    outsideCover(group, prop, project, map.vaults.some(vault => vault.id === prop.id), timber, kit);
+    const grounded: Project = timber ? ([x, y, h]) => project([x, y, h + timberGround(x, y)]) : project;
+    outsideCover(group, prop, grounded, map.vaults.some(vault => vault.id === prop.id), timber, kit);
     return [cutaway(group)];
   });
 

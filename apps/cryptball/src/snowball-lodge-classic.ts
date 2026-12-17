@@ -1,7 +1,9 @@
 import { Container, Graphics, Texture } from "@onepage/game-runtime/pixi";
 import { ImageSource, MeshSimple } from "pixi.js";
 import type { CompiledSnowballMap, SnowballCover } from "../sim/modes/snowball/maps";
+import { timberGround } from "../sim/modes/snowball/terrain";
 import { FIXED } from "../sim/rules";
+import { projectCourt } from "./projection";
 import { snowballCoverFootprint, snowballOpeningFootprint } from "./snowball-map-view";
 import { lodgeAsset, lodgeCoverType, lodgeLayout, timberCoverType, villageProjection } from "./snowball-lodge-layout";
 import { paintTimberCover, type TimberVertex } from "./snowball-lodge-timber";
@@ -28,6 +30,34 @@ export function classicTimberFace(g: Graphics, project: ReturnType<typeof villag
   g.poly(projected.flatMap(p => [p.x - origin.x, p.y - origin.y])).fill(color);
 }
 
+export function shadeClassicTimberSnow(g: Graphics, map: CompiledSnowballMap, project: ReturnType<typeof villageProjection>) {
+  const { halfLength, halfWidth, cornerCut } = map.bounds;
+  const east = halfLength / FIXED, south = halfWidth / FIXED, cut = cornerCut / FIXED;
+  const edge = (y: number) => east - Math.max(0, Math.abs(y) - (south - cut));
+  const rows = [-south];
+  for (let y = -south + cut; y < south - cut; y += 16) rows.push(y);
+  rows.push(south - cut, south);
+  const columns = Math.ceil(east * 2 / 28);
+  for (let row = 1; row < rows.length; row++) {
+    const rear = rows[row - 1]!, front = rows[row]!;
+    const y = (rear + front) / 2;
+    for (let i = 0; i < columns; i++) {
+      const left = 2 * i / columns - 1, right = 2 * (i + 1) / columns - 1;
+      const x = (left + right) * edge(y) / 2;
+      const height = timberGround(x, y);
+      if (height === 0) continue;
+      const slopeSouth = (timberGround(x, rear) - timberGround(x, front)) / (front - rear);
+      const slopeEast = (timberGround(x + 8, y) - timberGround(x - 8, y)) / 16;
+      const alpha = Math.max(0, height * .007 + slopeSouth * .52 + slopeEast * .58);
+      const points = [
+        project(left * edge(rear), rear), project(right * edge(rear), rear),
+        project(right * edge(front), front), project(left * edge(front), front),
+      ];
+      g.poly(points.flatMap(p => [p.x, p.y])).fill({ color: 0x8199bc, alpha });
+    }
+  }
+}
+
 const woodUv = new Float32Array([.04, .33, .93, .33, .93, .54, .04, .54]);
 const fullUv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
 
@@ -39,7 +69,7 @@ export class ClassicLodgeArt {
   private readonly project: ReturnType<typeof villageProjection>;
   private readonly layout: NonNullable<ReturnType<typeof lodgeLayout>>;
 
-  constructor(map: CompiledSnowballMap, ground: Container) {
+  constructor(private readonly map: CompiledSnowballMap, ground: Container) {
     this.project = villageProjection(map);
     this.layout = lodgeLayout(map)!;
     this.paintFloor(ground);
@@ -286,11 +316,11 @@ export class ClassicLodgeArt {
       graphics(parent).moveTo(a.x - origin.x, a.y - origin.y).lineTo(b.x - origin.x, b.y - origin.y)
         .stroke({ color: style === "sled" ? 0xffcf73 : 0x779bbd, width: Math.min(7, prop.width * .17) });
     }
-    const visible = floor.map(({ x, y }) => this.project(x, y, height));
     const left = Math.min(...foot.map(p => p.x)) - origin.x;
     const right = Math.max(...foot.map(p => p.x)) - origin.x;
-    const upper = Math.min(...visible.map(p => p.y)) - origin.y;
-    return [[left, upper, right - left, -upper]] as Occlusion;
+    const upper = Math.min(...top.map(p => p.y)) - origin.y;
+    const lower = Math.max(...foot.map(p => p.y)) - origin.y;
+    return [[left, upper, right - left, lower - upper]] as Occlusion;
   }
 
   ornaments() {
@@ -303,7 +333,7 @@ export class ClassicLodgeArt {
     const details = new Container();
     details.label = "lodge-window-and-roof";
     details.position.set(origin.x, origin.y);
-    details.zIndex = origin.y + .02;
+    details.zIndex = projectCourt(northWall.x, y, "snowball", this.map).y + .02;
     const g = graphics(details);
     const p = (x: number, h: number, z = y) => {
       const point = this.project(x, z, h);
@@ -340,9 +370,10 @@ export class ClassicLodgeArt {
       const v = side ? b! : d!, w = c!;
       const step = side ? { x: 0, y: 1.5 } : { x: 1.5, y: 0 };
       const ends = [{ x: v.x - step.x, y: v.y - step.y }, { x: w.x + step.x, y: w.y + step.y }];
-      const origin = this.project(opening.center.x / FIXED, Math.max(a!.y, b!.y, c!.y, d!.y));
+      const x = opening.center.x / FIXED, y = Math.max(a!.y, b!.y, c!.y, d!.y);
+      const origin = this.project(x, y);
       trim.position.set(origin.x, origin.y);
-      trim.zIndex = origin.y + .03;
+      trim.zIndex = projectCourt(x, y, "snowball", this.map).y + .03;
       const g = graphics(trim);
       const local = (x: number, y: number, h: number) => {
         const p = this.project(x, y, h);

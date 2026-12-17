@@ -1,5 +1,6 @@
 import { Matrix4, Vector3 } from "three";
-import { artPoint } from "@onepage/game-runtime-three";
+import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
+import type { GroundLift } from "./timber-relief";
 import { SNOWBALL_SKINS, type SnowballSkin } from "../../protocol";
 import type { Player, SportId } from "../contract";
 import { projectCourt, unprojectCourt } from "../projection";
@@ -51,7 +52,8 @@ export class AthleteRig {
     roster?.attach(batch.root);
   }
 
-  draw(actor: CourtActor, sport: SportId, tick: number, reduced: boolean, held: boolean, won: boolean, player?: Player, heldRadius = 0) {
+  draw(actor: CourtActor, sport: SportId, tick: number, reduced: boolean, held: boolean, won: boolean, player?: Player,
+    heldRadius = 0, ground?: GroundLift) {
     const motion = this.motion;
     const winter = isSnowballSport(sport);
     const field = sport === "cryptball";
@@ -69,7 +71,8 @@ export class AthleteRig {
     // The steep game camera compresses the vertical axis. Preserve the
     // footprint and give the torso and legs room to read above it.
     this.root.makeRotationY(motion.yaw).scale(this.upper.set(scale, winter ? .96 : 1, scale));
-    this.root.setPosition(artPoint(actor.x, actor.y, actor.lift, this.footRoot));
+    const elevation = ground?.(actor.x, actor.y) ?? 0;
+    this.root.setPosition(artPoint(actor.x, actor.y, actor.lift + elevation, this.footRoot));
     this.chestLocal.makeRotationY(motion.twist);
     this.attachment.makeRotationX(motion.pitch);
     this.chestLocal.multiply(this.attachment).setPosition(0, motion.hip, 0);
@@ -84,7 +87,7 @@ export class AthleteRig {
 
     this.model = winter ? this.roster?.next(skin, this.batch.root) : undefined;
     this.model?.pose(actor, this.root, motion, tick, reduced, actor.clip === "idle" && !held && !won);
-    for (const side of sides) this.leg(side, hockey, keeper, winter, costume, team);
+    for (const side of sides) this.leg(side, hockey, keeper, winter, costume, team, elevation, ground);
     if (!this.model) this.torso(sport, team, costume, keeper, skin);
     if (hockey) this.hockeyHands(actor);
     for (const side of sides) this.arm(side, team, costume, keeper, winter);
@@ -102,13 +105,18 @@ export class AthleteRig {
     this.model?.heldBall(this.socket, heldRadius);
   }
 
-  private leg(side: number, hockey: boolean, keeper: boolean, winter: boolean, costume: Costume, team: number) {
+  private leg(side: number, hockey: boolean, keeper: boolean, winter: boolean, costume: Costume, team: number,
+    elevation: number, ground?: GroundLift) {
     const m = this.motion;
     const b = this.batch;
     const root = this.root;
     this.stepFrame.makeRotationY(m.stepYaw);
     const sole = side < 0 ? m.leftFoot : m.rightFoot;
     const ankle = this.ankle.copy(sole).applyMatrix4(this.stepFrame);
+    if (ground) {
+      const foot = this.upper.copy(ankle).applyMatrix4(root);
+      ankle.y += (ground(foot.x, foot.z / DEPTH_SCALE) - elevation) * LIFT_SCALE / .96;
+    }
     const hip = this.hip.set(side * 3.45, m.hip + .1, 0).applyMatrix4(this.stepFrame);
     // Two-segment bend. Straighten when extended and fold forward as the
     // pelvis lowers. The ankle stays where the distance cycle placed it.

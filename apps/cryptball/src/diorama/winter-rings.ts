@@ -2,9 +2,10 @@ import { Color, InstancedMesh, Matrix4, MeshBasicMaterial, RingGeometry, type Gr
 import { artPoint, DEPTH_SCALE } from "@onepage/game-runtime-three";
 import { SNOWBALL_SEATS } from "../../sim/modes/snowball/spec";
 import type { CourtFrame } from "./types";
+import { groundMark, type GroundLift } from "./timber-relief";
 
 /** Registered ground marks must pass the same depth test as the boots. */
-export function addWinterRings(group: Group) {
+export function addWinterRings(group: Group, ground?: GroundLift) {
   const matrix = new Matrix4();
   const color = new Color();
   const point = artPoint(0, 0);
@@ -37,8 +38,8 @@ export function addWinterRings(group: Group) {
     for (const actor of frame.actors) {
       if (!actor.groundRing || uniform.count >= SNOWBALL_SEATS) continue;
       uniform.setColorAt(uniform.count, color.setHex(actor.color));
-      artPoint(actor.x, actor.y, .19, point);
-      uniform.setMatrixAt(uniform.count++, matrix.makeTranslation(point));
+      groundMark(matrix.identity(), point, actor.x, actor.y, ground ? .55 : .19, ground);
+      uniform.setMatrixAt(uniform.count++, matrix);
       if (actor.groundRing === "immune") immunity.setMatrixAt(immunity.count++, matrix);
     }
     for (const mesh of [uniform, immunity]) mesh.instanceMatrix.needsUpdate = true;

@@ -42,8 +42,18 @@ const ridgeTrail = soften([[-439, -150], [-364, -112], [-287, -123], [-220, -170
 const marketTrace = soften([[-425, -13], [-333, -27], [-257, 21], [-179, 49],
   [-101, 71], [-19, 76], [72, 21], [155, 16], [227, -30], [318, -10], [426, 26]]);
 
-export function paintTimberGround(map: CompiledSnowballMap, face: Face) {
+export function timberBoundary(map: CompiledSnowballMap) {
   const boundary = villageGround(map);
+  return boundary.flatMap((a, i) => {
+    const b = boundary[(i + 1) % boundary.length]!;
+    const columns = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 20);
+    return Array.from({ length: columns }, (_, j) => ({
+      x: a.x + (b.x - a.x) * j / columns, y: a.y + (b.y - a.y) * j / columns,
+    }));
+  });
+}
+
+export function paintTimberGround(map: CompiledSnowballMap, face: Face, boundary = timberBoundary(map)) {
   const rim = boundary.map(({ x, y }) => [x, y] as const);
   const inset = (x: number, y: number, amount: number): PlotPoint => [x * (1 - amount), y * (1 - amount)];
   for (const [i, [x, y]] of rim.entries()) {

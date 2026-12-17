@@ -8,6 +8,7 @@ import type { Point } from "./geometry";
 import { resolveSnowballMap, type CompiledSnowballMap, type SnowballBlocker } from "./maps";
 import { traversalPath } from "./navigation-geometry";
 import { SNOWBALL_CLOCK_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOW_BODY_RADIUS } from "./spec";
+import { timberGround } from "./terrain";
 
 export const SNOWBALL_LAST_SEEN_TICKS = 150;
 
@@ -34,15 +35,19 @@ function eyeHeight(s: Observation, p: Player) {
 
 // Clip the ray's parameter interval to the three closed slabs. Tangencies
 // count as opaque. Openings are gaps between solids, including for long rays.
-function opaqueBetween(a: SightPoint, b: SightPoint, { rect, height }: SnowballBlocker) {
+function opaqueBetween(a: SightPoint, b: SightPoint, { rect, height }: SnowballBlocker, timber: boolean) {
   if (Math.max(a.x, b.x) < rect.x || Math.min(a.x, b.x) > rect.x + rect.width ||
-      Math.max(a.y, b.y) < rect.y || Math.min(a.y, b.y) > rect.y + rect.height ||
-      Math.min(a.z, b.z) > height) return false;
+      Math.max(a.y, b.y) < rect.y || Math.min(a.y, b.y) > rect.y + rect.height) return false;
+  // Cover is grounded at its centre, like the rendered prop.
+  const top = height + (timber ? F * timberGround(
+    (rect.x + rect.width / 2) / F, (rect.y + rect.height / 2) / F,
+  ) : 0);
+  if (Math.min(a.z, b.z) > top) return false;
   let enter = 0, exit = 1;
   for (const [start, end, min, max] of [
     [a.x, b.x, rect.x, rect.x + rect.width],
     [a.y, b.y, rect.y, rect.y + rect.height],
-    [a.z, b.z, 0, height],
+    [a.z, b.z, 0, top],
   ]) {
     if (start === end) {
       if (start < min || start > max) return false;
@@ -57,9 +62,12 @@ function opaqueBetween(a: SightPoint, b: SightPoint, { rect, height }: SnowballB
 }
 
 function canSee(s: Observation, viewer: Player, actor: Player, map: CompiledSnowballMap) {
-  const eye = { x: viewer.x, y: viewer.y, z: eyeHeight(s, viewer) };
-  const head = { x: actor.x, y: actor.y, z: eyeHeight(s, actor) };
-  const clear = (sample: SightPoint) => !map.blockers.some(blocker => opaqueBetween(eye, sample, blocker));
+  const timber = map.identity.id === "timber-pass";
+  const atEye = (p: Player): SightPoint => ({
+    x: p.x, y: p.y, z: eyeHeight(s, p) + (timber ? F * timberGround(p.x / F, p.y / F) : 0),
+  });
+  const eye = atEye(viewer), head = atEye(actor);
+  const clear = (sample: SightPoint) => !map.blockers.some(blocker => opaqueBetween(eye, sample, blocker, timber));
   if (clear(head)) return true;
   const side = normalized(viewer.y - actor.y, actor.x - viewer.x);
   const offsetX = Math.round(side.x * 4 * F), offsetY = Math.round(side.y * 4 * F);

@@ -1,6 +1,7 @@
 import { STANDARD_CAMERA } from "@onepage/game-runtime-three/camera-basis";
 import { Color, type Group } from "three";
 import { addSnowMotes, moteProfile } from "./winter-weather";
+import type { GroundLift } from "./timber-relief";
 
 type Contact = "step" | "skid" | "landing";
 interface Burst {
@@ -16,7 +17,7 @@ const contacts = ["step", "skid", "landing"] as const;
 const capacity = contacts.reduce((sum, kind) => sum + styles[kind].limit * (styles[kind].grains + 1), 0);
 const shadow = new Color(0x63799e), ice = new Color(0x8daed9), snow = new Color(0xf4faff);
 
-export function addBootPowder(group: Group) {
+export function addBootPowder(group: Group, ground?: GroundLift) {
   const powder = addSnowMotes(group, "snowball footfall powder", capacity);
   const bursts: Record<Contact, Burst[]> = { step: [], skid: [], landing: [] };
   return {
@@ -46,7 +47,8 @@ export function addBootPowder(group: Group) {
           const dx = Math.cos(burst.direction), dy = Math.sin(burst.direction);
           const trail = landing ? 1.2 : 2.5 + travel * tail * .34;
           // The soft blue scuff keeps the bright grains grounded on pale snow.
-          powder.set(index++, burst.x - dx * trail, burst.y - dy * trail, .4,
+          const wakeX = burst.x - dx * trail, wakeY = burst.y - dy * trail;
+          powder.set(index++, wakeX, wakeY, .4 + (ground?.(wakeX, wakeY) ?? 0),
             wake + travel * 4, landing ? 8.4 : skid ? 3.3 : 3.8, (landing ? Math.PI / 2 : Math.PI) - burst.direction,
             alpha * .72, shadow, landing ? moteProfile.drift : moteProfile.scuff);
 
@@ -66,8 +68,9 @@ export function addBootPowder(group: Group) {
             const width = (3.2 + (1 - variation) * 2.1 + travel * 1.9) * (skid ? 1.45 : 1);
             const height = (2.1 + variation * 1.55 + travel * .65) * (landing ? 1.26 : skid ? .75 : 1);
             const angle = -burst.direction + side * (landing ? 1.28 : skid ? .22 : .52);
-            powder.set(index++, burst.x - dx * back - dy * drift + burst.wind * age * .36,
-              burst.y - dy * back + dx * drift, lift, width, height, angle + (side < 0 || skid ? Math.PI : 0),
+            const x = burst.x - dx * back - dy * drift + burst.wind * age * .36;
+            const y = burst.y - dy * back + dx * drift;
+            powder.set(index++, x, y, lift + (ground?.(x, y) ?? 0), width, height, angle + (side < 0 || skid ? Math.PI : 0),
               alpha * (.84 + variation * .16), i % 3 === 0 ? ice : snow, skid ? moteProfile.spray : moteProfile.chip);
           }
         }

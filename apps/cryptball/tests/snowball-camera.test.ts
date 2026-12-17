@@ -1,14 +1,28 @@
+import { getSnowballMap } from "../sim/modes/snowball/maps";
 import { describe, expect, it } from "vitest";
 import { SNOW_CLEARING } from "../sim/modes/snowball/spec";
 import { projectCourt, screenVectorToWorld, unprojectCourt } from "../src/projection";
 import {
   createSnowballCameraResolver, customSnowballCameraPreference, nextSnowballCamera,
-  projectSnowballCourt, SNOWBALL_CAMERAS, snowballBases, snowballCameraPreference,
+  projectSnowballCourt, snowballPointerGround, SNOWBALL_CAMERAS, snowballBases, snowballCameraPreference,
   snowballFrame, snowballPresetValues, snowballScreenDirection, snowballVistaRear,
 } from "../src/snowball-camera";
 import { cryptballViewport, followCryptballOrigin } from "../src/viewport";
 
 describe("Snowball cameras", () => {
+  it("aims at the same point on the slope and crest in every preset", () => {
+    const map = getSnowballMap("timber-pass");
+    for (const basis of Object.values(snowballBases)) {
+      for (const [x, y] of [[-270, -225], [235, -155], [0, -185], [40, 90]] as const) {
+        const screen = projectSnowballCourt(basis, x, y, "snowball", 0, map);
+        const art = snowballPointerGround(basis, screen.x, screen.y, "snowball", map);
+        const world = unprojectCourt(art.x, art.y, "snowball", map);
+        expect(world.x).toBeCloseTo(x, 2);
+        expect(world.y).toBeCloseTo(y, 2);
+      }
+    }
+  });
+
   it("defaults old and invalid preferences and cycles through every preset", () => {
     for (const value of [undefined, null, [], "unknown", "standard", 3])
       expect(snowballCameraPreference(value)).toBe("Standard");

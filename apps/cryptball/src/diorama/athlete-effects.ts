@@ -3,8 +3,8 @@ import {
   ClampToEdgeWrapping, Color, DynamicDrawUsage, Euler, Group, InstancedBufferAttribute, Matrix4,
   LinearFilter, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, Texture, Vector3,
 } from "three";
-import { artPoint } from "@onepage/game-runtime-three";
 import { PartInstances } from "./athlete-batch";
+import { groundMark, type GroundLift } from "./timber-relief";
 
 type Cue = "breath" | "charge" | "release" | "fire";
 type AtlasClip = { row: number; frames: number; frameTicks: number; pivot: [number, number]; size: number };
@@ -142,10 +142,10 @@ export class AthleteEffects {
     }
     return this.shade.dropped + this.sprites.dropped;
   }
-  shadow(x: number, y: number, width: number, depth: number, lift: number, alpha: number, winter: boolean) {
+  shadow(x: number, y: number, width: number, depth: number, lift: number, alpha: number, winter: boolean, ground?: GroundLift) {
     this.matrix.makeRotationX(this.shadePitch);
     this.local.makeScale(width, depth, 1);
-    this.matrix.multiply(this.local).setPosition(artPoint(x, y, .23, this.point));
+    groundMark(this.matrix.multiply(this.local), this.point, x, y, ground ? .56 : .23, ground);
     this.color.setHex(winter ? 0x344974 : 0x0c1021);
     this.shade.push(this.matrix, this.color, alpha * Math.max(.18, 1 - lift / 72));
   }

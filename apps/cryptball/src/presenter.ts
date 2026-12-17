@@ -20,7 +20,7 @@ import {
   type PixiStage,
 } from "@onepage/game-runtime/pixi";
 import type { Observation, CryptballEvent } from "./contract";
-import { VIEW, projectCourt } from "./projection";
+import { VIEW, projectCourt, snowballGroundLift } from "./projection";
 import { ArenaPerimeter } from "./arena-perimeter";
 import { incomingSnowball, incomingSnowballFlight, snowballDuelBearing, snowballDuelRival } from "./snowball-warning";
 import { snowballHeightAt, teamSnowballFlight, type SnowballFlight } from "../sim/modes/snowball/flight";
@@ -571,10 +571,12 @@ export class CryptballPresenter {
 
   private project = (x: number, y: number, lift = 0) => {
     const art = this.courtArt(x, y);
-    return this.cameraBasis.project(art.x, art.y, lift);
+    const ground = snowballGroundLift(x, y, this.snowballMap);
+    // Classic sorts by footprint. Keep courtArt flat for the Three frame.
+    return { ...this.cameraBasis.project(art.x, art.y, lift + ground), depth: art.y };
   };
 
-  private winterCovered(point: ViewportPoint, ignored?: string) {
+  private winterCovered(point: ViewportPoint & { depth?: number }, ignored?: string) {
     return this.cameraBasis.standard && this.winter?.isCovered(point, ignored);
   }
 
@@ -1316,7 +1318,8 @@ export class CryptballPresenter {
         }
         available ??= [foot.y + 16, y - 12, foot.y + 28, y - 24, foot.y + 40]
           .find(candidate => clear(x, candidate));
-        label.visible = available !== undefined && foot.x >= view.x && foot.x <= view.x + view.width &&
+        label.visible = available !== undefined && (!winter || !this.winter?.isTimber || !!uncoveredFeet[i]) &&
+          foot.x >= view.x && foot.x <= view.x + view.width &&
           foot.y >= view.y && foot.y <= view.y + view.height;
         if (label.visible) {
           label.position.set(x, Math.round(available!));
@@ -1332,7 +1335,7 @@ export class CryptballPresenter {
       const artFoot = actors || !this.cameraBasis.standard ? this.courtArt(p.x / 256, p.y / 256) : foot;
       cp.sprite.zIndex = (!this.cameraBasis.standard
         ? this.cameraBasis.viewDepth(artFoot.x, artFoot.y, artLift)
-        : airborne && winter ? this.winter!.crossingDepth(foot, p.traverse!.id) : foot.y) + i * .001;
+        : airborne && winter ? this.winter!.crossingDepth(foot, p.traverse!.id) : foot.depth) + i * .001;
       cp.sprite.tint =
         p.immunityTicks > 0 && (reducedMotion || s.tick % 8 < 3) ? 0xd0edff : 0xffffff;
       cp.sprite.alpha = winterAthlete?.health === 0 || s.dodge?.athletes[p.id]?.lives === 0 || s.guardian?.athletes[p.id]?.status !== undefined && s.guardian.athletes[p.id].status !== "active" ? .3 : 1;
@@ -1643,15 +1646,17 @@ export class CryptballPresenter {
     if (winter || this.stage.canvas.dataset.snowballDuel)
       this.stage.canvas.dataset.snowballDuel = duelId;
     if (winter && this.winter?.isLodge && !this.diorama) {
+      const timber = this.winter.isTimber;
       const shots: (ViewportPoint & { depth: number })[] = [];
-      for (const [key, sprite] of this.sprites) {
+      // On Timber Pass only the local runner can request a cutaway.
+      if (!timber) for (const [key, sprite] of this.sprites) {
         if (sprite.visible && (key === "ball" || key.startsWith("ball.extra.") && !key.startsWith("ball.extra.held."))) {
           shots.push({ x: sprite.x, y: sprite.y, depth: sprite.zIndex });
         }
       }
       this.winter.revealLodge(winterFeet.flatMap((foot, i) => {
         const player = s.players[i]!;
-        if (hiddenKnockouts?.has(player.id)) return [];
+        if (hiddenKnockouts?.has(player.id) || timber && player.id !== s.controlledId) return [];
         const lift = winterPoses[i]?.lift ?? 0;
         return [{ ...foot, lift, crossing: lift > 2 ? player.traverse?.id : undefined }];
       }), shots);
@@ -1819,7 +1824,7 @@ export class CryptballPresenter {
             shot.spawnTick === athlete.actionEnd && shot.sequence === athlete.sequence + 1)) continue;
       const held = this.image(`ball.extra.held.${p.id}`, "winter.snowball", this.actors, point.x, point.y - 13);
       const holder = this.positionHeldBall(s, p.id, held);
-      held.zIndex = (holder?.sprite.zIndex ?? point.y) + .01;
+      held.zIndex = (holder?.sprite.zIndex ?? point.depth) + .01;
       held.scale.set(.8);
       balls?.push({
         id: `held:${p.id}`, ...this.courtArt(p.x / 256, p.y / 256), lift: Math.max(0, point.y - held.y) / this.cameraBasis.liftScale,
@@ -1842,7 +1847,7 @@ export class CryptballPresenter {
       const sprite = this.image(`ball.extra.shot.${slot}`, visual.frame, this.actors, point.x, point.y - lift * this.cameraBasis.liftScale);
       sprite.alpha = correctionAlpha;
       balls?.push({ id: snowballPoseId(shot), ...this.courtArt(shot.x / 256, shot.y / 256), lift, radius: visual.radius, holderId: null, alpha: sprite.alpha });
-      sprite.zIndex = point.y + .02;
+      sprite.zIndex = point.depth + .02;
       const shadow = this.image(`ball.extra.shot.${slot}.shadow`, "shadow", this.ground, point.x, point.y);
       shadow.scale.set(visual.shadowScale, .6);
       shadow.alpha = correctionAlpha;
@@ -1852,9 +1857,10 @@ export class CryptballPresenter {
         this.paintSnapFlight(shot, shot.vx, shot.vy, age, duration, sprite, point, reduced);
         if (snap === "hand-and-wake") this.paintSnapRelease(shot.ownerId, shot.spawnTick);
       } else if (friendly && !reduced) for (let i = 1; i <= 4 && i <= age; i++) {
-        const tail = this.project((shot.x - shot.vx * i) / 256, (shot.y - shot.vy * i) / 256);
         const tailLift = snowballHeightAt(shot.z, duration, age - i) / 256;
-        this.classicPolish.circle(tail.x, tail.y - tailLift * this.cameraBasis.liftScale, Math.max(.7, visual.trailRadius - i * .3))
+        const tail = this.project((shot.x - shot.vx * i) / 256, (shot.y - shot.vy * i) / 256, tailLift);
+        const wake = this.winter?.isTimber ? this.nextSnapGraphics(tail.depth + .015) : this.classicPolish;
+        wake.circle(tail.x, tail.y, Math.max(.7, visual.trailRadius - i * .3))
           .fill({ color: 0xb5e3ff, alpha: (5 - i) * .1 });
       }
       positions.push({ id: s.snowballConcealment ? `shot:${slot}` : `${shot.ownerId}:${shot.sequence}`, x: shot.x, y: shot.y, holder: null });
@@ -1955,7 +1961,7 @@ export class CryptballPresenter {
       const key = `ball.extra.team.${entry.id}`;
       const sprite = this.image(key, visual.frame, this.actors, point.x, point.y - height * this.cameraBasis.liftScale);
       const holder = this.positionHeldBall(s, holderId, sprite);
-      sprite.zIndex = (holder?.sprite.zIndex ?? point.y) + .02;
+      sprite.zIndex = (holder?.sprite.zIndex ?? point.depth) + .02;
       sprite.scale.set(holderId ? .8 : 1);
       sprite.tint = 0xffffff;
       sprite.alpha = holderId ? 1 : correctionAlpha;
@@ -1975,9 +1981,10 @@ export class CryptballPresenter {
           this.paintSnapFlight(b, b.vx / RULES.hz, b.vy / RULES.hz, age, flight.duration, sprite, point, reduced);
           if (snap === "hand-and-wake" && mode.passerId) this.paintSnapRelease(mode.passerId, mode.releaseTick);
         } else if (friendly && !reduced) for (let i = 1; i <= Math.min(4, age); i++) {
-          const tail = this.project((b.x - b.vx * i / 60) / 256, (b.y - b.vy * i / 60) / 256);
           const tailLift = snowballHeightAt(b.z, flight.duration, age - i) / 256;
-          this.classicPolish.circle(tail.x, tail.y - tailLift * this.cameraBasis.liftScale, Math.max(.7, visual.trailRadius - i * .25))
+          const tail = this.project((b.x - b.vx * i / 60) / 256, (b.y - b.vy * i / 60) / 256, tailLift);
+          const wake = this.winter?.isTimber ? this.nextSnapGraphics(tail.depth + .015) : this.classicPolish;
+          wake.circle(tail.x, tail.y, Math.max(.7, visual.trailRadius - i * .25))
             .fill({ color: 0xb5e3ff, alpha: (5 - i) * .13 });
         }
       }
@@ -2086,7 +2093,8 @@ export class CryptballPresenter {
         if(a?.reviveTicks) this.polish.arc(foot.x,foot.y-14,9,-Math.PI/2,-Math.PI/2+Math.PI*2*a.reviveTicks/90).stroke({color:0xa8eee1,width:2});
       }
       const packUntil = d?.packUntil ?? 0;
-      if (s.sportId === "snowball-teams" && d?.lives && packUntil > 0 && s.phase === "play") {
+      if (s.sportId === "snowball-teams" && d?.lives && packUntil > 0 && s.phase === "play" &&
+          (!this.winter?.isTimber || p.id === s.controlledId)) {
         const progress = teamPackProgress(packUntil, s.tick);
         this.polish.roundRect(foot.x - 6, foot.y + 10, 12, 4, 2).fill({ color: 0x24344d, alpha: .85 });
         if (progress > 0) this.polish.roundRect(foot.x - 5, foot.y + 11, 10 * progress, 2, 1).fill(0xf5faff);
