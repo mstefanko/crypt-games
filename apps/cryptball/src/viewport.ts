@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../sim/modes/snowball/maps/types";
 import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import {
@@ -54,9 +55,9 @@ export function cryptballViewport(
   const safeWidth = Math.max(1, width - safeLeft - insets.right);
   const safeHeight = Math.max(1, height - safeTop - insets.bottom);
   const winter = sport === "snowball" || sport === "snowball-teams";
-  const timberPass = winter && map?.identity.id === "timber-pass" ? map : undefined;
-  const timberFollow = !!timberPass && follow;
-  const magnified = winter && !timberPass && followMagnification && zoom > 1;
+  const highlandMap = winter && isHighlandMap(map?.identity.id) ? map : undefined;
+  const highlandFollow = !!highlandMap && follow;
+  const magnified = winter && !highlandMap && followMagnification && zoom > 1;
   const modular = map !== undefined && map !== YARD_MAP;
   const clearing = winter && (!basis.standard || magnified || modular) ? snowballClearingBounds(basis, map) : undefined;
   const top = SPORT_FRAME_TOP[sport];
@@ -69,11 +70,11 @@ export function cryptballViewport(
   const cropped = (scale: number) => arena.width - safeWidth / scale > MIN_CROP_FOR_FOLLOW ||
     followHeight - safeHeight / scale > MIN_CROP_FOR_FOLLOW;
   const canFollow = sport === "snowball" || (sport === "snowball-teams" && safeHeight > safeWidth);
-  const readableFollow = !timberPass && follow && canFollow && cropped(SNOWBALL_READABLE_SCALE);
+  const readableFollow = !highlandMap && follow && canFollow && cropped(SNOWBALL_READABLE_SCALE);
   let scale = (readableFollow ? SNOWBALL_READABLE_SCALE : fit) * (winter && !followMagnification ? Math.min(1, zoom) : zoom);
-  if (timberPass) {
+  if (highlandMap) {
     const span = Math.max(TIMBER_PASS_MIN_SPAN, TIMBER_PASS_FOLLOW_SPAN / zoom);
-    scale = timberFollow ? safeWidth / snowballProjectedWidth(basis, span, sport, timberPass) : fit;
+    scale = highlandFollow ? safeWidth / snowballProjectedWidth(basis, span, sport, highlandMap) : fit;
   }
   let magnifiedFollow = false;
   if (clearing && magnified) {
@@ -82,7 +83,7 @@ export function cryptballViewport(
     const halfHeight = Math.max(clearing.bottom - centerY, centerY - clearing.top);
     magnifiedFollow = 2 * halfWidth * scale > safeWidth || 2 * halfHeight * scale > safeHeight;
   }
-  const mode = timberFollow || (readableFollow && cropped(scale)) || magnifiedFollow ? "follow" : "overview";
+  const mode = highlandFollow || (readableFollow && cropped(scale)) || magnifiedFollow ? "follow" : "overview";
   const size = { width: width / scale, height: height / scale };
   const backingScale = boundedBackingScale(size.width, size.height, 1, 1280, 960);
   // Center the tactical band slightly above the middle of a tall view to leave
@@ -101,7 +102,7 @@ export function cryptballViewport(
     y: snap(arena.y + (arena.height - focus.height) / 2 - focus.y),
   };
   function limits(start: number, extent: number, safeStart: number, safeSize: number, center: number) {
-    return extent - safeSize > (timberFollow || magnifiedFollow ? 0 : MIN_CROP_FOR_FOLLOW)
+    return extent - safeSize > (highlandFollow || magnifiedFollow ? 0 : MIN_CROP_FOR_FOLLOW)
       ? { min: snap(start - safeStart), max: snap(start + extent - safeStart - safeSize) }
       : { min: center, max: center };
   }

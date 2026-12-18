@@ -3,7 +3,6 @@ import { FIXED } from "../sim/rules";
 import { projectCourt, snowballGroundLift } from "./projection";
 
 export const OPEN_YARD_MAP_ID = "open-yard";
-export const TIMBER_PASS_MAP_ID = "timber-pass";
 export const LODGE_KIT_SCALE = 24;
 export const LODGE_WALL_HEIGHT = 75;
 

@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../../sim/modes/snowball/maps/types";
 import { artPoint } from "@onepage/game-runtime-three";
 import { DEPTH_SCALE, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { Box3, Color, Group, Mesh, Plane, Vector3, Vector4, type Material, type MeshStandardMaterial } from "three";
@@ -6,7 +7,7 @@ import { timberGround } from "../../sim/modes/snowball/terrain";
 import { SNOW_TEAM_BALL_LIMIT } from "../../sim/modes/crypt-dodge/spec";
 import { SNOWBALL_MAX_SHOTS, SNOWBALL_SEATS } from "../../sim/modes/snowball/spec";
 import { FIXED } from "../../sim/rules";
-import { lodgeCoverType, lodgeLayout, lodgeWallSections, LODGE_WALL_HEIGHT, timberCoverType, TIMBER_PASS_MAP_ID } from "../snowball-lodge-layout";
+import { lodgeCoverType, lodgeLayout, lodgeWallSections, LODGE_WALL_HEIGHT, timberCoverType } from "../snowball-lodge-layout";
 import { paintTimberCover, paintTimberFir, paintTimberGround, timberEdgeFirs } from "../snowball-lodge-timber";
 import { snowballOpeningFootprint } from "../snowball-map-view";
 import { ballCentre } from "./athlete-ball";
@@ -71,7 +72,7 @@ function timberScenery(group: Group, map: CompiledSnowballMap, project: Project,
   paintTimberGround(map, (points, color) => {
     for (let i = 2; i < points.length; i++) drape(points[0]!, points[i - 1]!, points[i]!, color);
   });
-  group.add(ground.mesh(winterMaterial(), "Timber Pass trails and frozen creek"));
+  group.add(ground.mesh(winterMaterial(), "highland ground details"));
   const trees = new Group();
   group.add(trees);
   const grounded: Project = ([x, y, h]) => project([x, y, h + timberGround(x, y)]);
@@ -167,7 +168,7 @@ function cutaway(group: Group, clippedBounds?: Box3) {
       cutDepths.value[maskCount.value++] = layer;
     };
     // Opponents and their shots must not punch holes in Timber cover.
-    const timber = frame.state.snowballMap?.id === TIMBER_PASS_MAP_ID;
+    const timber = isHighlandMap(frame.state.snowballMap?.id);
     for (const actor of frame.actors) {
       if (actor.alpha <= .08 || timber && actor.id !== frame.state.controlledId) continue;
       const pose = poses.get(actor.id);
@@ -350,7 +351,7 @@ function outsideCover(group: Group, prop: SnowballCover, project: Project, cross
 export function buildLanternLodge(court: Group, map: CompiledSnowballMap, project: Project,
   poses: ReadonlyMap<string, PoseBounds>, kit?: LodgeKit) {
   const layout = lodgeLayout(map)!;
-  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
+  const timber = isHighlandMap(map.identity.id);
   const fixed = new Group();
   fixed.name = "Lantern Lodge floor and paths";
   court.add(fixed);

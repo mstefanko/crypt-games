@@ -5,7 +5,13 @@ export type SnowballCatalogueVersion = 1 | 2 | typeof SNOWBALL_CATALOGUE_VERSION
 export type MapPoint = Readonly<{ x: number; y: number }>;
 export type MapBounds = Readonly<{ halfLength: number; halfWidth: number; cornerCut: number }>;
 export type QuarterTurn = 0 | 1 | 2 | 3;
-export type SnowballMapId = "yard" | "expanded-yard" | "c-lite" | "open-yard" | "lantern-lodge" | "timber-pass";
+export type SnowballMapId = "yard" | "expanded-yard" | "c-lite" | "open-yard" | "lantern-lodge" | "timber-pass" | "frostwood";
+export const FROSTWOOD_SEEDS: readonly number[] = Object.freeze(Array.from({ length: 64 }, (_, i) => i + 1));
+
+export function isHighlandMap(id: string | undefined): boolean {
+  return id === "timber-pass" || id === "frostwood";
+}
+
 export type SnowballMapIdentity = Readonly<{
   schemaVersion: typeof SNOWBALL_MAP_SCHEMA;
   catalogueVersion: SnowballCatalogueVersion;

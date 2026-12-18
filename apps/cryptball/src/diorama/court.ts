@@ -1,8 +1,9 @@
+import { isHighlandMap } from "../../sim/modes/snowball/maps/types";
 import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { observedSnowballMap } from "../snowball-map-view";
 import { loadCourtPaint, loadWinterPaint } from "./court-paint";
 import { LodgeKit } from "./lodge-kit";
-import { lodgeLayout, OPEN_YARD_MAP_ID, TIMBER_PASS_MAP_ID } from "../snowball-lodge-layout";
+import { lodgeLayout, OPEN_YARD_MAP_ID } from "../snowball-lodge-layout";
 import { addCourtLights } from "./lighting";
 import { addVista, loadVista } from "./vista";
 import { DioramaStage } from "@onepage/game-runtime-three";
@@ -19,7 +20,7 @@ export const createCourt: CreateCourt = async (canvas, sport, signal, map = YARD
   const winter = isSnowballSport(sport);
   // Download first. A cancelled loading screen should never occupy a GL context.
   const lodge = winter && !!lodgeLayout(map);
-  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
+  const timber = isHighlandMap(map.identity.id);
   const useCourtPaint = !winter || map === YARD_MAP || map.identity.id === OPEN_YARD_MAP_ID;
   const painting = lodge ? loadWinterPaint(signal, false) : useCourtPaint ? loadCourtPaint(sport, signal) : undefined;
   const resources = Promise.all([loadVista(winter, signal), painting, winter ? loadRoster(signal) : undefined]);

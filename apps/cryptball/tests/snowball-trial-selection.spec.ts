@@ -3,7 +3,8 @@ import { Client } from "@colyseus/sdk";
 import { BUILD, PROTOCOL } from "../protocol";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getSnowballMap, type SnowballMapId } from "../sim/modes/snowball/maps";
+import { getFrostwoodMap, getSnowballMap, type SnowballMapId } from "../sim/modes/snowball/maps";
+import { FROSTWOOD_SEEDS, isHighlandMap } from "../sim/modes/snowball/maps/types";
 import type {} from "./snowball-trial-selection-probe";
 
 const localURL = "./?sport=snowball&renderer=classic";
@@ -11,6 +12,7 @@ const trialURL = localURL + "&snowballTrial=1";
 const picker = (page: Page) => page.getByRole("group", { name: "Local trial map", exact: true });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const mapChoice = (page: Page, name: string) => picker(page).getByRole("radio", { name, exact: true });
+const seedPicker = (page: Page) => picker(page).getByRole("combobox", { name: "Frostwood seed" });
 const isLodgeAsset = (url: string) => new URL(url).pathname.includes("/assets/snowball-village/");
 const fixedTime = "2026-12-17T12:00:00.000Z";
 const seed = (Date.parse(fixedTime) ^ 0xc7ba11) >>> 0;
@@ -44,7 +46,8 @@ function artifact(name: string) {
   return root ? join(root, name) : test.info().outputPath(name);
 }
 
-async function launch(page: Page, id: SnowballMapId | undefined, sportId: string, mode: "match" | "practice", evidence?: string) {
+async function launch(page: Page, id: SnowballMapId | undefined, sportId: string, mode: "match" | "practice", evidence?: string,
+  frostwoodSeed?: number) {
   const portrait = button(page, "Continue in portrait");
   if (await portrait.isVisible()) await portrait.tap();
   await expect(page.locator("#game")).toHaveAttribute("data-menu", "play", { timeout: 35_000 });
@@ -53,13 +56,16 @@ async function launch(page: Page, id: SnowballMapId | undefined, sportId: string
   await expect.poll(() => page.evaluate(() => __snowballTrialObservation?.tick)).toBeGreaterThan(0);
   const observed = await page.evaluate(() => __snowballTrialObservation);
   expect(observed).toMatchObject({ sportId, mode });
-  expect(observed.snowballMap).toEqual(id && getSnowballMap(id).identity);
+  const map = frostwoodSeed !== undefined ? getFrostwoodMap(frostwoodSeed) : id && getSnowballMap(id);
+  expect(observed.snowballMap).toEqual(map && map.identity);
   expect(observed).toMatchObject({ build: BUILD, protocol: PROTOCOL, seed });
-  if (id === "timber-pass") {
+  if (isHighlandMap(id)) {
     expect(observed.snowballConcealment).toBe(true);
     expect(observed.roster.some(player => player.id === observed.controlledId)).toBe(true);
     await expect(page.locator("#stage canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "follow");
-    await expect(page.locator('#mode-hud > [role="status"]')).toContainText(/^(Spruce Ridge|Market|Frozen Run) ·/);
+    const hud = page.locator('#mode-hud > [role="status"]');
+    if (frostwoodSeed !== undefined) await expect(hud).toContainText(`Frostwood · Seed ${frostwoodSeed} ·`);
+    else await expect(hud).toContainText(/^(Spruce Ridge|Market|Frozen Run) ·/);
   } else if (id) {
     expect(observed.snowballConcealment).toBeFalsy();
     expect(observed.roster).toHaveLength(8);
@@ -75,13 +81,18 @@ test("Solo Royale selects Expanded Yard by keyboard and keeps the map through pa
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(trialURL);
   await button(page, "Single player").click();
-  await expect(picker(page).getByRole("radio")).toHaveCount(4);
+  await expect(picker(page).getByRole("radio")).toHaveCount(5);
   await expect(mapChoice(page, "Yard")).toBeChecked();
   await mapChoice(page, "Yard").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(mapChoice(page, "Frostwood")).toBeFocused();
+  await expect(mapChoice(page, "Frostwood")).toBeChecked();
+  await expect(seedPicker(page)).toBeVisible();
   await page.keyboard.press("ArrowLeft");
   await expect(mapChoice(page, "Timber Pass")).toBeFocused();
   await expect(mapChoice(page, "Timber Pass")).toBeChecked();
   await expect(mapChoice(page, "Timber Pass")).toHaveAccessibleDescription("Walkable hills");
+  await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await expect(mapChoice(page, "Yard")).toBeChecked();
   await page.keyboard.press("ArrowDown");
@@ -152,7 +163,7 @@ test("a standard controller enters local setup, changes maps, backs out and laun
       for (let i = 0; i < 3; i++) await frame();
     }, index);
   };
-  const [a, b, down, up, right] = [0, 1, 13, 12, 15];
+  const [a, b, down, up, left, right] = [0, 1, 13, 12, 14, 15];
   await page.goto(trialURL);
   await expect(button(page, "Single player")).toBeFocused();
   await press(a);
@@ -162,6 +173,8 @@ test("a standard controller enters local setup, changes maps, backs out and laun
     if (!await page.locator(".snow-character-select :focus").count()) break;
     await press(up);
   }
+  await expect(mapChoice(page, "Frostwood")).toBeFocused();
+  await press(left);
   await expect(mapChoice(page, "Timber Pass")).toBeFocused();
   await press(a);
   await expect(mapChoice(page, "Timber Pass")).toBeChecked();
@@ -195,6 +208,14 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 844, height: 390 }
       await page.goto(trialURL);
       await button(page, "Single player").tap();
       await button(page, "Teams").tap();
+      await mapChoice(page, "Frostwood").tap();
+      for (const control of [seedPicker(page), button(page, "Shuffle seed")]) {
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toBeInViewport({ ratio: 1 });
+        const box = await control.boundingBox();
+        expect(box?.width).toBeGreaterThanOrEqual(44);
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+      }
       const map = mapChoice(page, "Timber Pass");
       await map.scrollIntoViewIfNeeded();
       await expect(map).toBeInViewport({ ratio: 1 });
@@ -223,7 +244,8 @@ test("flag-off and legacy probe URLs launch Yard, and an unmodified opt-in launc
   page.on("request", request => {
     if (isLodgeAsset(request.url())) lodgeRequests.push(request.url());
   });
-  const urls = [localURL + "&map-view=c-lite", localURL + "&snowballTrial=0", trialURL,
+  const urls = [localURL + "&map-view=c-lite", localURL + "&snowballTrial=0&snowballSeed=17", trialURL,
+    trialURL + "&snowballSeed=65",
     trialURL.replace("renderer=classic", "renderer=three")];
   for (const url of urls) {
     await page.goto(url);
@@ -235,6 +257,54 @@ test("flag-off and legacy probe URLs launch Yard, and an unmodified opt-in launc
   }
   expect(lodgeRequests).toEqual([]);
   await writeFile(artifact("yard-asset-requests.json"), JSON.stringify({ urls, lodgeRequests }, null, 2) + "\n");
+});
+
+test("Frostwood shuffles the seed and keeps the chosen seed through Teams Practice and restart", async ({ page }) => {
+  await page.goto(trialURL);
+  await button(page, "Practice").click();
+  await mapChoice(page, "Frostwood").check();
+  const initial = Number(await seedPicker(page).inputValue());
+  expect(FROSTWOOD_SEEDS).toContain(initial);
+  await button(page, "Shuffle seed").click();
+  const shuffled = Number(await seedPicker(page).inputValue());
+  expect(FROSTWOOD_SEEDS).toContain(shuffled);
+  expect(shuffled).not.toBe(initial);
+  expect(new URL(page.url()).searchParams.get("snowballSeed")).toBe(String(shuffled));
+  await seedPicker(page).selectOption("41");
+  await button(page, "Teams").click();
+  await expect(mapChoice(page, "Frostwood")).toBeChecked();
+  await expect(seedPicker(page)).toHaveValue("41");
+  await button(page, "Begin").click();
+  const original = await launch(page, "frostwood", "snowball-teams", "practice", undefined, 41);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#overlay")).toContainText("Frostwood · Seed 41");
+  await button(page, "Restart match").click();
+  await button(page, "Restart").click();
+  const replay = await launch(page, "frostwood", "snowball-teams", "practice", undefined, 41);
+  expect(replay.sequence).toBe(original.sequence! + 1);
+  expect(replay.snowballMap).toEqual(original.snowballMap);
+});
+
+test("Three opens the Frostwood seed from the URL and replaces the map when the seed changes", async ({ page }) => {
+  await page.goto(trialURL.replace("renderer=classic", "renderer=three") + "&snowballSeed=17");
+  await button(page, "Single player").click();
+  await expect(mapChoice(page, "Frostwood")).toBeChecked();
+  await expect(seedPicker(page)).toHaveValue("17");
+  await button(page, "Begin").click();
+  const canvas = page.locator("#stage canvas:not([data-diorama])");
+  await expect(canvas).toHaveAttribute("data-court-renderer", "three");
+  const original = await launch(page, "frostwood", "snowball", "match", undefined, 17);
+  await page.keyboard.press("g");
+  await expect(page.locator("#game")).toHaveAttribute("data-trial-camera", "orbit");
+  await page.keyboard.press("Escape");
+  await button(page, "Title").click();
+  await button(page, "Single player").click();
+  await seedPicker(page).selectOption("42");
+  expect(new URL(page.url()).searchParams.get("snowballSeed")).toBe("42");
+  await button(page, "Begin").click();
+  await expect(canvas).toHaveAttribute("data-court-renderer", "three");
+  const next = await launch(page, "frostwood", "snowball", "match", undefined, 42);
+  expect(next.snowballMap?.digest).not.toBe(original.snowballMap?.digest);
 });
 
 test("Royale Practice launches Lantern Lodge in the Three court", async ({ page }) => {
@@ -252,6 +322,7 @@ for (const { label, id, trial } of [
   { label: "Expanded Yard", id: "open-yard", trial: true },
   { label: "Lantern Lodge", id: "lantern-lodge", trial: true },
   { label: "Timber Pass", id: "timber-pass", trial: true },
+  { label: "Frostwood", id: "frostwood", trial: true },
   { label: "Yard", id: "yard", trial: false },
 ] as const) {
   test(`Royale Practice results Rematch ${trial ? `keeps ${label} and practice` : "uses the flag-off Yard match baseline"}`, async ({ page }) => {
@@ -259,19 +330,22 @@ for (const { label, id, trial } of [
     await button(page, "Practice").click();
     if (trial) await mapChoice(page, label).check();
     else await expect(picker(page)).toHaveCount(0);
+    const frostwoodSeed = id === "frostwood" ? 23 : undefined;
+    if (frostwoodSeed !== undefined) await seedPicker(page).selectOption(String(frostwoodSeed));
     await button(page, "Begin").click();
-    const original = await launch(page, id, "snowball", "practice");
+    const original = await launch(page, id, "snowball", "practice", undefined, frostwoodSeed);
     await page.evaluate(() => __finishSnowballTrial!());
     await expect.poll(() => page.evaluate(() => __snowballTrialObservation?.phase)).toBe("results");
     const rematch = button(page, "Rematch");
     await expect(rematch).toBeVisible();
-    if (id === "timber-pass") {
-      await expect(page.getByRole("region", { name: "Match details" })).toContainText("Timber Pass");
+    if (isHighlandMap(id)) {
+      await expect(page.getByRole("region", { name: "Match details" })).toContainText(
+        frostwoodSeed === undefined ? label : `${label} · Seed ${frostwoodSeed}`);
       await expect(page.locator("#stage canvas:not([data-diorama])")).toHaveAttribute("data-camera-mode", "overview");
     }
     await page.screenshot({ path: artifact(`royale-${id}-results.png`) });
     await rematch.click();
-    const next = await launch(page, id, "snowball", trial ? "practice" : "match", `royale-${id}-rematch`);
+    const next = await launch(page, id, "snowball", trial ? "practice" : "match", `royale-${id}-rematch`, frostwoodSeed);
     expect(next.sequence).toBe(original.sequence! + 1);
     expect(next.snowballMap).toEqual(original.snowballMap);
     await writeFile(artifact(`royale-${id}-rematch-transition.json`), JSON.stringify({ original, next }, null, 2) + "\n");
@@ -289,6 +363,7 @@ test("a private Snowball court copies an invite URL without the local trial flag
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const entry = new URL(trialURL, baseURL);
     entry.searchParams.set("room", privateCourt.roomId);
+    entry.searchParams.set("snowballSeed", "17");
     await page.goto(entry.href);
     await page.getByRole("textbox", { name: "Player name" }).fill("Trial guest");
     await button(page, "Continue").click();
@@ -301,6 +376,7 @@ test("a private Snowball court copies an invite URL without the local trial flag
     expect(copied.searchParams.get("room")).toBe(privateCourt.roomId);
     expect(copied.searchParams.get("sport")).toBe("snowball");
     expect(copied.searchParams.has("snowballTrial")).toBe(false);
+    expect(copied.searchParams.has("snowballSeed")).toBe(false);
     await writeFile(artifact("private-invite.json"), JSON.stringify({ entry: entry.href, copied: copied.href }, null, 2) + "\n");
   } finally {
     await privateCourt.leave();

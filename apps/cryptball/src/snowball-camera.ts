@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../sim/modes/snowball/maps/types";
 import { TIMBER_PEAK, timberGround } from "../sim/modes/snowball/terrain";
 import { cameraBasis, STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { YARD_MAP, type CompiledSnowballMap } from "../sim/modes/snowball/maps";
@@ -85,7 +86,7 @@ export function projectSnowballCourt(basis: CameraBasis, x: number, y: number, s
  * to world coordinates. The steepest slope stays below the lowest camera tilt. */
 export function snowballPointerGround(basis: CameraBasis, x: number, y: number, sport: SportId, map = YARD_MAP) {
   const flat = basis.ground(x, y);
-  if (map.identity.id !== "timber-pass") return flat;
+  if (!isHighlandMap(map.identity.id)) return flat;
   const point = unprojectCourt(flat.x, flat.y, sport, map);
   if (!timberGround(point.x, point.y)) return flat;
   let low = 0, high = TIMBER_PEAK;
@@ -131,7 +132,7 @@ export function snowballClearingBounds(basis: CameraBasis, map = YARD_MAP) {
   }
   for (const point of map.boundary) include(point.x / 256, point.y / 256);
   // The shoulders of Spruce Ridge rise higher than the rear corners.
-  if (map.identity.id === "timber-pass") {
+  if (isHighlandMap(map.identity.id)) {
     for (const x of [-310, -220, 220, 310]) include(x, -map.bounds.halfWidth / 256);
   }
   return { left, top, right, bottom };

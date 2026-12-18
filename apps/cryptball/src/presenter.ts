@@ -1318,7 +1318,7 @@ export class CryptballPresenter {
         }
         available ??= [foot.y + 16, y - 12, foot.y + 28, y - 24, foot.y + 40]
           .find(candidate => clear(x, candidate));
-        label.visible = available !== undefined && (!winter || !this.winter?.isTimber || !!uncoveredFeet[i]) &&
+        label.visible = available !== undefined && (!winter || !this.winter?.isHighland || !!uncoveredFeet[i]) &&
           foot.x >= view.x && foot.x <= view.x + view.width &&
           foot.y >= view.y && foot.y <= view.y + view.height;
         if (label.visible) {
@@ -1646,9 +1646,9 @@ export class CryptballPresenter {
     if (winter || this.stage.canvas.dataset.snowballDuel)
       this.stage.canvas.dataset.snowballDuel = duelId;
     if (winter && this.winter?.isLodge && !this.diorama) {
-      const timber = this.winter.isTimber;
+      const timber = this.winter.isHighland;
       const shots: (ViewportPoint & { depth: number })[] = [];
-      // On Timber Pass only the local runner can request a cutaway.
+      // On highland maps only the local runner can request a cutaway.
       if (!timber) for (const [key, sprite] of this.sprites) {
         if (sprite.visible && (key === "ball" || key.startsWith("ball.extra.") && !key.startsWith("ball.extra.held."))) {
           shots.push({ x: sprite.x, y: sprite.y, depth: sprite.zIndex });
@@ -1859,7 +1859,7 @@ export class CryptballPresenter {
       } else if (friendly && !reduced) for (let i = 1; i <= 4 && i <= age; i++) {
         const tailLift = snowballHeightAt(shot.z, duration, age - i) / 256;
         const tail = this.project((shot.x - shot.vx * i) / 256, (shot.y - shot.vy * i) / 256, tailLift);
-        const wake = this.winter?.isTimber ? this.nextSnapGraphics(tail.depth + .015) : this.classicPolish;
+        const wake = this.winter?.isHighland ? this.nextSnapGraphics(tail.depth + .015) : this.classicPolish;
         wake.circle(tail.x, tail.y, Math.max(.7, visual.trailRadius - i * .3))
           .fill({ color: 0xb5e3ff, alpha: (5 - i) * .1 });
       }
@@ -1983,7 +1983,7 @@ export class CryptballPresenter {
         } else if (friendly && !reduced) for (let i = 1; i <= Math.min(4, age); i++) {
           const tailLift = snowballHeightAt(b.z, flight.duration, age - i) / 256;
           const tail = this.project((b.x - b.vx * i / 60) / 256, (b.y - b.vy * i / 60) / 256, tailLift);
-          const wake = this.winter?.isTimber ? this.nextSnapGraphics(tail.depth + .015) : this.classicPolish;
+          const wake = this.winter?.isHighland ? this.nextSnapGraphics(tail.depth + .015) : this.classicPolish;
           wake.circle(tail.x, tail.y, Math.max(.7, visual.trailRadius - i * .25))
             .fill({ color: 0xb5e3ff, alpha: (5 - i) * .13 });
         }
@@ -2094,7 +2094,7 @@ export class CryptballPresenter {
       }
       const packUntil = d?.packUntil ?? 0;
       if (s.sportId === "snowball-teams" && d?.lives && packUntil > 0 && s.phase === "play" &&
-          (!this.winter?.isTimber || p.id === s.controlledId)) {
+          (!this.winter?.isHighland || p.id === s.controlledId)) {
         const progress = teamPackProgress(packUntil, s.tick);
         this.polish.roundRect(foot.x - 6, foot.y + 10, 12, 4, 2).fill({ color: 0x24344d, alpha: .85 });
         if (progress > 0) this.polish.roundRect(foot.x - 5, foot.y + 11, 10 * progress, 2, 1).fill(0xf5faff);

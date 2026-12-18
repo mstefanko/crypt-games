@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../sim/modes/snowball/maps/types";
 import { isSnowballSport } from "../sim/sports-spec";
 import { COURT } from "../sim/spec";
 import type { SportId } from "./contract";
@@ -61,7 +62,7 @@ export function projectCourt(u: number, v: number, sport?: SportId, map = YARD_M
 }
 
 export function snowballGroundLift(x: number, y: number, map = YARD_MAP) {
-  return map.identity.id === "timber-pass" ? timberGround(x, y) : 0;
+  return isHighlandMap(map.identity.id) ? timberGround(x, y) : 0;
 }
 
 export function unprojectCourt(x: number, y: number, sport?: SportId, map = YARD_MAP) {

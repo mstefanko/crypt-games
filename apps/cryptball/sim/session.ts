@@ -48,7 +48,7 @@ import { isSportId, isSnowballSport, sportTeamSize, isCooperativeSport, sportHas
 import { clearSnowTeamInput, resetDodge } from "./modes/crypt-dodge";
 import { validSnowTeamRoster } from "./modes/crypt-dodge/spec";
 import { YARD_MAP, resolveSnowballMap, type CompiledSnowballMap } from "./modes/snowball/maps";
-export { getSnowballMap, resolveSnowballMap } from "./modes/snowball/maps";
+export { getFrostwoodMap, getSnowballMap, resolveSnowballMap } from "./modes/snowball/maps";
 export type { CompiledSnowballMap, SnowballMapId, SnowballMapIdentity } from "./modes/snowball/maps";
 import { clearSnowballInput, isSnowballId } from "./modes/snowball";
 export * from "./modes/snowball/spec";
@@ -107,7 +107,7 @@ export function createInitialState(
     throw Error("Unsupported Snowball map for sport");
   const map = isSnowballSport(sportId) ? snowballMap ?? YARD_MAP : undefined;
   if (typeof snowballConcealment !== "boolean" || (snowballConcealment && !supportsSnowballSight(map)))
-    throw Error("Snowball concealment requires Lantern Lodge or Timber Pass");
+    throw Error("Snowball concealment requires Lantern Lodge or Timber Pass or Frostwood");
   if (map && !(sportId === "snowball" ? map.royale[roster.length] : map.teams[roster.length / 2]))
     throw Error("Unsupported Snowball roster for map");
   const localTeam = snowballTeam ?? 0;

@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../sim/modes/snowball/maps/types";
 import { snowballSoleLift } from "../sim/modes/snowball/body-height";
 import { FIXED } from "../sim/rules";
 import { coverContact, type Point } from "../sim/modes/snowball/geometry";
@@ -24,9 +25,9 @@ export function snowballConcealmentViewer(state: Observation) {
   if (health > 0) return state.players.find(player => player.id === id);
 }
 
-/** Timber Pass uses scene geometry for the player view and sight tests for bots. */
+/** Highland maps use scene geometry for the player view and sight tests for bots. */
 function snowballSightViewer(state: Observation) {
-  if (state.snowballMap?.id === "timber-pass") return;
+  if (isHighlandMap(state.snowballMap?.id)) return;
   return snowballConcealmentViewer(state);
 }
 

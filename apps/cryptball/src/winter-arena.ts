@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../sim/modes/snowball/maps/types";
 import type { CryptballEvent } from "./contract";
 import { YARD_MAP, type SnowballCover } from "../sim/modes/snowball/maps";
 import { snowballCoverColors, snowballCoverFootprint, snowballOpeningFootprint } from "./snowball-map-view";
@@ -12,7 +13,7 @@ import type { WinterContact } from "./snowball-visuals";
 import { paintClassicBanks, paintClassicCrossing, paintClassicLamps } from "./winter-arena-art";
 import type { ViewportRect } from "./viewport";
 import { ClassicLodgeArt, classicTimberFace, shadeClassicTimberSnow } from "./snowball-lodge-classic";
-import { OPEN_YARD_MAP_ID, TIMBER_PASS_MAP_ID, lodgeCoverType, lodgeLayout, lodgeWallSections, villageGround, villageProjection } from "./snowball-lodge-layout";
+import { OPEN_YARD_MAP_ID, lodgeCoverType, lodgeLayout, lodgeWallSections, villageGround, villageProjection } from "./snowball-lodge-layout";
 import { paintTimberFir, paintTimberGround, timberBoundary, timberEdgeFirs } from "./snowball-lodge-timber";
 
 const project = (x: number, y: number) => projectCourt(x, y, "snowball");
@@ -99,7 +100,7 @@ export class WinterArena {
   private lodge?: ClassicLodgeArt;
 
   get isLodge() { return !!this.lodge; }
-  get isTimber() { return this.map.identity.id === TIMBER_PASS_MAP_ID; }
+  get isHighland() { return isHighlandMap(this.map.identity.id); }
   loadLodgeArt() { return this.backdrop.renderable ? this.lodge?.ready() : undefined; }
 
   constructor(private atlas: AtlasLoader, actors: Container, readonly map = YARD_MAP) {
@@ -239,7 +240,7 @@ export class WinterArena {
     });
     const layout = lodgeLayout(this.map);
     const expanded = this.map.identity.id === OPEN_YARD_MAP_ID;
-    const timber = this.isTimber;
+    const timber = this.isHighland;
     const decorated = expanded || !!layout;
     const boundary = timber ? timberBoundary(this.map) : villageGround(this.map);
     ground.poly(polygon(boundary)).fill({ color: snowballCoverColors.ground, alpha: decorated ? .51 : 1 })

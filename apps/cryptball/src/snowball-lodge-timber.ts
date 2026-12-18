@@ -63,6 +63,25 @@ export function paintTimberGround(map: CompiledSnowballMap, face: Face, boundary
     flat(face, [a, b, inset(u, v, .086), inset(x, y, .086)], 0xe6edf4, .018);
   }
 
+  // These paths follow the authored clearings. Generated cover can cross them.
+  if (map.identity.id === "timber-pass") paintPassTrails(map, face);
+
+  for (const prop of map.cover) {
+    const style = timberCoverType(prop);
+    if (!style) continue;
+    const { x, y, width, depth } = prop;
+    const w = width / 2, d = depth / 2;
+    const apron: PlotPoint[] = [[x - w - 7, y - d], [x - w * .5, y - d - 6],
+      [x + w * .63, y - d - 4], [x + w + 10, y - d * .25],
+      [x + w + 6, y + d + 5], [x - w + 2, y + d + 7], [x - w - 8, y + d * .5]];
+    const material = style === "stall" ? 0xdab89e : y > 90 ? 0xb4cada : style === "pine" ? 0xadbecd : 0xb6c0d1;
+    for (let i = 0; i < apron.length; i++) {
+      flat(face, [[x, y], apron[i]!, apron[(i + 1) % apron.length]!], material, .039);
+    }
+  }
+}
+
+function paintPassTrails(map: CompiledSnowballMap, face: Face) {
   for (const trace of [
     [[-292, -132], [-259, -91], [-283, -53], [-279, -3]],
     [[237, -208], [199, -161], [216, -91], [225, -30]],
@@ -100,20 +119,6 @@ export function paintTimberGround(map: CompiledSnowballMap, face: Face, boundary
       [x - 5, y - 2 * dir]], 0xc4e3ee, .036);
     flat(face, [[x - 3, y - 3 * dir], [x + 13, y - 8 * dir], [x + 5, y - 4 * dir]], 0xaed4e8, .037);
     flat(face, [[x + 8, y + 11 * dir], [x + 24, y + 8 * dir], [x + 15, y + 13 * dir]], 0x6ba4ca, .036);
-  }
-
-  for (const prop of map.cover) {
-    const style = timberCoverType(prop);
-    if (!style) continue;
-    const { x, y, width, depth } = prop;
-    const w = width / 2, d = depth / 2;
-    const apron: PlotPoint[] = [[x - w - 7, y - d], [x - w * .5, y - d - 6],
-      [x + w * .63, y - d - 4], [x + w + 10, y - d * .25],
-      [x + w + 6, y + d + 5], [x - w + 2, y + d + 7], [x - w - 8, y + d * .5]];
-    const material = style === "stall" ? 0xdab89e : y > 90 ? 0xb4cada : style === "pine" ? 0xadbecd : 0xb6c0d1;
-    for (let i = 0; i < apron.length; i++) {
-      flat(face, [[x, y], apron[i]!, apron[(i + 1) % apron.length]!], material, .039);
-    }
   }
 }
 

@@ -3,6 +3,7 @@ import type { CommandFrame, Player } from "../../contract";
 import { FIXED as F, headingVector, RULES } from "../../rules";
 import { clampSnowballPoint } from "./boundary";
 import { coverTime, type Point } from "./geometry";
+import { isHighlandMap } from "./maps/types";
 import { routeSnowballModular } from "./navigation";
 import { TRAVERSAL_EXIT, TRAVERSAL_RECOVERY_TICKS, traversalPath } from "./navigation-geometry";
 import { timberGround } from "./terrain";
@@ -54,7 +55,7 @@ export function snowballGroundSpeed(p: Player, pace: GroundPace) {
 
 /** Sample the grade one world unit ahead in the runner's direction. */
 export function snowballUphillScale(p: Point, direction: Point, map: CompiledSnowballMap) {
-  if (map.identity.id !== "timber-pass") return 1;
+  if (!isHighlandMap(map.identity.id)) return 1;
   const x = p.x / F, y = p.y / F;
   const rise = timberGround(x + direction.x, y + direction.y) - timberGround(x, y);
   return 1 - Math.min(0.18, Math.max(0, rise) * 0.6);

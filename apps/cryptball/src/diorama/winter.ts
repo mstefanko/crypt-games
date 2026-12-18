@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../../sim/modes/snowball/maps/types";
 import { YARD_MAP, type SnowballCover } from "../../sim/modes/snowball/maps";
 import { projectCourt } from "../projection";
 import { snowballCoverColors, snowballOpeningFootprint } from "../snowball-map-view";
@@ -23,7 +24,7 @@ import { buildTrialField, buildWinterYard, winterMaterial } from "./winter-yard"
 
 import { buildLanternLodge, lodgeWorldProject } from "./lantern-lodge";
 import type { LodgeKit } from "./lodge-kit";
-import { lodgeLayout, OPEN_YARD_MAP_ID, TIMBER_PASS_MAP_ID, villageGround } from "../snowball-lodge-layout";
+import { lodgeLayout, OPEN_YARD_MAP_ID, villageGround } from "../snowball-lodge-layout";
 import { timberArtLift } from "./timber-relief";
 
 const maskLimit = SNOWBALL_SEATS + Math.max(SNOWBALL_MAX_SHOTS, SNOW_TEAM_BALL_LIMIT);
@@ -233,7 +234,7 @@ function createMapCourt(scene: Scene, poses: ReadonlyMap<string, PoseBounds>, ma
   const project = lodgeWorldProject((x, y) => projectCourt(x, y, "snowball", map));
   const layout = lodgeLayout(map);
   const outdoor = map.identity.id === OPEN_YARD_MAP_ID;
-  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
+  const timber = isHighlandMap(map.identity.id);
   const decorated = !!layout || outdoor;
   const alignField = decorated ? buildTrialField(court, paint, map) : undefined;
   // Timber's packed rim is part of its draped trail mesh.

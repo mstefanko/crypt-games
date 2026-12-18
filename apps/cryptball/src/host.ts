@@ -45,7 +45,8 @@ import { GUARDIAN_RULES } from "../sim/modes/crypt-guardian/spec";
 import { reviveTarget } from "../sim/modes/crypt-guardian/damage";
 import { SNOWBALL_CHARGE_TICKS, SNOWBALL_DEAD_ZONE, snowballDodgePhase } from "../sim/modes/snowball/spec";
 import { DODGE } from "../sim/modes/crypt-dodge/spec";
-import { getSnowballMap as getLocalSnowballTrialMap, type SnowballMapId } from "../sim/modes/snowball/maps";
+import { getFrostwoodMap, getSnowballMap as getLocalSnowballTrialMap, type SnowballMapId } from "../sim/modes/snowball/maps";
+import { FROSTWOOD_SEEDS, isHighlandMap } from "../sim/modes/snowball/maps/types";
 import { isNewMode, modeStatus, snowballLocalStatus, SnowballPossessionGuide } from "./new-mode-presentation";
 import { CourtTouchControls } from "./touch-controls";
 import { ownControlSwitched, eligibleTouchTeammates } from "./control-events";
@@ -70,13 +71,20 @@ import type { Lobby } from "../protocol";
 import { renderVictoryPanel } from "./victory-panel";
 import { renderSnowballFinale, snowballFinale, snowballFinishLabel } from "./snowball-finale";
 
+const FROSTWOOD_LABEL = "Frostwood";
 const snowballTrialOptions = [
   ["yard", "Yard"],
   ["open-yard", "Expanded Yard"],
   ["lantern-lodge", "Lantern Lodge"],
   ["timber-pass", TIMBER_PASS_LABEL],
+  ["frostwood", FROSTWOOD_LABEL],
 ] as const satisfies readonly (readonly [SnowballMapId, string])[];
 type SnowballTrialChoice = typeof snowballTrialOptions[number][0];
+
+function highlandMapLabel(map: Observation["snowballMap"]) {
+  if (map?.id === "frostwood") return `${FROSTWOOD_LABEL} · Seed ${map.revision}`;
+  if (map?.id === "timber-pass") return TIMBER_PASS_LABEL;
+}
 
 export async function mountCryptball() {
   const game = document.querySelector<HTMLElement>("#game")!,
@@ -88,16 +96,22 @@ export async function mountCryptball() {
   const status = document.querySelector<HTMLElement>("#match-status")!;
   const openingGuide = createOpeningGuide(game, status);
   const snowballGuide = new SnowballPossessionGuide();
-  const characterAnnouncement = document.createElement("div");
-  characterAnnouncement.className = "visually-hidden";
-  characterAnnouncement.setAttribute("role", "status");
-  game.append(characterAnnouncement);
-  const announceCharacter = (message: string) => { characterAnnouncement.textContent = message; };
+  const setupAnnouncement = document.createElement("div");
+  setupAnnouncement.className = "visually-hidden";
+  setupAnnouncement.setAttribute("role", "status");
+  game.append(setupAnnouncement);
+  const announceSetup = (message: string) => { setupAnnouncement.textContent = message; };
   const launchParams = new URL(location.href).searchParams;
   const requestedSport = launchParams.get("sport");
   const snowballTrial = launchParams.get("snowballTrial") === "1";
   const concealmentTrial = snowballTrial && launchParams.get("snowballConcealment") === "1";
-  let snowballTrialChoice: SnowballTrialChoice = "yard";
+  const seedParam = launchParams.get("snowballSeed");
+  const requestedFrostwoodSeed = snowballTrial && seedParam && /^[1-9]\d*$/.test(seedParam)
+    ? FROSTWOOD_SEEDS.find(seed => seed === Number(seedParam)) : undefined;
+  let snowballTrialChoice: SnowballTrialChoice = requestedFrostwoodSeed === undefined ? "yard" : "frostwood";
+  let frostwoodSeed = requestedFrostwoodSeed;
+  const selectedFrostwoodSeed = () =>
+    frostwoodSeed ??= FROSTWOOD_SEEDS[Math.floor(Math.random() * FROSTWOOD_SEEDS.length)]!;
   const rendererOverride = courtPreference(launchParams.get("renderer"));
   let sportId: SportId = isSportId(requestedSport)
     ? requestedSport
@@ -1059,7 +1073,7 @@ export async function mountCryptball() {
     if (url.href !== location.href) history.replaceState(null, "", url);
   }
   function title() {
-    snowballTrialChoice = "yard";
+    if (snowballTrialChoice !== "frostwood") snowballTrialChoice = "yard";
     if (isSnowballSport(sportId)) { sportId = "snowball"; snowballSide = 0; preferredOnlineSide = undefined; }
     releaseLandscape();
     if (friendsSession) {
@@ -1940,7 +1954,7 @@ export async function mountCryptball() {
       color: teams ? DEFAULT_TEAM_IDS[local ? snowballSide : preferredOnlineSide ?? 0] : snowballSeatColor(0),
       uniformLabel: local ? undefined : "Uniform assigned at the court",
       onSkin(skin) { prefs.skin = skin; save(); },
-      announce: announceCharacter,
+      announce: announceSetup,
     });
   }
   function snowballTrialMapOptions() {
@@ -1949,6 +1963,34 @@ export async function mountCryptball() {
     const legend = document.createElement("legend");
     legend.textContent = "Local trial map";
     group.append(legend);
+    const seeds = document.createElement("div");
+    seeds.className = "frostwood-seed";
+    seeds.hidden = snowballTrialChoice !== "frostwood";
+    const seedLabel = document.createElement("label");
+    seedLabel.textContent = "Seed";
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Frostwood seed");
+    for (const seed of FROSTWOOD_SEEDS) select.add(new Option(String(seed), String(seed)));
+    select.value = String(selectedFrostwoodSeed());
+    function syncSeedAddress() {
+      const url = new URL(location.href);
+      if (snowballTrialChoice === "frostwood") url.searchParams.set("snowballSeed", select.value);
+      else url.searchParams.delete("snowballSeed");
+      if (url.href !== location.href) history.replaceState(history.state, "", url);
+    }
+    select.onchange = () => {
+      frostwoodSeed = Number(select.value);
+      syncSeedAddress();
+    };
+    seedLabel.append(select);
+    const shuffle = button("Shuffle seed", () => {
+      const alternatives = FROSTWOOD_SEEDS.filter(seed => seed !== frostwoodSeed);
+      frostwoodSeed = alternatives[Math.floor(Math.random() * alternatives.length)]!;
+      select.value = String(frostwoodSeed);
+      syncSeedAddress();
+      announceSetup(`Frostwood seed ${frostwoodSeed}`);
+    });
+    seeds.append(seedLabel, shuffle);
     for (const [id, label] of snowballTrialOptions) {
       const choice = document.createElement("label");
       const radio = document.createElement("input");
@@ -1957,11 +1999,17 @@ export async function mountCryptball() {
       radio.value = id;
       radio.checked = snowballTrialChoice === id;
       radio.setAttribute("aria-label", label);
-      radio.onchange = () => { if (radio.checked) snowballTrialChoice = id; };
+      radio.onchange = () => {
+        if (!radio.checked) return;
+        snowballTrialChoice = id;
+        seeds.hidden = id !== "frostwood";
+        syncSeedAddress();
+      };
       const text = document.createElement("span");
       const caption = document.createElement("small");
       caption.id = `snowball-trial-${id}-caption`;
       caption.textContent = id === "timber-pass" ? "Walkable hills"
+        : id === "frostwood" ? "Seeded hills"
         : id === "lantern-lodge" && concealmentTrial ? CONCEALMENT_LABEL
         : id === "yard" ? "Default" : "Experimental";
       radio.setAttribute("aria-describedby", caption.id);
@@ -1969,6 +2017,7 @@ export async function mountCryptball() {
       choice.append(radio, text);
       group.append(choice);
     }
+    group.append(seeds);
     return group;
   }
   function snowballSetup(mode: "match" | "practice") {
@@ -2298,7 +2347,7 @@ export async function mountCryptball() {
             appearance.skin = prefs.skin = skin;
             save();
           },
-          announce: announceCharacter,
+          announce: announceSetup,
         }), roster);
       }
     }
@@ -2306,6 +2355,7 @@ export async function mountCryptball() {
       const link = new URL(location.href);
       link.searchParams.delete("snowballTrial");
       link.searchParams.delete("snowballConcealment");
+      link.searchParams.delete("snowballSeed");
       link.searchParams.set("room", lobby.roomId);
       link.searchParams.set("sport", lobby.sportId);
       const copy = button("Copy invite", () => {
@@ -2655,10 +2705,11 @@ export async function mountCryptball() {
       online = null;
     }
     if (newGuardian) guardianSeed = (guardianSeed + 0x9e3779b9) >>> 0;
-    const trialMap = snowballTrial && isSnowballSport(sportId) && snowballTrialChoice !== "yard"
-      ? getLocalSnowballTrialMap(snowballTrialChoice) : undefined;
-    const timberPass = trialMap?.identity.id === "timber-pass";
-    const concealment = timberPass || (trialMap?.identity.id === "lantern-lodge" && concealmentTrial);
+    const choice = snowballTrial && isSnowballSport(sportId) ? snowballTrialChoice : "yard";
+    const trialMap = choice === "frostwood" ? getFrostwoodMap(selectedFrostwoodSeed())
+      : choice === "yard" ? undefined : getLocalSnowballTrialMap(choice);
+    const concealment = isHighlandMap(trialMap?.identity.id) ||
+      (trialMap?.identity.id === "lantern-lodge" && concealmentTrial);
     session = createCryptballSession({
       mode, sportId, teamIds: localTeams(), seed: guardianSeed,
       ...(sportId === "snowball-teams" && { snowballTeam: snowballSide }),
@@ -2690,8 +2741,8 @@ export async function mountCryptball() {
     startingReady = false;
     court.beginWarmup();
     menu(mode === "practice" && isSnowballSport(sportId) ? "Opening practice" : "Get ready",
-      timberPass ? TIMBER_PASS_LABEL
-        : observation.snowballConcealment ? `${CONCEALMENT_LABEL} · Lantern Lodge` : "Opening the stadium…", []);
+      highlandMapLabel(observation.snowballMap) ??
+        (observation.snowballConcealment ? `${CONCEALMENT_LABEL} · Lantern Lodge` : "Opening the stadium…"), []);
     localMusicMatch++;
     audio.resetMatch();
     observeMusic();
@@ -2718,9 +2769,9 @@ export async function mountCryptball() {
     releaseTrialMouse();
     lifecycle.pause();
     audio.engine.pause();
-    const timberPass = observation.snowballMap?.id === "timber-pass";
-    const viewer = timberPass ? snowballConcealmentViewer(observation) : undefined;
-    const description = timberPass ? viewer ? `${TIMBER_PASS_LABEL} · ${timberPassArea(viewer.y)}` : TIMBER_PASS_LABEL
+    const mapLabel = highlandMapLabel(observation.snowballMap);
+    const viewer = mapLabel ? snowballConcealmentViewer(observation) : undefined;
+    const description = mapLabel ? viewer ? `${mapLabel} · ${timberPassArea(viewer.y)}` : mapLabel
       : observation.snowballConcealment ? CONCEALMENT_LABEL : "Your match is paused.";
     menu("Time out", description, [
       ["Resume", resume],
@@ -2736,7 +2787,7 @@ export async function mountCryptball() {
       ["Settings", () => settings("pause")],
       ["Title", title],
     ]);
-    if (sportId === "snowball-teams" && !timberPass)
+    if (sportId === "snowball-teams" && !mapLabel)
       overlay.querySelector(".menu-actions")?.before(snowballCameraOption("snowballTeamFollow", true));
     addCameraControl(true);
     addPauseDetails();
@@ -3082,12 +3133,14 @@ export async function mountCryptball() {
         : !mine ? online?.sittingOut ? "Sitting out this match" : "Watching"
         : !mine.health ? "0/3 HP · Out · spectating"
         : action ? `${mine.health}/3 HP · ${action}` : `${mine.health}/3 HP`;
-      const timberPass = state.snowballMap?.id === "timber-pass";
-      const viewer = timberPass ? snowballConcealmentViewer(state) : undefined;
-      const label = timberPass ? viewer ? timberPassArea(viewer.y) : TIMBER_PASS_LABEL
-        : state.snowballConcealment ? CONCEALMENT_LABEL : "";
+      const mapLabel = highlandMapLabel(state.snowballMap);
+      const viewer = mapLabel ? snowballConcealmentViewer(state) : undefined;
+      const district = viewer && timberPassArea(viewer.y);
+      const label = state.snowballMap?.id === "frostwood"
+        ? [mapLabel, district].filter(Boolean).join(" · ")
+        : district || mapLabel || (state.snowballConcealment ? CONCEALMENT_LABEL : "");
       const trialSummary = label ? `${label} · ${summary}` : summary;
-      if ((timberPass || crossingCue || predicted.player?.slideTicks || predicted.player?.slideRecovery) &&
+      if ((mapLabel || crossingCue || predicted.player?.slideTicks || predicted.player?.slideRecovery) &&
           modeSummary.textContent !== trialSummary) hudGeometry = undefined;
       writeText(modeSummary, trialSummary);
       // Use the same input tick for the release guide and the text prompt.
@@ -3566,7 +3619,7 @@ export async function mountCryptball() {
         : s.winner === "draw"
           ? "A worthy draw"
           : `${TEAMS[s.teamIds[s.winner === 1 ? 1 : 0]].name} take the crown`,
-      s.snowballMap?.id === "timber-pass" ? `${TIMBER_PASS_LABEL} · ${finish}` : finish,
+      [highlandMapLabel(s.snowballMap), finish].filter(Boolean).join(" · "),
       [
         [
           s.guardian ? "Retry Guardian" : shuffle ? "Next activity" : "Rematch",
@@ -4019,14 +4072,14 @@ export async function mountCryptball() {
       screen === "settings" && returnScreen === "pause";
   }
   function wantsFollow(state: typeof observation) {
-    if (state.snowballMap?.id === "timber-pass") return !online;
+    if (isHighlandMap(state.snowballMap?.id)) return !online;
     return (!online || online.hasLocalControl) && (state.sportId === "snowball" ? !prefs.snowballOverview :
       state.sportId === "snowball-teams" && prefs.snowballTeamFollow);
   }
   function followPlayer(state: typeof observation) {
     if (!isSnowballSport(state.sportId) || (!wantsFollow(state) && cameraZoom <= 1) ||
       state.phase === "results" || ["results", "finishing"].includes(screen) ||
-      online && (state.snowballMap?.id === "timber-pass" || online.spectator || online.status !== "joined") ||
+      online && (isHighlandMap(state.snowballMap?.id) || online.spectator || online.status !== "joined") ||
       !(state.snowball?.athletes[state.controlledId]?.health ?? state.dodge?.athletes[state.controlledId]?.lives)) return;
     return state.players.find(player => player.id === state.controlledId);
   }
@@ -4169,7 +4222,7 @@ export async function mountCryptball() {
     performanceDiagnostics.dispose();
     friendsSession?.disconnectForReload();
     friendsPanel.remove();
-    characterAnnouncement.remove();
+    setupAnnouncement.remove();
     game.removeAttribute("data-moves");
     modeHud.remove(); moves.element.remove(); snowButtons.remove(); localSnowStatus.remove();
     touchCues.remove();

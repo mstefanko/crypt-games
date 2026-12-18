@@ -1,3 +1,4 @@
+import { isHighlandMap } from "../../sim/modes/snowball/maps/types";
 import {
   Box3, BoxGeometry, CircleGeometry, Color, CylinderGeometry, DodecahedronGeometry,
   DoubleSide, Group, Mesh, MeshStandardMaterial, PlaneGeometry, Ray, RingGeometry, Vector3,
@@ -464,7 +465,7 @@ export function createTrialField(scene: Scene, sport: SportId, map: CompiledSnow
   const meshes = fieldMeshes(root);
   const solids: Box3[] = [];
   const winter = isSnowballSport(sport);
-  const ground = winter && map.identity.id === "timber-pass" ? timberGround : flatGround;
+  const ground = winter && isHighlandMap(map.identity.id) ? timberGround : flatGround;
   if (winter) buildSnow(root, meshes, map, ground, solids);
   else buildHall(root, meshes, sport as HallSport, solids);
   const guardian = sport === "crypt-guardian" ? buildGuardian(root, meshes) : undefined;

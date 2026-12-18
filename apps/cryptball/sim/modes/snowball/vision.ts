@@ -6,6 +6,7 @@ import { snowballSoleLift } from "./body-height";
 import { snowballContains } from "./boundary";
 import type { Point } from "./geometry";
 import { resolveSnowballMap, type CompiledSnowballMap, type SnowballBlocker } from "./maps";
+import { isHighlandMap } from "./maps/types";
 import { traversalPath } from "./navigation-geometry";
 import { SNOWBALL_CLOCK_TICKS, SNOWBALL_DUCK_HEIGHT, SNOWBALL_STANDING_HEIGHT, SNOW_BODY_RADIUS } from "./spec";
 import { timberGround } from "./terrain";
@@ -35,11 +36,11 @@ function eyeHeight(s: Observation, p: Player) {
 
 // Clip the ray's parameter interval to the three closed slabs. Tangencies
 // count as opaque. Openings are gaps between solids, including for long rays.
-function opaqueBetween(a: SightPoint, b: SightPoint, { rect, height }: SnowballBlocker, timber: boolean) {
+function opaqueBetween(a: SightPoint, b: SightPoint, { rect, height }: SnowballBlocker, highland: boolean) {
   if (Math.max(a.x, b.x) < rect.x || Math.min(a.x, b.x) > rect.x + rect.width ||
       Math.max(a.y, b.y) < rect.y || Math.min(a.y, b.y) > rect.y + rect.height) return false;
   // Cover is grounded at its centre, like the rendered prop.
-  const top = height + (timber ? F * timberGround(
+  const top = height + (highland ? F * timberGround(
     (rect.x + rect.width / 2) / F, (rect.y + rect.height / 2) / F,
   ) : 0);
   if (Math.min(a.z, b.z) > top) return false;
@@ -62,12 +63,12 @@ function opaqueBetween(a: SightPoint, b: SightPoint, { rect, height }: SnowballB
 }
 
 function canSee(s: Observation, viewer: Player, actor: Player, map: CompiledSnowballMap) {
-  const timber = map.identity.id === "timber-pass";
+  const highland = isHighlandMap(map.identity.id);
   const atEye = (p: Player): SightPoint => ({
-    x: p.x, y: p.y, z: eyeHeight(s, p) + (timber ? F * timberGround(p.x / F, p.y / F) : 0),
+    x: p.x, y: p.y, z: eyeHeight(s, p) + (highland ? F * timberGround(p.x / F, p.y / F) : 0),
   });
   const eye = atEye(viewer), head = atEye(actor);
-  const clear = (sample: SightPoint) => !map.blockers.some(blocker => opaqueBetween(eye, sample, blocker, timber));
+  const clear = (sample: SightPoint) => !map.blockers.some(blocker => opaqueBetween(eye, sample, blocker, highland));
   if (clear(head)) return true;
   const side = normalized(viewer.y - actor.y, actor.x - viewer.x);
   const offsetX = Math.round(side.x * 4 * F), offsetY = Math.round(side.y * 4 * F);
@@ -153,7 +154,8 @@ function legalSighting(point: Point, map: CompiledSnowballMap) {
 }
 
 export function supportsSnowballSight(map: CompiledSnowballMap | undefined) {
-  return map?.identity.id === "lantern-lodge" || map?.identity.id === "timber-pass";
+  const id = map?.identity.id;
+  return id === "lantern-lodge" || isHighlandMap(id);
 }
 
 export function validateSnowballConcealment(s: Observation, legacy: boolean) {

@@ -1131,19 +1131,19 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   color: #fff4e1;
 }
 .snowball-trial-maps {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  width: min(440px, 100%);
+  flex-wrap: wrap;
+  width: min(540px, 100%);
   min-width: 0;
 }
-.snowball-trial-setup:has(.snowball-trial-maps input[value="timber-pass"]:checked) > .snow-camera-shortcut {
+.snowball-trial-setup:has(.snowball-trial-maps input:is([value="timber-pass"], [value="frostwood"]):checked) > .snow-camera-shortcut {
   display: none;
 }
-.snowball-trial-maps label {
+.snowball-trial-maps > label {
+  flex: 1 0 84px;
   position: relative;
   display: grid;
 }
-.snowball-trial-maps input {
+.snowball-trial-maps input[type="radio"] {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1152,7 +1152,7 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   opacity: 0;
   cursor: pointer;
 }
-.snowball-trial-maps label > span {
+.snowball-trial-maps > label > span {
   display: grid;
   align-content: center;
   gap: 2px;
@@ -1181,8 +1181,14 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   color: #c1d4db;
   font-size: 10px;
 }
-.snow-side-choice { display: flex; align-items: center; justify-content: center; gap: 8px; }
-.snow-side-choice select {
+.frostwood-seed { flex-basis: 100%; margin-top: 3px; }
+.frostwood-seed:not([hidden]), .frostwood-seed label, .snow-side-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.frostwood-seed select, .snow-side-choice select {
   min-height: 44px;
   min-width: 96px;
   border: 1px solid #76959e;
@@ -1192,7 +1198,9 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   padding: 4px 8px;
   font: inherit;
 }
-.snow-side-choice select:focus-visible { outline: 2px solid #fff0d3; outline-offset: 3px; }
+.frostwood-seed select { min-width: 64px; }
+.frostwood-seed button { min-height: 44px; }
+:is(.snow-side-choice, .frostwood-seed) select:focus-visible { outline: 2px solid #fff0d3; outline-offset: 3px; }
 @media (max-height: 560px) {
   .snow-character-select {
     --snow-portrait-height: 132px;
@@ -1204,8 +1212,8 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   #overlay.snowball-trial-setup h2 { font-size: 22px; }
   #overlay.snowball-trial-setup > p:not(.eyebrow) { font-size: 12px; }
   .snowball-trial-setup .snow-character-select {
-    --snow-portrait-height: 84px;
-    --snow-stage-height: 98px;
+    --snow-portrait-height: 64px;
+    --snow-stage-height: 76px;
   }
   .snowball-trial-setup .snow-character-stage { padding-block: 4px; }
   .snowball-trial-setup .snow-character-portrait { margin-bottom: 3px; }
@@ -1218,6 +1226,9 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
   }
   .snowball-trial-setup .snow-uniform { padding: 3px 8px 5px; }
   .snowball-trial-setup .snow-mode-options { padding-top: 2px; padding-bottom: 3px; }
+  .snowball-trial-maps { gap: 4px; padding-inline: 0; }
+  .snowball-trial-maps > label > span { padding-inline: 1px; }
+  .snowball-trial-maps small { font-size: 9px; }
 }
 @media (max-height: 450px) and (min-width: 550px) {
   #overlay.snow-character-setup {
@@ -1244,7 +1255,11 @@ body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-are
     gap: 5px 14px;
   }
   #overlay.snowball-trial-setup > p:not(.eyebrow) { font-size: 12px; }
-  .snowball-trial-setup > .snow-character-select { grid-row: 1 / 6; }
+  .snowball-trial-setup > .snow-character-select {
+    grid-row: 1 / 6;
+    --snow-portrait-height: 76px;
+    --snow-stage-height: 104px;
+  }
   .snowball-trial-setup > .snowball-trial-maps {
     grid-column: 2;
     grid-row: 6 / 8;

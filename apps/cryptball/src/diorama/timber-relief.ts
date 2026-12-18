@@ -1,9 +1,9 @@
+import { isHighlandMap } from "../../sim/modes/snowball/maps/types";
 import { artPoint, DEPTH_SCALE, LIFT_SCALE } from "@onepage/game-runtime-three";
 import type { Matrix4, Vector3 } from "three";
 import type { CompiledSnowballMap } from "../../sim/modes/snowball/maps";
 import { timberGround } from "../../sim/modes/snowball/terrain";
 import { unprojectCourt } from "../projection";
-import { TIMBER_PASS_MAP_ID } from "../snowball-lodge-layout";
 import { tint } from "./winter-mesh";
 
 export type GroundLift = (x: number, y: number) => number;
@@ -11,7 +11,7 @@ export type GroundLift = (x: number, y: number) => number;
 const artLifts = new WeakMap<CompiledSnowballMap, GroundLift>();
 
 export function timberArtLift(map?: CompiledSnowballMap): GroundLift | undefined {
-  if (map?.identity.id !== TIMBER_PASS_MAP_ID) return;
+  if (!map || !isHighlandMap(map.identity.id)) return;
   let lift = artLifts.get(map);
   if (!lift) {
     lift = (x, y) => {

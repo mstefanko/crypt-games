@@ -1,6 +1,6 @@
+import { isHighlandMap } from "../../sim/modes/snowball/maps/types";
 import { YARD_MAP } from "../../sim/modes/snowball/maps";
 import { snowballStandardBlend, snowballVistaRear } from "../snowball-camera";
-import { TIMBER_PASS_MAP_ID } from "../snowball-lodge-layout";
 import { Vector3 } from "three";
 import { STANDARD_CAMERA, type CameraBasis } from "@onepage/game-runtime-three/camera-basis";
 import { paintingAdjustment, paintingVertex } from "./winter-painting";
@@ -57,7 +57,7 @@ function snowAt(x: number, y: number) {
 
 function surface(paint?: Texture, map = YARD_MAP) {
   const terrain = new WinterMesh();
-  const timber = map.identity.id === TIMBER_PASS_MAP_ID;
+  const timber = isHighlandMap(map.identity.id);
   // Snow bands are already in art space. Bypass the tapered court mapping,
   // whose inverse becomes singular far beyond the playable rear edge.
   const snowPlane = ([x, y, lift]: Point): Point => [x, lift * LIFT_SCALE, y * DEPTH_SCALE];
@@ -417,7 +417,7 @@ export function buildWinterYard(group: Group, paint?: WinterPaint) {
 export function buildTrialField(group: Group, paint: WinterPaint | undefined, map: typeof YARD_MAP) {
   const { field, align } = surface(paint?.snow, map);
   group.add(field);
-  if (paint && map.identity.id !== TIMBER_PASS_MAP_ID) {
+  if (paint && !isHighlandMap(map.identity.id)) {
     const grove = new WinterMesh(([x, y, h]) => {
       const foot = projectCourt(x, y, "snowball", map);
       return [foot.x, h * LIFT_SCALE, foot.y * DEPTH_SCALE];
