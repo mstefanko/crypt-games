@@ -95,6 +95,7 @@ export class SnowballInput {
   private aimSource?: Source;
   private cursor?: Point;
   private mouseUp?: Point;
+  private trialReleaseHeading?: number;
   private padHeading?: number;
   private previousPadAim?: Point;
   private intentionalPadAim?: Point;
@@ -118,6 +119,7 @@ export class SnowballInput {
     this.fakeRecovery = undefined;
     this.waitingForBallUntil = undefined;
     this.padHeading = this.touchHeading = undefined;
+    this.trialReleaseHeading = undefined;
     this.clearPack();
   }
 
@@ -157,7 +159,7 @@ export class SnowballInput {
     this.aimSource = "touch";
   }
 
-  setPrimary(source: Source, held: boolean, point?: Point) {
+  setPrimary(source: Source, held: boolean, point?: Point, heading?: number) {
     if (held) {
       if (this.held.has(source)) return;
       const aim = source === "key" && this.aimSource === "pointer" ? "pointer" : source;
@@ -176,7 +178,10 @@ export class SnowballInput {
           this.suppressed = false;
           this.owner = undefined;
         }
-        else this.released = true;
+        else if (!this.released) {
+          this.released = true;
+          this.trialReleaseHeading = heading;
+        }
       }
     }
   }
@@ -198,6 +203,7 @@ export class SnowballInput {
     this.pressed = this.released = false;
     if (!keepAim) this.owner = undefined;
     this.mouseUp = undefined;
+    this.trialReleaseHeading = undefined;
     this.suppressed = this.held.size > 0;
     this.clearPack();
   }
@@ -228,7 +234,8 @@ export class SnowballInput {
     if (this.canFake(raw, confirmed, canControl, latched)) this.fakeRequested = true;
   }
 
-  aim(pointerHeading: (point: Point) => number, facing: number) {
+  aim(pointerHeading: (point: Point) => number, facing: number, trialHeading?: number) {
+    if (trialHeading !== undefined) return this.trialReleaseHeading ?? trialHeading;
     const source = this.owner ?? this.aimSource;
     const cursor = this.mouseUp ?? this.cursor;
     if (source === "pointer" && cursor) return pointerHeading(cursor);
@@ -333,6 +340,7 @@ export class SnowballInput {
     };
     this.pressed = this.released = false;
     this.mouseUp = undefined;
+    this.trialReleaseHeading = undefined;
     if (released) {
       this.comboGesture = false;
       this.owner = undefined;

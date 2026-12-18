@@ -13,6 +13,7 @@ import { loadRoster } from "./alpine-roster";
 import type { PoseBounds } from "./pose-bounds";
 import { createWinter } from "./winter";
 import { createArena } from "./arena";
+import { createTrialScene } from "./trial-scene";
 
 export const createCourt: CreateCourt = async (canvas, sport, signal, map = YARD_MAP) => {
   const winter = isSnowballSport(sport);
@@ -46,10 +47,13 @@ export const createCourt: CreateCourt = async (canvas, sport, signal, map = YARD
     throw new Error(gl.getProgramInfoLog(program) || "Court shader failed to link");
   };
   let disposed = false;
+  let trialScene: ReturnType<typeof createTrialScene> | undefined;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    try { stage.dispose(); } finally { kit?.dispose(); }
+    try { trialScene?.dispose(); } finally {
+      try { stage.dispose(); } finally { kit?.dispose(); }
+    }
   };
   try {
     const placeVista = addVista(scene, vista, winter, map);
@@ -77,10 +81,17 @@ export const createCourt: CreateCourt = async (canvas, sport, signal, map = YARD
           throw Error("Court surface is no longer available");
         }
         if (winter && observedSnowballMap(frame.state) !== map) throw Error("Court map changed");
-        placeVista(view);
-        const dropped = athletes(frame, view.basis);
-        scenery(frame, view);
-        stage.render(view, width, height);
+        let dropped = 0;
+        const controlled = view.trial && frame.state.players.find(player => player.id === frame.state.controlledId);
+        if (view.trial && controlled) {
+          trialScene ??= createTrialScene(renderer, sport, map);
+          trialScene.draw(frame, view.trial, controlled, width, height);
+        } else {
+          placeVista(view);
+          dropped = athletes(frame, view.basis);
+          scenery(frame, view);
+          stage.render(view, width, height);
+        }
         const { calls, triangles } = renderer.info.render;
         if (dropped !== Number(canvas.dataset.dropped)) canvas.dataset.dropped = String(dropped);
         if (calls !== Number(canvas.dataset.calls)) canvas.dataset.calls = String(calls);

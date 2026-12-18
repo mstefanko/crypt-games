@@ -5,6 +5,7 @@ import {
   snowballCameraPreference, snowballPresetValues, snowballScreenDirection, type CustomSnowballCamera, type SnowballCamera,
 } from "./snowball-camera";
 import { snowballCameraEditor } from "./snowball-camera-editor";
+import { TrialCamera, trialCameraLabels } from "./trial-camera";
 import { isSnowballSport, sportTeamSize } from "../sim/sports-spec";
 import { SNOWBALL_UNIFORMS, snowballSeatColor } from "../sim/snowball-colors";
 import { savedCourtToken } from "./online/connection";
@@ -42,7 +43,8 @@ import {
 } from "./session";
 import { GUARDIAN_RULES } from "../sim/modes/crypt-guardian/spec";
 import { reviveTarget } from "../sim/modes/crypt-guardian/damage";
-import { SNOWBALL_DEAD_ZONE, snowballDodgePhase } from "../sim/modes/snowball/spec";
+import { SNOWBALL_CHARGE_TICKS, SNOWBALL_DEAD_ZONE, snowballDodgePhase } from "../sim/modes/snowball/spec";
+import { DODGE } from "../sim/modes/crypt-dodge/spec";
 import { getSnowballMap as getLocalSnowballTrialMap, type SnowballMapId } from "../sim/modes/snowball/maps";
 import { isNewMode, modeStatus, snowballLocalStatus, SnowballPossessionGuide } from "./new-mode-presentation";
 import { CourtTouchControls } from "./touch-controls";
@@ -142,9 +144,10 @@ export async function mountCryptball() {
     const moveHalf = prefs.leftHanded ? "right" : "left";
     const actionHalf = prefs.leftHanded ? "left" : "right";
     if (touchMode) {
-      const actions = `${touchGuidance[sportId]} Drag the action finger to aim.`;
+      const actions = `${touchGuidance[sportId]} ${trialActive() ? "Use the turn buttons to aim." : "Drag the action finger to aim."}`;
       const sides = `Drag on the ${moveHalf} half to move. Use the ${actionHalf} half for actions, even with one finger.`;
-      return `${sides} ${actions} To dash, lift the movement thumb, touch near its starting ring again, and drag quickly. Tap an ally ring to pass when playable or switch off-ball. Tap the score to pause. Lift both fingers together to cancel a charge.`;
+      const switching = trialActive() ? "Use Switch to change athletes." : "Tap an ally ring to pass when playable or switch off-ball.";
+      return `${sides} ${actions} To dash, lift the movement thumb, touch near its starting ring again, and drag quickly. ${switching} Tap the score to pause. Lift both fingers together to cancel a charge.`;
     }
     return `WASD / arrows move · J / left mouse ${sport().controls.strike.toLowerCase()} · K / middle mouse ${sport().controls.pass.toLowerCase()} · Right-click to ${secondaryGuidance[sportId]} · Shift / I ${sport().controls.slide.toLowerCase()}${sportId === "cryptcheck" ? " · E body-check" : ""} · Space / L ${sport().controls.dash.toLowerCase()} · Q switches`;
   }
@@ -186,24 +189,152 @@ export async function mountCryptball() {
   cameraAnnouncement.setAttribute("role", "status");
   game.append(cameraAnnouncement);
   let cameraAnnouncementTimer: ReturnType<typeof setTimeout> | undefined;
+  const trialCamera = new TrialCamera();
+  let trialWarmFrames = 0;
+  const trialTurnKeys = new Set<string>();
+  let trialLocked = false;
+
+  function releaseTrialMouse() {
+    trialLocked = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
+
+  function captureTrialMouse() {
+    if (!trialLookOpen() || controlDevice() !== "keyboard" || document.pointerLockElement) return;
+    // Embedded browsers can reject capture. Relative movement and Z/X still work.
+    try { void canvas.requestPointerLock?.()?.catch(() => {}); } catch { /* unsupported */ }
+  }
+
+  const trialHud = document.createElement("div");
+  trialHud.id = "trial-camera-hud";
+  trialHud.hidden = true;
+  const trialInfo = document.createElement("div");
+  trialInfo.className = "trial-camera-info";
+  const trialLabel = document.createElement("strong");
+  const trialHint = document.createElement("span");
+  const trialBearing = document.createElement("i");
+  trialBearing.className = "trial-bearing";
+  trialBearing.setAttribute("aria-hidden", "true");
+  const trialHand = document.createElement("div");
+  trialHand.className = "trial-hand";
+  const trialHandLabel = document.createElement("span");
+  const trialCharge = document.createElement("progress");
+  trialCharge.setAttribute("aria-label", "Throw or shot charge");
+  trialHand.append(trialHandLabel, trialCharge);
+  const trialTouchControls = document.createElement("div");
+  trialTouchControls.className = "trial-touch-controls";
+  trialInfo.append(trialLabel, trialHint);
+  trialHud.append(trialBearing, trialHand, trialInfo, trialTouchControls);
+  game.append(trialHud);
+  game.dataset.trialCamera = "court";
+  const trialTurnPointers = new Map<number, number>();
+  let trialReleaseHeading: number | undefined;
+  let trialTouchHeading: number | undefined;
+  let trialTouchAction: number | undefined;
+
+  function trialActor(state: Observation) {
+    if (online || rendererStatus !== "three" || !court.ready ||
+        !["play", "pause", "help", "settings"].includes(screen) || state.phase === "results") return;
+    const id = state.controlledId;
+    if (state.snowball && !state.snowball.athletes[id]?.health ||
+        state.dodge && !state.dodge.athletes[id]?.lives ||
+        state.guardian && state.guardian.athletes[id]?.status !== "active") return;
+    return state.players.find(p => p.id === id);
+  }
+
+  function trialActive(state = observation) {
+    return trialCamera.mode !== "court" && !!trialActor(state);
+  }
+
+  function trialLookOpen() {
+    return trialActive() && hasLocalInput() && !friendsPanel.querySelector("details[open]");
+  }
+
+  function trialHeading() {
+    return trialActive() ? trialCamera.heading() : undefined;
+  }
+
+  function syncTrialSurface(state = displayedObservation, frame?: CourtFrame) {
+    const active = trialActive(state);
+    game.dataset.trialCamera = active ? trialCamera.mode : "court";
+    trialHud.hidden = !active || !hasLocalInput();
+    if (trialHud.hidden) {
+      if (trialLocked) releaseTrialMouse();
+      trialTurnPointers.clear();
+      return;
+    }
+    const device = controlDevice();
+    trialTouchControls.hidden = device !== "touch";
+    if (device === "touch") trialSwitch.hidden = eligibleTouchTeammates(state).length === 0;
+    const player = state.players.find(p => p.id === state.controlledId);
+    const charging = player?.charging || state.snowball?.athletes[state.controlledId]?.phase === "charge";
+    const winter = isSnowballSport(state.sportId) ? snowballInputState(state) : undefined;
+    const held = winter ? winter.held : frame?.balls.some(ball => ball.holderId === state.controlledId);
+    const snowLabel = winter?.live ? snowballLocalStatus(state, snowInput.recovering(state)) ||
+      (winter.committed ? "Windup" : !held ? "Empty" : "") : "";
+    writeText(trialLabel, `${trialCameraLabels[trialCamera.mode]} prototype`);
+    writeText(trialHint, device === "touch" ? "" : device === "gamepad"
+      ? "Right stick turns · H centers · G changes view"
+      : "Mouse or Z/X turns · H centers · G changes view");
+    trialHand.hidden = !charging && !held && !snowLabel;
+    trialCharge.hidden = !charging;
+    if (charging) {
+      trialCharge.max = isSnowballSport(state.sportId) ? SNOWBALL_CHARGE_TICKS : state.dodge ? DODGE.chargeTicks : 24;
+      trialCharge.value = player?.chargeTicks ?? 0;
+    }
+    writeText(trialHandLabel, snowLabel || (charging ? "Charging" : state.sportId === "cryptcheck" ? "Puck controlled" : "Ball ready"));
+  }
+
+  function resetTrialInput() {
+    const player = observation.players.find(p => p.id === observation.controlledId);
+    const winter = isSnowballSport(sportId) ? snowballInputState(observation) : undefined;
+    resetInputs();
+    touch.consume(performance.now());
+    if (screen === "play" && (player?.charging || winter?.packing || winter?.charging)) edges.cancel = true;
+    court.suspendMeasurement();
+    hudGeometry = undefined;
+  }
+
+  function cycleTrialCamera() {
+    const player = trialActor(observation);
+    if (!player || cameraEdit || !orientationGate.hidden ||
+        !(screen === "pause" || hasLocalInput())) return;
+    const heldTurns = [...trialTurnKeys];
+    trialCamera.cycle(player.x, player.y);
+    trialWarmFrames = 2;
+    cameraCutPending = undefined;
+    resetTrialInput();
+    for (const key of heldTurns) trialTurnKeys.add(key);
+    if (trialCamera.mode === "court") releaseTrialMouse();
+    else captureTrialMouse();
+    updateCameraControl();
+    cameraAnnouncement.textContent = `View: ${trialCameraLabels[trialCamera.mode]}`;
+    clearTimeout(cameraAnnouncementTimer);
+    cameraAnnouncementTimer = setTimeout(() => { cameraAnnouncement.textContent = ""; }, 1500);
+  }
 
   function availableCamera() {
     return rendererStatus === "three" && isSnowballSport(sportId);
   }
 
   function updateCameraControl() {
+    const trial = overlay.querySelector<HTMLButtonElement>("#trial-camera");
+    if (trial) {
+      trial.hidden = !trialActor(observation);
+      writeText(trial, `View: ${trialCameraLabels[trialCamera.mode]}`);
+    }
     const control = overlay.querySelector<HTMLButtonElement>("#snowball-camera");
     if (!control) return;
     const adjust = overlay.querySelector<HTMLButtonElement>("#adjust-snowball-camera")!;
-    const hidden = !availableCamera();
+    const hidden = !availableCamera() || trialActive();
     if (hidden && (document.activeElement === control || document.activeElement === adjust))
-      overlay.querySelector<HTMLButtonElement>(".menu-actions button")?.focus();
+      (trial && !trial.hidden ? trial : overlay.querySelector<HTMLButtonElement>(".menu-actions button"))?.focus();
     control.hidden = adjust.hidden = hidden;
-    control.textContent = `Camera: ${prefs.snowballCamera}`;
+    writeText(control, `Camera: ${prefs.snowballCamera}`);
   }
 
   function cycleCamera() {
-    if (!availableCamera() || cameraEdit) return;
+    if (!availableCamera() || cameraEdit || trialActive()) return;
     cameraCutPending = nextSnowballCamera(cameraCutPending ?? prefs.snowballCamera, prefs.snowballCustomCamera);
   }
 
@@ -225,7 +356,7 @@ export async function mountCryptball() {
 
   function syncCamera() {
     const selected = prefs.snowballCamera;
-    const values = !availableCamera() ? snowballPresetValues.Standard : cameraEdit?.draft ??
+    const values = !availableCamera() || trialActive(displayedObservation) ? snowballPresetValues.Standard : cameraEdit?.draft ??
       (selected === "Custom" ? prefs.snowballCustomCamera! : snowballPresetValues[selected]);
     const { basis, zoom } = resolveCamera(values);
     if (cameraBasis === basis && cameraZoom === zoom) return false;
@@ -242,6 +373,7 @@ export async function mountCryptball() {
   }
 
   const court = new CourtController(canvas, status => {
+    const lostTrial = status !== "three" && trialCamera.mode !== "court";
     rendererStatus = status;
     presenter.setDiorama(status === "three");
     const background = stage.app.renderer.background;
@@ -253,10 +385,15 @@ export async function mountCryptball() {
     rendererMessage.textContent = message;
     hudGeometry = undefined;
     if (status !== "three") {
+      trialCamera.reset();
+      if (lostTrial) {
+        if (!disposed) resetTrialInput();
+        syncTrialSurface();
+      }
       cameraCutPending = undefined;
       dismissCameraEdit();
     }
-    if (syncCamera() && !drawingCourt && !disposed && viewport && matchSurface()) {
+    if ((syncCamera() || lostTrial) && !drawingCourt && !disposed && viewport && matchSurface()) {
       prepareCamera(displayedObservation);
       redrawPresentation?.();
       stage.render(0);
@@ -274,6 +411,11 @@ export async function mountCryptball() {
   function syncCourt() {
     const countdown = screen === "online-lobby" && online?.lobby?.phase === "countdown";
     const active = matchSurface() || countdown;
+    if (online || !["play", "pause", "help", "settings"].includes(screen)) {
+      const wasTrial = trialCamera.mode !== "court";
+      trialCamera.reset();
+      if (wasTrial) syncTrialSurface();
+    }
     court.select(active ? sportId : null, rendererOverride === "auto" ? prefs.renderer : rendererOverride,
       active ? observedSnowballMap(observation) : undefined);
   }
@@ -282,11 +424,13 @@ export async function mountCryptball() {
       if (!frame) return;
       let basis = cameraBasis;
       let zoom = cameraZoom;
+      let trialDraw = trialActive(frame.state);
       const draw = (current: CourtFrame, time?: number) => {
         drawingCourt = true;
         try {
           const view = courtView(stage.camera, stage.width, stage.height);
           view.basis = basis;
+          if (trialActive(current.state)) view.trial = trialCamera.view;
           court.draw(current, view, time);
         } finally {
           drawingCourt = false;
@@ -295,9 +439,10 @@ export async function mountCryptball() {
       draw(frame, sampleTime);
       // Surface activation and retirement can change the effective basis inside
       // draw. Reproject before Pixi presents the frame with the new surface.
-      while (basis !== cameraBasis || zoom !== cameraZoom) {
+      while (basis !== cameraBasis || zoom !== cameraZoom || trialDraw && !trialActive(frame.state)) {
         basis = cameraBasis;
         zoom = cameraZoom;
+        trialDraw = false;
         prepareCamera(displayedObservation);
         stage.camera.apply(stage.world);
         redrawPresentation?.();
@@ -400,7 +545,9 @@ export async function mountCryptball() {
     const stick = touch.movementVector;
     const state = online?.rawObserve() ?? observation;
     const player = state.players.find(p => p.id === state.controlledId);
-    const direction = snowballScreenDirection(cameraBasis, dx || dy ? dx : stick.x, dx || dy ? dy : stick.y, sportId, player, observedSnowballMap(state));
+    const x = dx || dy ? dx : stick.x, y = dx || dy ? dy : stick.y;
+    const direction = trialActive(state) ? trialCamera.direction(x, y)
+      : snowballScreenDirection(cameraBasis, x, y, sportId, player, observedSnowballMap(state));
     const magnitude = dx || dy ? 1 : Math.min(1, Math.hypot(stick.x, stick.y));
     edges.moveX = direction.x * magnitude;
     edges.moveY = direction.y * magnitude;
@@ -452,7 +599,7 @@ export async function mountCryptball() {
     duckButton.addEventListener(event, e => { if (e.pointerId === duckPointer) releaseDuck(); }, {signal});
   const touch = new CourtTouchControls(
     intent => resolveCourtAction(online ? online.rawObserve() : session.observe(), intent).press,
-    held => snowInput.setPrimary("touch", held),
+    held => snowInput.setPrimary("touch", held, undefined, held ? undefined : trialHeading()),
   );
   const touchCues = document.createElement("div");
   touchCues.id = "touch-cues"; touchCues.setAttribute("aria-hidden", "true");
@@ -523,6 +670,8 @@ export async function mountCryptball() {
     } catch {}
   };
   const resetInputs = () => {
+    trialTurnPointers.clear();
+    trialReleaseHeading = trialTouchHeading = trialTouchAction = undefined;
     snowInput.reset(); snowControlAvailable = false;
     moving = false;
     snowMovement = {};
@@ -535,6 +684,7 @@ export async function mountCryptball() {
     touchFacing = undefined; middleHeld = false;
     for (const id of capturedTouches) releaseTouch(id);
     keys.clear();
+    trialTurnKeys.clear();
     releaseDuck(); pad.suspend();
     secondaryHeld = false; secondaryAction = undefined;
     pointerHeld = false;
@@ -719,6 +869,7 @@ export async function mountCryptball() {
       if (cameraEdit && (screen !== "pause" || online && online.status !== "joined")) dismissCameraEdit();
       navigateSnowballTrialSetup();
       navigateSnowballPause();
+      if (screen === "pause") updateCameraControl();
       applyCameraCut();
       // Range input events update the draft. Resolve the latest values once for this frame.
       syncCamera();
@@ -738,12 +889,19 @@ export async function mountCryptball() {
       );
       const courtFrame = present(renderEvents);
       pendingEvents = covered ? pendingEvents.filter(event => event.tick > covered.tick) : [];
-      const measureCourt = rendererOverride !== "three" && screen === "play" && !lifecycle.paused && !document.hidden &&
+      const measureCourt = !trialWarmFrames && rendererOverride !== "three" && screen === "play" && !lifecycle.paused && !document.hidden &&
         overlay.hidden && orientationGate.hidden && !online?.openingTicksRemaining;
       if (!measureCourt) court.suspendMeasurement();
       lastCourtFrame = courtFrame;
       redrawPresentation = () => { lastCourtFrame = present([], false); };
       renderCourt(courtFrame, measureCourt ? time : undefined);
+      // First draws may compile new materials. Rebase the local clock across
+      // submission and GPU presentation without cancelling held input.
+      if (trialWarmFrames > 0 && !online) {
+        trialWarmFrames--;
+        if (screen === "play" && !lifecycle.paused) lifecycle.resume();
+      }
+      syncTrialSurface(state, courtFrame);
       positionOpeningGuide(state);
       drawSnowStatus(state, snowAction);
       drawTouchCues();
@@ -806,7 +964,7 @@ export async function mountCryptball() {
     },
     onDebt() {
       if (screen !== "play") return;
-      if (rendererOverride !== "three" && !document.hidden && !online?.openingTicksRemaining) court.noteDebt(performance.now());
+      if (!trialWarmFrames && rendererOverride !== "three" && !document.hidden && !online?.openingTicksRemaining) court.noteDebt(performance.now());
       // During the frozen opening and while spectating, authority can catch
       // the view up after a long frame without replaying any player input.
       if (online && !online.suspended && !document.hidden && (online.spectator || online.openingTicksRemaining))
@@ -848,6 +1006,7 @@ export async function mountCryptball() {
     scoreboard.hidden = !["play", "pause"].includes(screen);
     if (screen !== "loading" && screen !== "frame-error") resize();
     overlay.hidden = false;
+    trialHud.hidden = true;
     snowButtons.hidden = true;
     touchCues.hidden = true;
     modeHud.hidden = true;
@@ -2380,7 +2539,7 @@ export async function mountCryptball() {
   }
 
   function editCamera() {
-    if (!availableCamera() || cameraEdit || !orientationGate.hidden || online && online.status !== "joined") return;
+    if (!availableCamera() || trialActive() || cameraEdit || !orientationGate.hidden || online && online.status !== "joined") return;
     cameraCutPending = undefined;
     const selected = prefs.snowballCamera;
     const opening = selected === "Custom" ? prefs.snowballCustomCamera! :
@@ -2440,14 +2599,21 @@ export async function mountCryptball() {
     }
   }
 
-  function addCameraControl() {
+  function addCameraControl(local = false) {
+    const actions = overlay.querySelector(".menu-actions");
+    if (local) {
+      const trial = button("", cycleTrialCamera);
+      trial.id = "trial-camera";
+      actions?.append(trial);
+      updateCameraControl();
+    }
     if (!isSnowballSport(sportId)) return;
     const control = button("", cycleCamera);
     control.id = "snowball-camera";
     control.setAttribute("aria-keyshortcuts", "V");
     const adjust = button("Adjust camera", editCamera);
     adjust.id = "adjust-snowball-camera";
-    overlay.querySelector(".menu-actions")?.append(adjust, control);
+    actions?.append(adjust, control);
     updateCameraControl();
   }
 
@@ -2549,6 +2715,7 @@ export async function mountCryptball() {
       return;
     }
     screen = "pause";
+    releaseTrialMouse();
     lifecycle.pause();
     audio.engine.pause();
     const timberPass = observation.snowballMap?.id === "timber-pass";
@@ -2571,7 +2738,7 @@ export async function mountCryptball() {
     ]);
     if (sportId === "snowball-teams" && !timberPass)
       overlay.querySelector(".menu-actions")?.before(snowballCameraOption("snowballTeamFollow", true));
-    addCameraControl();
+    addCameraControl(true);
     addPauseDetails();
   }
   function resume() {
@@ -2586,6 +2753,7 @@ export async function mountCryptball() {
     void audio.engine.resume();
     lifecycle.resume();
     canvas.focus();
+    captureTrialMouse();
   }
   function snowballFirstAction() {
     const tip = document.createElement("p");
@@ -2599,15 +2767,16 @@ export async function mountCryptball() {
   function fillSnowballHelp(content: HTMLElement) {
     const moveHalf = prefs.leftHanded ? "right" : "left";
     const actionHalf = prefs.leftHanded ? "left" : "right";
+    const trial = trialActive();
     const [move, primary, pack, duck, dive, slideJump, fake, pauseKey] = touchMode
-      ? [`Drag on the ${moveHalf} half to run. Push the movement stick to its outer edge to sprint. Drag on the ${actionHalf} half to aim.`,
+      ? [`Drag on the ${moveHalf} half to run. Push the movement stick to its outer edge to sprint. ${trial ? "Use the turn buttons to aim." : `Drag on the ${actionHalf} half to aim.`}`,
         `Tap the ${actionHalf} half`, "tap there", "Hold Duck", "Tap Dive", "Tap Slide or Jump",
         "Tap Fake with a second thumb", "Tap the score to pause."]
       : usingSnowballPad
-        ? ["Run with the left stick and aim with the right stick. Press and hold the left stick (L3) to sprint.", "Tap A or RT", "press A, RT or X",
+        ? [`Run with the left stick and ${trial ? "turn" : "aim"} with the right stick. Press and hold the left stick (L3) to sprint.`, "Tap A or RT", "press A, RT or X",
           "Hold LB", "Press RB to dive", "Press LT to slide or B to jump", "Press Y",
           availableCamera() ? "Press Start to pause. Use the D-pad and A in the pause menu." : "Select the score or press Escape to pause."]
-        : ["Run with WASD or the arrow keys. Hold either Shift to sprint in any direction. Aim with the mouse or face your target using movement keys.",
+        : [`Run with WASD or the arrow keys. Hold either Shift to sprint in any direction. ${trial ? "Turn with the mouse or Z/X. Press H to face the center." : "Aim with the mouse or face your target using movement keys."}`,
           "Left-click or tap J", "left-click or press J or E", "Hold C",
           "Right-click or press Space to dive (L and I also work). In Firefox, use Space while holding Shift", "Press R or K to slide, and Q or U to jump", "Press F",
           "Click the score or press Escape to pause."];
@@ -2621,7 +2790,8 @@ export async function mountCryptball() {
         `${primary} to throw. Hold and release to throw faster and farther.`,
         `When empty, stop and ${pack} to pack. Stay still, then press again to throw.`,
         pauseKey,
-        "In 3D, select Camera in the pause menu or press V to change the angle.",
+        trial ? "Select View in the pause menu or press G during play to cycle camera views."
+          : "In 3D, select Camera in the pause menu or press V to change the angle.",
       ]],
       ["Moving throws", [
         `${dive}. ${slideJump}. The three moves share a cooldown.`,
@@ -2664,11 +2834,14 @@ export async function mountCryptball() {
   function help() {
     screen = "help";
     const winter = isSnowballSport(sportId);
+    const aiming = trialActive()
+      ? touchMode ? " Use the turn buttons to aim." : ". Turn with the mouse or Z/X. Press H to face the center."
+      : touchMode ? " Teammate rings appear when switching is available." : ". Aim with the mouse or your last movement direction.";
     menu(
       "How to play",
       winter
         ? onlineSportLabel(sportId)
-        : `${sport().description} ${sport().rules.join(". ")}. ${sport().scoring} ${controlsText()}${touchMode ? " Movement and action regions can be swapped in Settings. Teammate rings appear when switching is available." : ". Aim with the mouse or your last movement direction. Hold the primary action to charge, then release. Q switches to a computer teammate."}${sportId === "cryptcheck" ? " Release movement to coast; move against your glide to brake before reversing. Aim turns your stick independently of your glide." : ""}`,
+        : `${sport().description} ${sport().rules.join(". ")}. ${sport().scoring} ${controlsText()}${aiming}${touchMode ? " Movement and action regions can be swapped in Settings." : " Hold the primary action to charge, then release."}${sportId === "cryptcheck" ? " Release movement to coast; move against your glide to brake before reversing. Aim turns your stick independently of your glide." : ""}`,
       [
         [
           "Back",
@@ -2923,6 +3096,10 @@ export async function mountCryptball() {
     }
   }
   function drawSnowStatus(state: typeof observation, snow: ReturnType<typeof updateSnowballHud>) {
+    if (trialActive(state)) {
+      localSnowStatus.hidden = true;
+      return;
+    }
     const authority = snow?.confirmed;
     const player = authority && state.players.find(p => p.id === state.controlledId);
     const crossing = player && crossingCue;
@@ -3202,7 +3379,9 @@ export async function mountCryptball() {
     const winterState = winter ? snowballInputState(state) : undefined;
     const player = state.players.find(p => p.id === state.controlledId) ?? state.players[0]!;
     const map = observedSnowballMap(state);
-    const directionAtPlayer = (x: number, y: number) => snowballScreenDirection(cameraBasis, x, y, sportId, player, map);
+    const trial = trialActive(state);
+    const directionAtPlayer = (x: number, y: number) => trial ? trialCamera.direction(x, y)
+      : snowballScreenDirection(cameraBasis, x, y, sportId, player, map);
     const snowCanControl = !!winterState?.lives && (!online || online.hasLocalControl &&
       !online.openingTicksRemaining && !!snowballInputState(observation).lives);
     if (winter && !snowCanControl && snowControlAvailable) resetInputs();
@@ -3214,6 +3393,13 @@ export async function mountCryptball() {
       pause();
       return;
     }
+    if (trial && trialLookOpen()) {
+      const keyTurn = Number(trialTurnKeys.has("KeyX")) - Number(trialTurnKeys.has("KeyZ"));
+      const touchTurn = [...trialTurnPointers.values()].reduce((sum, turn) => sum + turn, 0);
+      const turn = keyTurn + touchTurn + (controller?.aim.x ?? 0);
+      if (turn) trialCamera.turn(Math.max(-1, Math.min(1, turn)) * .04);
+    }
+    const forwardAim = trial ? trialCamera.heading() : undefined;
     let lostPadCharge = false;
     if (controller?.lost) {
       const lostPrimary = snowInput.dropPad() && !winterState?.committed;
@@ -3222,7 +3408,7 @@ export async function mountCryptball() {
       if (usingSnowballPad) inputMode(false);
       if (lostPrimary) online?.releaseInput();
     } else if (controller) {
-      const aimed = snowInput.updatePadAim(controller.aim, sportId, directionAtPlayer);
+      const aimed = trial ? !!controller.aim.x : snowInput.updatePadAim(controller.aim, sportId, directionAtPlayer);
       const moved = (controller.move.x || controller.move.y) &&
         (controller.move.x !== lastPadMove?.x || controller.move.y !== lastPadMove?.y);
       const padAction = controller.strikePressed || controller.pack || controller.slide || controller.skid ||
@@ -3235,7 +3421,7 @@ export async function mountCryptball() {
         usingSnowballPad = true;
       }
       if (controller.strikePressed) snowInput.setPrimary("pad", true);
-      if (controller.strikeReleased) snowInput.setPrimary("pad", false);
+      if (controller.strikeReleased) snowInput.setPrimary("pad", false, undefined, forwardAim);
       if (controller.fake && hasLocalInput())
         snowInput.requestFake(state, snowFakeAuthority(), snowCanControl, !!online?.inputNeutralPending);
     }
@@ -3251,7 +3437,7 @@ export async function mountCryptball() {
     snowMovement = winter && snowCanControl ? { moveX: move.x, moveY: move.y } : {};
     let aim: number | undefined;
     if (winter) {
-      if (gesture.aiming || gesture.edges.strikeReleased) {
+      if (!trial && (gesture.aiming || gesture.edges.strikeReleased)) {
         const v = gesture.aim && directionAtPlayer(gesture.aim.x, gesture.aim.y);
         snowInput.touchAim(v ? aimHeading(v.x, v.y) : touchFacing ?? player.heading);
       }
@@ -3264,8 +3450,11 @@ export async function mountCryptball() {
           const snapped = presenter.snowballAimPoint(p);
           return snowballPointerGround(cameraBasis, snapped.x, snapped.y, sportId, map);
         }, map);
-      }, player.heading);
+      }, player.heading, forwardAim);
       if (aim === undefined && magnitude > SNOWBALL_DEAD_ZONE) aim = aimHeading(move.x, move.y);
+    } else if (trial) {
+      aim = gesture.edges.strikeReleased ? trialTouchHeading ?? forwardAim
+        : edges.strikeReleased ? trialReleaseHeading ?? forwardAim : forwardAim;
     } else if (gesture.aim) {
       const v = screenVectorToWorld(gesture.aim.x, gesture.aim.y, sportId);
       aim = aimHeading(v.x, v.y);
@@ -3295,7 +3484,7 @@ export async function mountCryptball() {
       moveX: winter ? edges.moveX ?? snowMovement.moveX : move.x,
       moveY: winter ? edges.moveY ?? snowMovement.moveY : move.y,
       aim,
-      pointerAim: !winter && (!!pointerAim || gesture.aiming || !!gesture.aim),
+      pointerAim: !winter && (trial || !!pointerAim || gesture.aiming || !!gesture.aim),
       strikeHeld: keys.has("KeyJ") || pointerHeld || gesture.strikeHeld,
       passHeld,
       slide:
@@ -3317,6 +3506,8 @@ export async function mountCryptball() {
     } else session.step(command);
     game.dataset.passHeld = String(passHeld);
     edges = {};
+    trialReleaseHeading = undefined;
+    if (gesture.edges.strikeReleased || gesture.edges.cancel) trialTouchHeading = undefined;
     observation = session.observe();
     capturePresentation();
     const events = session.drainEvents();
@@ -3327,6 +3518,7 @@ export async function mountCryptball() {
         keys.delete("KeyJ");
         secondaryHeld = false; secondaryAction = undefined;
         pointerHeld = false;
+        trialTouchHeading = trialTouchAction = undefined;
       }
     }
     const view = presentationView(observation);
@@ -3477,6 +3669,42 @@ export async function mountCryptball() {
     "ShiftLeft",
     "ShiftRight",
   ]);
+  document.addEventListener("pointerlockchange", () => {
+    if (document.pointerLockElement === canvas) {
+      if (!trialLookOpen()) releaseTrialMouse();
+      else trialLocked = true;
+    } else if (trialLocked) {
+      trialLocked = false;
+      if (trialLookOpen()) pause();
+    }
+  }, { signal });
+  function centerTrialCamera() {
+    const player = trialActor(observation);
+    if (player && trialLookOpen()) trialCamera.home(player.x, player.y);
+  }
+  for (const [turn, glyph, label] of [[-1, "↶", "Turn left"], [1, "↷", "Turn right"]] as const) {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.textContent = glyph;
+    control.setAttribute("aria-label", label);
+    control.addEventListener("click", event => {
+      if (event.detail === 0 && trialLookOpen()) trialCamera.turn(turn * .18);
+    }, { signal });
+    control.addEventListener("pointerdown", event => {
+      if (!trialLookOpen() || event.button !== 0) return;
+      event.preventDefault();
+      control.setPointerCapture(event.pointerId);
+      trialTurnPointers.set(event.pointerId, turn);
+      trialCamera.turn(turn * .06);
+    }, { signal });
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const)
+      control.addEventListener(event, e => trialTurnPointers.delete(e.pointerId), { signal });
+    trialTouchControls.append(control);
+  }
+  const trialSwitch = button("Switch", () => {
+    if (trialLookOpen()) edges.switch = true;
+  });
+  trialTouchControls.append(button("Center", centerTrialCamera), trialSwitch);
   window.addEventListener(
     "keydown",
     (e) => {
@@ -3505,8 +3733,21 @@ export async function mountCryptball() {
       }
       if (friendsPanel.querySelector("details")?.open) return;
       const winter = isSnowballSport(sportId);
+      if (["KeyG", "KeyZ", "KeyX", "KeyH"].includes(e.code)) {
+        const valid = !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && !e.defaultPrevented &&
+          !(e.target instanceof Element && e.target.closest("input, select, textarea, [contenteditable], dialog[open]"));
+        if (!valid || (e.code !== "KeyH"
+          ? !trialActor(observation) || !hasLocalInput()
+          : !trialLookOpen())) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.code === "KeyG") cycleTrialCamera();
+        else if (e.code === "KeyH") centerTrialCamera();
+        else trialTurnKeys.add(e.code);
+        return;
+      }
       if (e.code === "KeyV") {
-        if (cameraEdit || !availableCamera() || !orientationGate.hidden || e.repeat || e.altKey || e.ctrlKey ||
+        if (cameraEdit || trialActive() || !availableCamera() || !orientationGate.hidden || e.repeat || e.altKey || e.ctrlKey ||
             e.metaKey || (e.shiftKey && !(winter && screen === "play" && overlay.hidden && snowballSprintHeld(keys, false))) ||
             e.isComposing || e.defaultPrevented ||
             e.target instanceof Element && e.target.closest("input, select, textarea, [contenteditable], dialog[open]") ||
@@ -3561,10 +3802,15 @@ export async function mountCryptball() {
     "keyup",
     (e) => {
       if (screen === "play" && e.code === "KeyJ" && keys.has("KeyJ")) {
-        if (isSnowballSport(sportId)) snowInput.setPrimary("key", false);
-        else edges.strikeReleased = true;
+        const heading = trialHeading();
+        if (isSnowballSport(sportId)) snowInput.setPrimary("key", false, undefined, heading);
+        else {
+          trialReleaseHeading ??= heading;
+          edges.strikeReleased = true;
+        }
       }
       keys.delete(e.code);
+      trialTurnKeys.delete(e.code);
     },
     { signal },
   );
@@ -3574,6 +3820,14 @@ export async function mountCryptball() {
       if (e.pointerType === "touch") {
         if (!capturedTouches.has(e.pointerId) || screen !== "play") return;
         e.preventDefault(); touch.movePointer(e.pointerId, e.clientX, e.clientY, performance.now()); drawTouchCues(); return;
+      }
+      if (trialActive()) {
+        if (e.movementX && trialLookOpen()) {
+          inputMode(false);
+          snowballMouse = true;
+          trialCamera.turn(e.movementX * .006);
+        }
+        return;
       }
       if (screen === "play" && (e.movementX || e.movementY)) {
         const point = { x: e.clientX, y: e.clientY };
@@ -3587,7 +3841,7 @@ export async function mountCryptball() {
     { signal },
   );
   window.addEventListener("pointermove", e => {
-    if (screen !== "play" || !pointerHeld || e.pointerType === "touch" || e.target === canvas ||
+    if (screen !== "play" || trialActive() || !pointerHeld || e.pointerType === "touch" || e.target === canvas ||
         !isSnowballSport(sportId)) return;
     snowInput.pointer({ x: e.clientX, y: e.clientY });
   }, { signal });
@@ -3612,6 +3866,7 @@ export async function mountCryptball() {
         if (!touchPointAvailable(e.clientX, e.clientY)) return;
         const target = teammateAt(e.clientX, e.clientY);
         const movementHalf = (e.clientX < bounds.left + bounds.width / 2) !== prefs.leftHanded;
+        if (!movementHalf && !touch.visual.action && trialActive()) trialTouchAction = e.pointerId;
         touch.down(e.pointerId, e.clientX, e.clientY, performance.now(), target, movementHalf ? "move" : "action");
         capturedTouches.add(e.pointerId);
         canvas.setPointerCapture(e.pointerId);
@@ -3630,8 +3885,8 @@ export async function mountCryptball() {
       if (winter) {
         inputMode(false);
         snowballMouse = true;
-        snowInput.pointer(point);
-      } else pointerAim = point;
+        if (!trialActive()) snowInput.pointer(point);
+      } else if (!trialActive()) pointerAim = point;
       if (e.button === 0) {
         pointerHeld = true;
         if (winter) snowInput.setPrimary("pointer", true);
@@ -3652,6 +3907,10 @@ export async function mountCryptball() {
     (e) => {
       if (e.pointerType === "touch") {
         if (!capturedTouches.has(e.pointerId)) return;
+        if (e.pointerId === trialTouchAction) {
+          trialTouchHeading = trialHeading();
+          trialTouchAction = undefined;
+        }
         if (screen === "play") touch.up(e.pointerId, e.clientX, e.clientY, performance.now());
         releaseTouch(e.pointerId); drawTouchCues(); return;
       }
@@ -3663,8 +3922,12 @@ export async function mountCryptball() {
       if (e.button === 2) { secondaryHeld = false; secondaryAction = undefined; }
       if (e.button === 0) {
         if (screen === "play" && pointerHeld) {
-          if (isSnowballSport(sportId)) snowInput.setPrimary("pointer", false, { x: e.clientX, y: e.clientY });
-          else edges.strikeReleased = true;
+          const heading = trialHeading();
+          if (isSnowballSport(sportId)) snowInput.setPrimary("pointer", false, { x: e.clientX, y: e.clientY }, heading);
+          else {
+            trialReleaseHeading ??= heading;
+            edges.strikeReleased = true;
+          }
         }
         pointerHeld = false;
       }
@@ -3707,7 +3970,7 @@ export async function mountCryptball() {
         y + radius > block.top && y - radius < block.bottom);
   }
   function teammateTargets() {
-    if (!touchMode || screen !== "play" || online?.spectator) return [];
+    if (!touchMode || screen !== "play" || online?.spectator || trialActive()) return [];
     const eligible = eligibleTouchTeammates(observation, online ? online.controllerOwners : null, online?.participantId ?? null);
     if (!eligible.length) return [];
     const displayed = new Map(displayedObservation.players.map(player => [player.id, player]));
@@ -3893,6 +4156,7 @@ export async function mountCryptball() {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    releaseTrialMouse();
     dismissCameraEdit(false);
     releaseLandscape();
     orientationGate.hidden = true;
@@ -3911,6 +4175,8 @@ export async function mountCryptball() {
     touchCues.remove();
     openingGuide.dispose();
     court.dispose();
+    game.removeAttribute("data-trial-camera");
+    trialHud.remove();
     rendererNotice.remove();
     clearTimeout(cameraAnnouncementTimer);
     cameraAnnouncement.remove();

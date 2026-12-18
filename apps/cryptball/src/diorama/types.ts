@@ -30,7 +30,7 @@ export interface CourtFrame {
   actors: readonly CourtActor[];
   balls: readonly CourtBall[];
 }
-export type CourtView = DioramaView;
+export type CourtView = DioramaView & { trial?: { mode: "orbit" | "chase" | "first"; yaw: number } };
 export interface CourtSurface {
   draw(frame: CourtFrame, view: CourtView, width: number, height: number): void;
   dispose(): void;
